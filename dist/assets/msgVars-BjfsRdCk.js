@@ -1,1 +1,0 @@
-export{Lf as migrateVars,Rf as setVarsOf,zf as swipesVars,Bf as varsOf}from"./boot-B_shRJ5E.js";

@@ -1,1 +1,0 @@
-export{Bb as backFirst,Vb as beforeGo,Hb as go,Ub as pageNames,Wb as refresh,Gb as registerPage,Kb as route}from"./boot-B_shRJ5E.js";

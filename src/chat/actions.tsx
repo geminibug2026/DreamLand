@@ -223,7 +223,9 @@ export function holdView(id?: string): () => void {
  *  나타나는 움직임(아래에서 떠오르기)은 anim 일 때만 (스와이프 · 다시 생성 시작) — 답변이 끝났을 때 · 삽화가 붙을 때 이미 보이던 답변이 다시 떠오르며 흔들리지 않게 */
 export function redraw(m: Msg, _quiet = false, anim = false) {
   const back = holdView(m.id);
-  cur.paint.delete(m.id); cur.revs.set(m.id, (cur.revs.get(m.id) || 0) + 1); if (anim) cur.fresh.add(m.id); else cur.fresh.delete(m.id);
+  // 말풍선을 하나씩 보여 주는 중이면 지금 보이는 만큼을 그대로 둔다 (다 떴다가 사라지며 깜빡이지 않게)
+  if (!staggering.has(m.id)) cur.paint.delete(m.id);
+  cur.revs.set(m.id, (cur.revs.get(m.id) || 0) + 1); if (anim) cur.fresh.add(m.id); else cur.fresh.delete(m.id);
   flush('msgs'); back();
 }
 function appendMsg(m: Msg) { cur.fresh.add(m.id); flush('msgs'); }
@@ -557,16 +559,29 @@ async function runTalkCommands(chat: Room, msgs: Msg[], target: Msg, cmds: engin
   }
 }
 /** 말풍선을 한 줄씩 차례로 보여 준다 (저장은 이미 끝난 상태) */
-async function revealLines(target: Msg) {
-  const lines = msgText(target).split('\n').filter(l => l.trim()); if (lines.length < 2) return;
+/** 말풍선을 하나씩 보여 주는 중인 메시지 */
+const staggering = new Set<string>();
+/** 답이 다 왔을 때: 하나씩 보여 주기 전에 첫 말풍선 + 입력 중 표시만 남겨 둔다 (전체가 한 번 보였다 사라지지 않게) */
+function holdLines(target: Msg) {
+  const lines = msgText(target).split('\n').filter(l => l.trim()); if (lines.length < 2) return false;
   const sw = target.swipes[target.sw], full = sw.text;
-  for (let i = 1; i <= lines.length; i++) {
+  sw.text = lines[0]; cur.paint.set(target.id, bodyHtml(target) + TYPING); sw.text = full;
+  staggering.add(target.id);
+  // 하나씩 보여 주기가 끝내 시작되지 못하면(도중에 오류 등) 다 보여 준다
+  const id = target.id; setTimeout(() => { if (staggering.has(id) && !revealing.has(id)) { staggering.delete(id); if (cur.paint.delete(id)) bump('m:' + id); } }, 20000);
+  return true;
+}
+const revealing = new Set<string>();
+async function revealLines(target: Msg) {
+  const lines = msgText(target).split('\n').filter(l => l.trim()); if (lines.length < 2) { staggering.delete(target.id); return; }
+  const sw = target.swipes[target.sw], full = sw.text; revealing.add(target.id);
+  try { for (let i = 1; i <= lines.length; i++) {
     if (!ui.msgs?.querySelector(`[data-id="${target.id}"] .msg-body`) || cur.busy || target.swipes[target.sw].text !== full) break;
     sw.text = lines.slice(0, i).join('\n'); cur.paint.set(target.id, bodyHtml(target) + (i < lines.length ? TYPING : '')); sw.text = full;
     flush('m:' + target.id);
     if (nearBottom()) toBottom();
     if (i < lines.length) await new Promise(r => setTimeout(r, Math.min(1800, 500 + lines[i].length * 28)));
-  }
+  } } finally { staggering.delete(target.id); revealing.delete(target.id); }
   const stick = nearBottom();
   if (cur.paint.delete(target.id)) bump('m:' + target.id);
   if (stick) pinBottom(600);   // 다 뜬 뒤 붙는 버튼 줄 · 넘기기까지 보이게
@@ -860,7 +875,7 @@ export async function generate(type: GenType = 'normal', opt: GenOpt = {}): Prom
         if (cur.chat === chat) drawMsgs({ keep: true });
       } else {
         sw.text = final || sw.text; if (cutWhy) sw.cut = cutWhy; else delete sw.cut; /* 끊긴 답변은 표시해 둔다 — 장기기억이 끝 문장을 사실로 적지 않는다 */ sw.model = used.model; if (fell) sw.fb = used.name; else delete sw.fb; sw.ms = now() - t0; if (type !== 'continue') sw.ts = now(); if (opt.stamp && type === 'normal') { sw.ts = target.ts = opt.stamp; }
-        if (cur.chat === chat) redraw(target);
+        if (cur.chat === chat) { if (talked && final && S.settings.modes.stagger !== false && type !== 'continue') holdLines(target); redraw(target); }
       }
       if (talked?.cmds.length && final) { await runTalkCommands(chat, msgs, target, talked.cmds); if (cur.chat === chat) drawTop(); }
       if (final) {
@@ -882,7 +897,7 @@ export async function generate(type: GenType = 'normal', opt: GenOpt = {}): Prom
         else if (sc && modeOf(chat) === 'talk' && !chat.scene?.on && S.settings.modes.scenes !== false) setTimeout(() => { if (cur.chat === chat && !cur.busy) void openScene(sc, true); }, talked ? 1400 : 0);
       }
       if (endStick && cur.chat === chat && !illustHeld()) { toBottom(); pinBottom(talked ? 8000 : 1500); }   // 손을 대면 바로 풀린다 · 방금 답변 아래에 삽화 자리가 생겼으면 내려가지 않는다
-      if (talked && final && cur.chat === chat && S.settings.modes.stagger !== false && type !== 'continue') void revealLines(target);
+      if (talked && final && S.settings.modes.stagger !== false && type !== 'continue') { if (cur.chat === chat) void revealLines(target); else { staggering.delete(target.id); cur.paint.delete(target.id); } }   // 다른 방으로 갔으면 다 보여 준다
       if (cur.chat === chat) { drawSide(); drawDossier(); if (cur.drawer) drawDrawer(); } else drawSide();   // 다른 방에 있으면 목록(답 받는 중 · 안 읽음)만
       if (final) void afterReply(chat, msgs);   // 기억 기록 · 번역 · 상태 갱신은 그 방을 보고 있지 않아도 한다 (선택지 · 이어 말하기처럼 화면에 붙은 것만 그 방일 때)
     } else if (ui.input && shown()) { ui.input.value = (impersonateBase + acc).trim(); ui.input.dispatchEvent(new Event('input')); ui.input.focus(); }
