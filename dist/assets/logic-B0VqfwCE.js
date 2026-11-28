@@ -1,0 +1,1 @@
+export{E as cfg,N as translate}from"./boot-D5lk4g1C.js";

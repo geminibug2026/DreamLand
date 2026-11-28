@@ -1,1 +1,0 @@
-export{Ds as openInsights}from"./boot-hvLXd5fx.js";

@@ -59,12 +59,13 @@ export async function generateDrafts() {
 export async function analyzeInto(msg: Msg, format?: string): Promise<Scene[]> {
   const { chat, msgs } = cur(); mustBeOpen(msg);
   if (msg.role !== 'assistant') throw new Error(t('scenebook.err.notReply'));
-  chatApi.setStatus(t('scenebook.analyzing'));
+  // 진행은 위 줄 대신 답변 안의 「장면 고르는 중」 칸으로 보여 준다
+  const sw0 = msg.swipes[msg.sw]; Illust.planStart(sw0); schedule();
   try {
     const scenes = (await Illust.analyze(chat as Chat, msgs as Msg[], msg, null, { manual: true, ...(format ? { format } : {}) })).map(sc => Illust.compileScene(chat as Chat, sc)), sw = msg.swipes[msg.sw];
     sw.illustDraft = scenes; sw.illustDraftConfig = Illust.genConfig(); await chatApi.save(); schedule();
     return scenes;
-  } finally { chatApi.setStatus(''); }
+  } finally { Illust.planEnd(sw0); schedule(); }
 }
 /** 초안이 있으면 그대로, 없으면 장면을 뽑아서 바로 그린다 */
 export async function quickDraw(msg: Msg) {

@@ -659,6 +659,8 @@ Every line you write is exactly one of four kinds, and the app draws each kind d
 - *asterisks*: action or setting, one short line, only when it matters. Any sentence that describes what {{char}} does or what is around them — instead of being something {{char}} types — goes inside asterisks, never as a plain line.
 One kind per line: a message and an action never share a line; split them. No narration paragraphs and no third-person storytelling outside asterisks.
 </format>`;
+/** 장면이 끝난 뒤 문자로 돌아왔을 때 (지금 상황에 함께) */
+export const TALK_AFTER_SCENE = 'The prose replies between "Scene begins" and "Scene ends" above were written while you two were together in person. That scene is over and you are texting again, so do not carry on in that prose style: write messenger lines in the format above, and anything that describes an action or the surroundings goes inside *asterisks* — never as a plain line or a prose paragraph.';
 /** 답을 쓰기 바로 앞에 한 번 더 (가까이 있는 지시를 더 잘 따른다) */
 export const TALK_LINES_CHECK = 'Before sending, check each line: a plain typed message, "spoken words", \'a thought\' or *an action*. Anything that describes rather than texts goes inside *asterisks*.';
 export const TALK_COMMANDS = `<commands>
@@ -746,7 +748,11 @@ function buildTalkPrompt({ chat, char, chars, persona, preset, msgs, type = 'nor
     type === 'normal' && forward && source[source.length - 1]?.role === 'assistant' && (inScene
       ? `${ctx.user} sent nothing new: they want the scene to move on by itself. Continue from where your last reply ended with the next beat — new action, words or a development. Do not answer or react again to their earlier message, and do not restate or repeat your last reply.`
       : `${ctx.user} sent nothing new and is waiting for you to go on. Send what ${char.name} would send next — a follow-up, a new thought, what happens next on your side — not another reply to their earlier message, and nothing that repeats your last messages.`),
+    // 장면에서 내 말을 되묻는 버릇 ("돈 더 없는데..." → "돈이 더 없어?"): 답을 쓰기 바로 앞에서 한 번 더
+    type !== 'impersonate' && inScene && source[source.length - 1]?.role === 'user' && `Do not begin by repeating or questioning back what ${ctx.user} just said — no echo of their line, not even as a question. Answer with ${char.name}'s own reaction or next move.`,
     type === 'impersonate' && `Write ${ctx.user}'s next text message, in the voice and length their earlier messages show. Output only that message, as plain lines.`,
+    // 장면이 끝나고 문자로 돌아왔다: 위의 소설체(만나서 함께 있던 동안의 글)를 따라 쓰지 않게 — 오래 이어진 장면 뒤에 지문을 줄글로 쓰는 일이 잦았다
+    type !== 'impersonate' && !inCall && !inScene && [...source].reverse().find(m => m.curtain)?.curtain?.kind === 'close' && TALK_AFTER_SCENE,
     type !== 'impersonate' && !inCall && !inScene && TALK_LINES_CHECK,   // 통화 중에는 말만 한다 (따옴표 · 별표 없이 — 통화 지시문을 따른다) · 장면 중에는 소설처럼 쓴다 (장면 안내를 따른다)
   ].filter(Boolean).join('\n');
   // 명령 안내: 통화 · 음성 메시지에는 싣지 않는다 — 통화 글은 명령을 실행하지 않고 지우기만 하므로(src/call 의 strip) 안내해 봐야 쓸모가 없고 말에 꼬리표가 섞인다

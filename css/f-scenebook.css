@@ -306,6 +306,8 @@
 .illust.sb-cut { border: 0; background: none; }
 .illust.sb-cut figcaption { border-top: 0; min-height: 28px; padding: 0 2px 0 6px; }
 .illust.sb-cut.sb-inline { margin: .7em auto; }
+/* 꾸미기 전의 그림 칸도 꾸민 뒤와 같은 너비 — 너비가 없으면 그림이 읽히기 전 한 프레임 동안 칸이 납작해졌다가 늘어나며 화면이 튄다 */
+.illusts > .illust { width: min(100%, var(--sb-w)); }
 .illusts.sb-strip { flex-direction: column; align-items: center; gap: 2px; }
 .illusts.sb-strip > .illust { width: 100%; }
 /* 칸 고치기 (장면 수정 · 장면 편집) */

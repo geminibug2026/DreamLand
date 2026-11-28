@@ -1,1 +1,0 @@
-export{sd as migrateVars,cd as setVarsOf,ld as swipesVars,ud as varsOf}from"./boot-hvLXd5fx.js";

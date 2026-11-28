@@ -91,7 +91,15 @@ function paragraph(line: string, style: string): string {
   }
   if (style === 'novel') {  // 소설: 흐름을 끊지 않고 대사와 속마음에 색만 입힌다
     if (!SEG1.test(line)) return `<p class="nar">${inline(line)}</p>`;
-    return `<p class="nar">${line.split(SEG).filter(Boolean).map(p => isSay(p.trim()) ? `<span class="q">${inline(p)}</span>` : isThink(p.trim()) ? `<span class="t">${inline(p)}</span>` : inline(p)).join('')}</p>`;
+    // *…* 로 감싼 구간 안에 대사가 있으면(*"옆에 누구 있어?"* — 통화 너머 목소리 · 기울여 쓴 말): 구간째 기울이고 그 안에서 대사를 가른다.
+    // 대사부터 자르면 양쪽 별표가 짝을 잃고 글자 그대로 남는다
+    const seg = (s: string) => s.split(SEG).filter(Boolean).map(p => isSay(p.trim()) ? `<span class="q">${inline(p)}</span>` : isThink(p.trim()) ? `<span class="t">${inline(p)}</span>` : inline(p)).join('');
+    let html = '', from = 0;
+    for (const m of line.matchAll(/(^|[^\w*])\*(?!\*)([^*\n]+)\*(?!\w)/g)) {
+      if (!SEG1.test(m[2])) continue;
+      const at = (m.index || 0) + m[1].length; html += seg(line.slice(from, at)) + `<i>${seg(m[2])}</i>`; from = (m.index || 0) + m[0].length;
+    }
+    return `<p class="nar">${html + seg(line.slice(from))}</p>`;
   }
   if (!SEG1.test(line)) return `<p class="nar">${inline(line)}</p>`;
   const parts = line.split(SEG).filter(p => p && p.trim());

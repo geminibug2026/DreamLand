@@ -191,8 +191,8 @@ function setup() {
     const host = document.createElement('div'); host.className = on ? 'col mm-panel' : 'col'; panelOff = mountInto(host, <Panel chat={chat} msgs={msgs || []} />); return host; } });
   x.actions.push({ owner: OWNER, id: 'memoria-record', get label() { return t('memoria.feat.act.record'); }, icon: 'feather', run: async (msg, chat) => {
     if (msg.role !== 'assistant') return toast(t('memoria.feat.act.onlyAssistant'));
-    ensureCfg(); chatApi.setStatus(t('memoria.feat.act.organizing'));
-    try { const mem = await M.commit(chat!, cur().msgs, msg, { force: true }); const tt = mem.turns.find(y => y.msgId === msg.id); toast(tt?.failed ? t('memoria.feat.act.recordFailMsg', { error: tt.error || '' }) : t('memoria.feat.act.recorded'), tt?.failed ? 'err' : 'ok'); } catch (e) { toast(t('memoria.feat.act.recordFail', { error: (e as Error).message }), 'err'); } finally { chatApi.setStatus(''); chatApi.redraw(); }
+    ensureCfg();   // 진행은 장기기억 패널의 등이 보여 준다 (위 줄에는 띄우지 않는다)
+    try { const mem = await M.commit(chat!, cur().msgs, msg, { force: true }); const tt = mem.turns.find(y => y.msgId === msg.id); toast(tt?.failed ? t('memoria.feat.act.recordFailMsg', { error: tt.error || '' }) : t('memoria.feat.act.recorded'), tt?.failed ? 'err' : 'ok'); } catch (e) { toast(t('memoria.feat.act.recordFail', { error: (e as Error).message }), 'err'); } finally { chatApi.redraw(); }
   } });
   /** 메시지 하나를 막간/이야기로 직접 고른다 (설정의 「막간 분류」와 같은 처리 — 메뉴 문구는 고정이라 누를 때마다 뒤집는다) */
   x.actions.push({ owner: OWNER, id: 'memoria-side', get label() { return t('memoria.feat.act.side'); }, icon: 'moon', run: async (msg, chat) => {

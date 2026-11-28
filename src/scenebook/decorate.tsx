@@ -14,7 +14,7 @@ import { showPlans } from './dialogs';
 import type { Job, Msg, PlanRecord, Scene, Slot, Swipe } from './types';
 
 import { confirmBox, menu } from '../ui';
-import { chatApi } from '../chat/actions';
+import { chatApi, holdForIllust } from '../chat/actions';
 import { cur, flat, guard, shownTitle } from './util';
 import { Illust } from './illust';
 import { IllustPic } from '../chat/IllustPic';
@@ -152,6 +152,7 @@ function extras(main: HTMLElement, m: Msg, sw: Swipe, jobs: Job[]) {
   if (old?.dataset.sig === sig) return;
   old?.remove();
   if (!planning && !pending.length && !failed.length && !drafts.length && !hidden && !note) return;
+  if (!old) holdForIllust();   // 답변 아래에 처음 자리가 생길 때: 맨 아래로 끌려 내려가지 않게 (읽던 답변이 그 높이만큼 위로 밀려 올라가지 않게)
   const node = make('div', 'sb-extras'); node.dataset.sig = sig;
   mountNode(node, <Extras m={m} sw={sw} pending={pending} failed={failed} drafts={[...drafts]} hidden={hidden} note={note ? plan : null} planning={planning} />);
   (main.querySelector(':scope > .msg-tools') || main.lastChild)?.before(node);

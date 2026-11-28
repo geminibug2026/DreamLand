@@ -410,13 +410,10 @@ def('imagine', { alias: ['sd', 'img', 'image'], run: async (a, c) => {
   const last = [...msgs].reverse().find(m => m.role === 'assistant');
   if (!arg || SCENE_WORDS.includes(arg.toLowerCase())) {
     if (!last) return warn(c, 'noReply');
-    chatApi.setStatus?.(tx('imagining'));
-    try { [scene] = await Illust.analyze(chat, msgs, last, undefined, { manual: true }) as Record<string, unknown>[]; } finally { chatApi.setStatus?.(''); }
+    [scene] = await Illust.analyze(chat, msgs, last, undefined, { manual: true }) as Record<string, unknown>[];
   } else scene = { prompt: arg };
   if (A(a, 'negative')) scene.negative = A(a, 'negative');
-  chatApi.setStatus?.(tx('imagining'));
-  let rec;
-  try { rec = await Illust.render(chat, scene, Illust.genConfig(over)); } finally { chatApi.setStatus?.(''); }
+  const rec = await Illust.render(chat, scene, Illust.genConfig(over));   // 진행을 위 줄(대화 제목 옆)에 띄우지 않는다
   const target = msgs[msgs.length - 1];
   if (!quiet && target) { Illust.insert(target.swipes[target.sw], rec); await chatApi.save(); redraw(); }
   return rec.data;

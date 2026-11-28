@@ -66,7 +66,7 @@ function Illusts({ m, s }: { m: Msg; s: Swipe }) {
   if (!s.illust?.length) return null;
   const big = (it: IllustItem) => openModal({ title: '', wide: true, body: <div className="col"><img className="full-img" src={Illust.url(it.id) || Illust.data(it.id)} />{sceneLabel(it) && <b>{sceneLabel(it)}</b>}<p className="hint">{[it.camera, it.prompt, ...(it.characters || []).map(x => typeof x === 'string' ? x : `${x.name || ''}: ${[x.outfit, x.action].filter(Boolean).join(', ')}`)].filter(Boolean).join(' · ')}</p></div> });
   return <div className="illusts">{s.illust.map(it => <figure className="illust" key={it.slotId || it.id} data-photo={it.photo ? '' : undefined}>
-    <IllustPic id={it.id} alt={t('chat.illust.alt')} onClick={() => big(it)} />
+    <IllustPic id={it.id} alt={t('chat.illust.alt')} onClick={() => big(it)} w={it.versions?.[it.sel]?.config?.width} h={it.versions?.[it.sel]?.config?.height} />   {/* 그릴 때의 크기로 자리를 먼저 잡는다 (새 그림이 풀리기 전 한 프레임 동안 칸이 납작해지며 화면이 튀지 않게) */}
     <figcaption>
       <IconBtn ic="refresh" title={t('chat.illust.redraw')} cls="tiny" onClick={() => drawScene(m, { title: it.title, camera: it.camera, prompt: it.prompt, negative: it.negative, characters: it.characters })} />
       <IconBtn ic="edit" title={t('chat.illust.editDraw')} cls="tiny" onClick={() => illustDialog(m, it.prompt)} />

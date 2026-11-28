@@ -108,12 +108,13 @@ export function quietLeft(from: unknown, to: unknown, d = new Date()) {
 // ── pure:end ──
 
 // ════════ 지시문 (모두 설정 창에서 고칠 수 있고, 비우면 여기 기본값을 쓴다) ════════
-export const SCENE_OFFER = `[scene: title="short title", place="where", time="when"] — use this ONLY at the moment you and {{user}} actually meet face to face, or something starts happening that cannot be texted (arriving at the door, a call turning into a visit, an accident). From then on the story is told as a written scene instead of messages. Never use it for ordinary chatting.`;
+export const SCENE_OFFER = `[scene: title="short title", place="where", time="when"] — use this ONLY at the moment you and {{user}} actually meet face to face, or something starts happening that cannot be texted (arriving at the door, a call turning into a visit, an accident). From then on the story is told as a written scene instead of messages. Never use it for ordinary chatting. The reply that carries it is still a texting reply: write your messages in the usual line format and put the command on its own last line. Do not write the meeting itself there — the scene opens right after, and you write it in prose then.`;
 export const SCENE_RULES = `<scene>
 The messenger chat has moved into a live scene: "{{title}}"{{place}}. You and {{user}} are now in the same place, so this is no longer texting and the one-line message format is set aside until the scene ends.
 - Write roleplay prose in the same language as the chat: narration, {{char}}'s actions, and {{char}}'s spoken lines in "double quotes". Never write {{user}}'s actions, lines or thoughts; stop where {{user}} would respond.
 - Keep continuity with the messages above: what was said and promised, the mood you were both in, the time of day.
 - Each reply moves the scene one step — something is done, said or noticed. A few short paragraphs, not a chapter.
+- Never open by echoing {{user}}: do not repeat their last line back, not even as a question ("No more money?" right after "I have no more money…"), and do not paraphrase it. Start from {{char}}'s own reaction, decision or new line.
 - Never echo yourself: do not reuse sentences, images or sentence patterns from your earlier replies (above all the last one), and do not describe again what was already described. Pick up from the new moment with new actions, sensations and words.
 - When the scene has naturally ended (you part ways, someone leaves or falls asleep), finish your reply and add one last line: [scene_end: summary="one sentence about what happened"]. After that you two go back to texting. Do not end it early.
 </scene>`;

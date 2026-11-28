@@ -231,6 +231,11 @@ function appendMsg(m: Msg) { cur.fresh.add(m.id); flush('msgs'); }
 // 풀린 뒤에는 모듈에 있는 빈 함수로 되돌린다 — 안에서 새로 만든 빈 함수는 그 자리의 스크롤 칸(sc)을 붙잡아, 떠난 대화 화면 전체가 메모리에 남는다
 const NOOP = () => { };
 let unpin: () => void = NOOP, pinned = false;
+/** 답변 아래에 삽화 자리(그리는 중 칸)가 생겼다: 맨 아래 붙들기를 풀고, 잠시(2초) 답변 끝의 「맨 아래로」도 하지 않는다 —
+ *  읽던 답변이 그 칸 높이만큼 위로 밀려 올라갔다 내려왔다 하지 않게. 칸은 보던 자리 아래에 조용히 생기고, 다 그려지면 그 자리에서 그림으로 바뀐다 */
+let illustAt = -1e9;
+export const holdForIllust = () => { unpin(); illustAt = performance.now(); };
+const illustHeld = () => performance.now() - illustAt < 2000;
 export function pinBottom(ms = 1400) {
   unpin(); const sc = ui.scroll, box = ui.msgs; if (!sc || !box || !window.ResizeObserver) return;
   const ro = new ResizeObserver(() => { if (sc.isConnected) sc.scrollTop = sc.scrollHeight; }), evs = ['wheel', 'touchstart', 'pointerdown', 'keydown'];
@@ -403,11 +408,11 @@ export async function translateInput() {
   try { inp.value = await translator()(text, S.settings.translate.inputLang || 'English', { chat: cur.chat }); inp.dispatchEvent(new Event('input')); } catch (e) { toast(t('chat.translate.fail', { err: errMsg(e) }), 'err'); } finally { setStatus(''); }
 }
 // ── 삽화 ──
+// 진행은 답변 안의 「그리는 중」 칸이 보여 준다 — 위 줄(대화 제목 옆)에는 띄우지 않는다 (이미 정보가 많은 자리)
 export function drawScene(m: Msg, scene: SceneSpec, at?: { chat: Room; msgs: Msg[] }) {
-  setStatus(t('chat.status.drawing'));
   const g = [...runs.values()].find(r => r.msgs.includes(m)), chat = at?.chat || g?.chat || cur.chat!, list = at?.msgs || g?.msgs || cur.msgs;
   Illust.enqueue(chat, m, scene as unknown as Record<string, unknown>, async err => {
-    setStatus(''); if (err) return toast(t('chat.illust.fail', { err: err.message }), 'err');
+    if (err) return toast(t('chat.illust.fail', { err: err.message }), 'err');
     await saveIn(chat, list, m, live => m.swipes.forEach((sw, i) => { const t = live.swipes?.[i]; if (t && t.text === sw.text) { if (sw.illust) t.illust = sw.illust; if (sw.illustPlan) t.illustPlan = sw.illustPlan; if (sw.illustDraft) t.illustDraft = sw.illustDraft; } }));
   });
 }
@@ -871,7 +876,7 @@ export async function generate(type: GenType = 'normal', opt: GenOpt = {}): Prom
         if (lv.sceneEnd && chat.scene?.on) await closeScene(lv.sceneEnd.summary || '', true);
         else if (sc && modeOf(chat) === 'talk' && !chat.scene?.on && S.settings.modes.scenes !== false) setTimeout(() => { if (cur.chat === chat && !cur.busy) void openScene(sc, true); }, talked ? 1400 : 0);
       }
-      if (endStick && cur.chat === chat) { toBottom(); pinBottom(talked ? 8000 : 1500); }   // 손을 대면 바로 풀린다
+      if (endStick && cur.chat === chat && !illustHeld()) { toBottom(); pinBottom(talked ? 8000 : 1500); }   // 손을 대면 바로 풀린다 · 방금 답변 아래에 삽화 자리가 생겼으면 내려가지 않는다
       if (talked && final && cur.chat === chat && S.settings.modes.stagger !== false && type !== 'continue') void revealLines(target);
       if (cur.chat === chat) { drawSide(); drawDossier(); if (cur.drawer) drawDrawer(); } else drawSide();   // 다른 방에 있으면 목록(답 받는 중 · 안 읽음)만
       if (final) void afterReply(chat, msgs);   // 기억 기록 · 번역 · 상태 갱신은 그 방을 보고 있지 않아도 한다 (선택지 · 이어 말하기처럼 화면에 붙은 것만 그 방일 때)
@@ -887,7 +892,7 @@ async function afterReply(chat: Room, msgs: Msg[]) {
   const tail = msgs[msgs.length - 1];
   if (st.illust.auto && tail?.role === 'assistant' && !tail.swipes[tail.sw].illust?.length && (st.illust.mode === 'call') && !noScene(chat, tail) && msgs.filter(m => m.role === 'assistant').length % Math.max(1, st.illust.every || 1) === 0) { const sw0 = tail.swipes[tail.sw]; Illust.planStart(sw0); Illust.analyze(chat, msgs, tail, undefined, { manual: false }).then(sc => sc.slice(0, st.illust.maxScenes || 1).forEach(x => drawScene(tail, x, { chat, msgs }))).catch(e => toast(t('chat.illust.planFail', { err: errMsg(e) }), 'err')).finally(() => Illust.planEnd(sw0)); }   // 장면을 고르는 동안(기억 정리를 기다리는 때 포함)에도 채팅방에 그림 자리가 보이게
   // 기억 정리는 뒤에서 한다 — 번역 · 상태 갱신 · 선택지가 기록(과 요약 · 검사)이 끝나기를 기다리지 않는다. 실패하면 장부에 남아 나중에 다시 한다
-  if (st.memory.enabled && st.memory.auto && tail?.role === 'assistant') { const note = t('chat.status.memorizing'); if (shown()) setStatus(note); void Auditor.recordSoon(chat, msgs, tail).then(() => { if (cur.drawer && cur.chat === chat) drawDrawer(); }, e => toast(t('chat.memory.fail', { err: errMsg(e) }), 'err')).finally(() => { if (cur.status === note) setStatus(''); }); }
+  if (st.memory.enabled && st.memory.auto && tail?.role === 'assistant') { void Auditor.recordSoon(chat, msgs, tail).then(() => { if (cur.drawer && cur.chat === chat) drawDrawer(); }, e => toast(t('chat.memory.fail', { err: errMsg(e) }), 'err')); }   // 진행은 장기기억 패널의 등이 보여 준다 (위 줄에는 띄우지 않는다)
   if (st.translate.auto && tail?.role === 'assistant' && !tail.swipes[tail.sw].tr) await translate(tail, { chat, msgs });
   if (st.tracker.enabled && st.tracker.mode !== 'inline') await track(chat, msgs);
   if (shown()) maybeChime(chat, msgs);
