@@ -132,16 +132,19 @@ export const thumbsWarm: Promise<void> = (async () => {
 const quick = new Map<string, string>();
 const quickMap = () => quick;
 const blobKey = new Map<string, string>();   // blob 주소 → 그 그림의 열쇠
+/** 그림의 아주 작은 사본(webp 그림 글자). 초상 일꾼이 화면 밖에서 만든다 — 일꾼을 못 쓰면 여기서 (켠 뒤 한동안 끊기던 것) */
+async function tinyOf(b: Blob, px: number, q: number): Promise<string | null> {
+  const r = await avJob({ tiny: b, px, q });
+  if (typeof r.url === 'string') return r.url;
+  if (typeof OffscreenCanvas === 'undefined' || typeof createImageBitmap === 'undefined') return null;
+  const bmp = await createImageBitmap(b), k = Math.min(1, px / bmp.width), w = Math.max(1, Math.round(bmp.width * k)), h = Math.max(1, Math.round(bmp.height * k));
+  const c = new OffscreenCanvas(w, h); c.getContext('2d')!.drawImage(bmp, 0, 0, w, h); bmp.close();
+  const out = await c.convertToBlob({ type: 'image/webp', quality: q });
+  return new Promise<string>((res, rej) => { const f = new FileReader(); f.onload = () => res(String(f.result)); f.onerror = rej; f.readAsDataURL(out); });
+}
 async function quickPut(k: string, b: Blob) {
   const m = quickMap(); if (m.has(k)) return;
-  if (typeof OffscreenCanvas === 'undefined' || typeof createImageBitmap === 'undefined') return;
-  try {
-    const bmp = await createImageBitmap(b), w = Math.min(QPX, bmp.width), h = Math.max(1, Math.round(bmp.height * w / bmp.width));
-    const c = new OffscreenCanvas(w, h); c.getContext('2d')!.drawImage(bmp, 0, 0, w, h); bmp.close();
-    const out = await c.convertToBlob({ type: 'image/webp', quality: 0.75 });
-    const url = await new Promise<string>((res, rej) => { const f = new FileReader(); f.onload = () => res(String(f.result)); f.onerror = rej; f.readAsDataURL(out); });
-    if (url.length <= QBYTES) m.set(k, url);
-  } catch { /* 못 만들면 덮개에 그 초상만 빠진다 */ }
+  try { const url = await tinyOf(b, QPX, 0.75); if (url && url.length <= QBYTES) m.set(k, url); } catch { /* 못 만들면 덮개에 그 초상만 빠진다 */ }
 }
 /** blob 그림 주소의 아주 작은 사본 (켤 때 덮개용 — 없으면 undefined) */
 export const quickOfBlob = (u: string) => { const k = blobKey.get(u); return (k ? quickMap().get(k) : undefined) || byUrl.get(u); };
@@ -149,13 +152,10 @@ export const quickOfBlob = (u: string) => { const k = blobKey.get(u); return (k 
 const byUrl = new Map<string, string>();
 export function quickFor(u: string, b: Blob, px = 480) {
   setTimeout(async () => {
-    if (byUrl.has(u) || typeof OffscreenCanvas === 'undefined' || typeof createImageBitmap === 'undefined') return;
+    if (byUrl.has(u)) return;
     try {
-      const bmp = await createImageBitmap(b), k = Math.min(1, px / bmp.width), w = Math.max(1, Math.round(bmp.width * k)), h = Math.max(1, Math.round(bmp.height * k));
-      const c = new OffscreenCanvas(w, h); c.getContext('2d')!.drawImage(bmp, 0, 0, w, h); bmp.close();
-      const out = await c.convertToBlob({ type: 'image/webp', quality: 0.7 });
-      const url = await new Promise<string>((res, rej) => { const f = new FileReader(); f.onload = () => res(String(f.result)); f.onerror = rej; f.readAsDataURL(out); });
-      if (url.length > 90000) return;
+      const url = await tinyOf(b, px, 0.7);
+      if (!url || url.length > 90000) return;
       byUrl.set(u, url); while (byUrl.size > 12) byUrl.delete(byUrl.keys().next().value as string);
     } catch { /* 덮개에 그 그림만 빠진다 */ }
   }, 1500);

@@ -21,7 +21,15 @@ export interface ModalProps {
 }
 
 const FADE = 180;   // .modal-wrap.out 이 사라지는 시간
-const host = () => document.getElementById('modals')!;
+const host = () => { const h = document.getElementById('modals')!; watchOpen(h); return h; };
+// 창이 하나라도 있으면 <html class="modal-open"> (CSS 가 body:has(.modal-wrap) 없이 보게 — :has 는 화면 어디가 바뀌어도 문서 전체를 다시 계산하게 한다)
+let watched: Element | null = null;
+function watchOpen(h: Element) {
+  if (watched === h) return; watched = h;
+  const sync = () => document.documentElement.classList.toggle('modal-open', !!document.querySelector('.modal-wrap'));
+  new MutationObserver(sync).observe(h, { childList: true }); sync();
+}
+if (typeof document !== 'undefined') { const h = document.getElementById('modals'); if (h) watchOpen(h); }
 const newWrap = () => { const d = document.createElement('div'); d.className = 'modal-wrap'; return d; };
 
 /**

@@ -1,0 +1,1 @@
+import{t as e}from"./ui-CIx8VaHb.js";var t={name:`atlas`,Component:e};export{t as page};

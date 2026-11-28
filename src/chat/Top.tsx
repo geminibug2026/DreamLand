@@ -30,7 +30,8 @@ function Gauge() {
 export const Top = memo(function Top() {
   useCh('top');
   const c = cur.chat!, chars = charsOf(c), conn = S.connFor(c);
-  useEffect(() => { if (ui.layout) tint(ui.layout, chars[0] ?? null); });   // 대화 화면 전체가 주인공 초상의 색을 띤다
+  const lead = chars[0];
+  useEffect(() => { if (ui.layout) tint(ui.layout, lead ?? null); }, [lead?.id, lead?.avatar]);   // 대화 화면 전체가 주인공 초상의 색을 띤다 (주인공 · 초상이 바뀔 때만)
   const talk = modeOf(c) === 'talk', p0 = talk && chars[0] ? presenceOf(c, chars[0]) : null, label = clockLabel(c);
   const gaming = !!(c as { game?: { on?: boolean } }).game?.on;
   // RP · 대화 · 게임은 한 번에 하나만: 게임 중에 RP · 대화를 고르면 게임은 잠시 멈추고(시트는 그대로), 게임을 고르면 이어서 한다

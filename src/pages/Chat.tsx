@@ -96,6 +96,9 @@ function ChatPage({ arg }: { arg?: unknown }) {
     return () => { live = false; releaseView(); ui.layout = ui.scroll = ui.msgs = ui.side = null; ui.input = null; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+  const drawerOn = !!cur.drawer;
+  useEffect(() => { document.documentElement.classList.toggle('chat-drawer', drawerOn); }, [drawerOn]);   // 서랍이 열렸는지를 문서 맨 위에도 (다른 곳의 CSS 가 body:has() 없이 보게)
+  useEffect(() => () => document.documentElement.classList.remove('chat-drawer'), []);
   return <section className={['chat-layout', cur.drawer && 'with-drawer', cur.sideOpen && 'show-side'].filter(Boolean).join(' ')} ref={layout}>
     <aside className="chat-side" ref={sideRef}><Side /></aside>
     <aside className="dossier">{st === 'ready' ? <Dossier /> : null}</aside>

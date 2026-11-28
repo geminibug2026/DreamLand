@@ -67,7 +67,9 @@ function setup() {
     }
     schedule();
   });
-  new MutationObserver(schedule).observe(document.getElementById('page') || document.body, { childList: true, subtree: true });
+  // 대화 메시지 쪽이 바뀔 때만 꾸민다 (입력창 · 알림 · 다른 화면의 변화에는 깨지 않는다)
+  const inChat = (r: MutationRecord) => { const t = r.target as Element; if (t.closest?.('.msgs')) return true; for (const n of r.addedNodes) if (n instanceof Element && (n.matches('.msgs, article.msg') || n.querySelector('.msgs, article.msg'))) return true; return false; };
+  new MutationObserver(recs => { if (recs.some(inChat)) schedule(); }).observe(document.getElementById('page') || document.body, { childList: true, subtree: true });
 }
 
 export const feature = { name: 'scenebook', setup };

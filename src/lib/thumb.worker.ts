@@ -4,7 +4,7 @@
 //  · 캐릭터 줄에서 그림만 뺀 사본을 만든다 (strip) · 저장된 줄의 지문을 낸다 (verify) — 앱이 켜질 때 그림까지 통째로 읽지 않게
 import { avHeavy, avKey, liteOf, type LiteRow } from './avkey';
 
-interface Job { n: number; src?: string; id?: string; px?: number; full?: string; strip?: string[]; verify?: boolean; warm?: boolean; ping?: boolean }
+interface Job { n: number; src?: string; id?: string; px?: number; full?: string; strip?: string[]; verify?: boolean; warm?: boolean; ping?: boolean; tiny?: Blob; q?: number }
 const THUMB_MIN = 120_000;   // 이보다 짧은 그림은 줄이지 않는다 (원본 그대로)
 
 let dbp: Promise<IDBDatabase> | null = null;
@@ -62,6 +62,16 @@ self.onmessage = async (e: MessageEvent<Job>) => {
   const j = e.data, n = j.n, front = j.src != null || j.id != null || j.full != null;
   if (front) fg++;
   try {
+    if (j.tiny) {   // 켤 때 덮개(lib/bootsnap)에 넣을 아주 작은 그림 글자 (webp). 화면 쪽에서 하면 그림마다 그리고 · 묶고 · 글자로 바꾸느라 켠 뒤 한동안 끊긴다
+      if (typeof OffscreenCanvas === 'undefined' || typeof createImageBitmap === 'undefined') return postMessage({ n, skip: true });
+      const bmp = await createImageBitmap(j.tiny), k = Math.min(1, (j.px || 224) / bmp.width), w = Math.max(1, Math.round(bmp.width * k)), h = Math.max(1, Math.round(bmp.height * k));
+      const c = new OffscreenCanvas(w, h), g = c.getContext('2d'); if (!g) { bmp.close(); return postMessage({ n, skip: true }); }
+      g.drawImage(bmp, 0, 0, w, h); bmp.close();
+      const out = await c.convertToBlob({ type: 'image/webp', quality: j.q ?? 0.75 });
+      const FRS = (self as unknown as { FileReaderSync?: new () => { readAsDataURL(b: Blob): string } }).FileReaderSync;
+      const url = FRS ? new FRS().readAsDataURL(out) : await new Promise<string>((res, rej) => { const f = new FileReader(); f.onload = () => res(String(f.result)); f.onerror = rej; f.readAsDataURL(out); });
+      return postMessage({ n, url });
+    }
     if (j.ping) return postMessage({ n, ok: typeof indexedDB !== 'undefined' });   // 그림을 줄이지 못하는 브라우저(OffscreenCanvas 없음)여도 저장소만 읽을 수 있으면 된다 — 그때는 원본을 Blob 으로 건넨다
     if (j.src != null) {   // 그림 글자를 받아 줄인다 (페르소나 · 방금 고른 그림)
       if (!/^data:[^,]*;base64,/i.test(j.src)) return postMessage({ n, skip: true });

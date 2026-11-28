@@ -1,0 +1,1 @@
+export{u as APP_VERSION,d as TEMPLATE,f as catalog,p as enabled,h as initExtensions,g as install,_ as installFromUrl,v as loaded,y as readCatalog,b as setEnabled,x as unload}from"./boot-DzWh1Wtx.js";

@@ -460,3 +460,8 @@ html.dl-app .modal-wrap { padding-top: max(20px, env(safe-area-inset-top, 0px));
 .xr.sub .xr-tt b { font-weight: 600; font-size: .94em; }
 .xr.sub .xr-desc { padding-left: 40px; }
 @media (min-width: 720px) { .xr:not(.sub) .xr-desc, .xr:not(.sub) .xr-acts { padding-left: 46px; } .xr-acts { justify-content: flex-start; } }
+/* 안전망: 화면 · 메시지가 그리다 오류를 냈을 때 */
+.page-crash { margin: 48px auto; max-width: 520px; padding: 20px 18px; display: flex; flex-direction: column; gap: 10px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); text-align: center; }
+.page-crash small, .msg-broken-box small { color: var(--dim); overflow-wrap: anywhere; } .page-crash .row { justify-content: center; gap: 8px; }
+.msg.msg-broken { display: block; } .msg-broken-box { display: flex; flex-direction: column; gap: 6px; padding: 12px 14px; border: 1px dashed var(--line); border-radius: 10px; background: var(--surface2); }
+.msg-broken-box pre { margin: 0; max-height: 220px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: .85em; }

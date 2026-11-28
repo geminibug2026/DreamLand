@@ -25,6 +25,8 @@ import { t, getLang, fmtDate } from '../i18n';
 import { I } from '../lib/icons';
 import { emit } from '../lib/core';
 import { Reacts } from '../extras/reactions';
+import { copyText } from '../lib/clip';
+import { Boundary } from '../ui/Boundary';
 
 // 게임 카드는 게임 기록이 있는 메시지에서만 그린다 — 그 코드는 그때 받는다 (게임을 하지 않는 대화에는 받지 않는다)
 const GameCard = lazyComp(() => import('../game/ui').then(m => m.GameCard));
@@ -62,6 +64,12 @@ export function illustDialog(m: Msg, preset = '') {
   });
 }
 
+/** 그리다 오류가 난 메시지: 원문을 그대로(꾸미지 않고) 보여 주고 무엇이 잘못됐는지 적는다 */
+function BrokenMsg({ m, err }: { m: Msg; err: Error }) {
+  const text = m.swipes?.[m.sw]?.text ?? '';
+  return <article className="msg msg-broken" data-id={m.id} role="alert"><div className="msg-broken-box"><b>{t('chat.msg.renderFail')}</b><small>{err.message}</small><pre>{text.slice(0, 2000)}</pre>
+    <div className="row"><button type="button" className="btn ghost" onClick={() => void redraw(m)}>{t('shell.retry')}</button></div></div></article>;
+}
 function Illusts({ m, s }: { m: Msg; s: Swipe }) {
   if (!s.illust?.length) return null;
   const big = (it: IllustItem) => openModal({ title: '', wide: true, body: <div className="col"><img className="full-img" src={Illust.url(it.id) || Illust.data(it.id)} />{sceneLabel(it) && <b>{sceneLabel(it)}</b>}<p className="hint">{[it.camera, it.prompt, ...(it.characters || []).map(x => typeof x === 'string' ? x : `${x.name || ''}: ${[x.outfit, x.action].filter(Boolean).join(', ')}`)].filter(Boolean).join(' · ')}</p></div> });
@@ -88,14 +96,14 @@ function EditBox({ m, close }: { m: Msg; close: () => void }) {
   </div>;
 }
 
-interface MsgProps { m: Msg; idx: number; last: boolean; cont: boolean; still: boolean; picked: boolean }
+interface MsgProps { m: Msg; idx: number; last: boolean; cont: boolean; still: boolean; picked: boolean; tail: number }
 /** ⋯ 메뉴에서 기능 항목이 들어갈 묶음: 항목 id 가 먼저, 없으면 주인(owner). 모르는 것(확장)은 '그 밖' */
 const ACT_GROUP: Record<string, string> = {
   expr: 'look', scenebook: 'look', illust: 'look',
   'flow-checkpoint': 'record', almanac: 'record', 'tts-save': 'record', 'alm-promise': 'record', 'alm-day': 'record', memoria: 'record', 'th-notes': 'record',
   'flow-regen-why': 'rewrite', 'th-blend': 'rewrite', 'guide-why': 'rewrite',
 };
-const MsgItem = memo(function MsgItem({ m, idx, last, cont, still, picked }: MsgProps) {
+const MsgItem = memo(function MsgItem({ m, idx, last, cont, still, picked, tail }: MsgProps) {
   useCh('m:' + m.id);
   const [editing, setEditingRaw] = useState(false);
   // 편집 상자로 바뀌어 높이가 달라져도 이 메시지가 화면에서 제자리에 남게
@@ -108,7 +116,7 @@ const MsgItem = memo(function MsgItem({ m, idx, last, cont, still, picked }: Msg
   const toned = grouped && m.role === 'assistant' && !!(who && 'avatar' in who && who.avatar);   // 여럿이 있는 방: 말하는 이마다 제 색
   const streaming = cur.paint.has(m.id);
   const cls = ['msg', streaming && 'streaming', m.role === 'user' ? 'user' : m.role === 'assistant' ? 'ai' : 'sys', m.hidden && 'hidden-msg', grouped && m.role !== 'system' && 'grouped', cont && 'cont', m.scene && 'in-scene', (m as { direct?: boolean }).direct && 'is-direct',
-    m.role === 'system' && m.curtain && 'curtain-msg', m.role === 'system' && m.curtain?.kind, m.role === 'system' && !m.curtain && m.dice && 'dice-msg', still && 'still', picked && 'picked', last && 'is-last'].filter(Boolean).join(' ');   // is-last: 마지막 메시지 (CSS 가 :last-of-type 으로 찾으면 메시지를 하나 끼울 때마다 모든 메시지의 스타일을 다시 계산한다)
+    m.role === 'system' && m.curtain && 'curtain-msg', m.role === 'system' && m.curtain?.kind, m.role === 'system' && !m.curtain && m.dice && 'dice-msg', still && 'still', picked && 'picked', last && 'is-last', tail && 'last-say', tail === 2 && 'before-sys'].filter(Boolean).join(' ');   // is-last: 마지막 메시지 (CSS 가 :last-of-type 으로 찾으면 메시지를 하나 끼울 때마다 모든 메시지의 스타일을 다시 계산한다)
   const art = (kids: ReactNode) => <article className={cls} data-id={m.id} ref={el => { if (el && toned) tint(el, S.get('chars', m.charId) ?? null); }}>{kids}</article>;
   const del = <IconBtn ic="trash" title={t('common.delete')} onClick={() => void delMsg(m)} />;
 
@@ -127,7 +135,7 @@ const MsgItem = memo(function MsgItem({ m, idx, last, cont, still, picked }: Msg
   if (m.role === 'system') return art(<div className="sys-line">{body}<div className="msg-tools"><IconBtn ic="edit" title={t('chat.msg.edit')} onClick={() => setEditing(true)} />{del}</div></div>);
 
   const canSwipe = m.role === 'assistant' && (m.swipes.length > 1 || last);
-  const copy = () => { void navigator.clipboard.writeText(s.text); toast(t('chat.msg.copied')); };
+  const copy = () => { void copyText(s.text).then(ok => toast(t(ok ? 'chat.msg.copied' : 'chat.msg.copyFail'), ok ? undefined : 'err')); };   // http 로 연 휴대폰 · LAN 에서도 복사되게
   // ⋯ 메뉴: 늘 쓰는 것만 바로 보이고, 기능이 얹은 항목은 세 묶음(그림 · 기록 · 다시 쓰기) 안으로 들어간다
   const more = (e: MouseEvent<HTMLButtonElement>) => {
     const at = e.currentTarget, act = (a: (typeof X.actions)[number]) => ({ label: a.label || '', ic: a.icon || 'sparkle', onclick: () => { void a.run(m, cur.chat); } });
@@ -198,11 +206,15 @@ export function Messages() {
   if (clockOn) for (let i = Math.min(cur.from, cur.head); i < total; i++) { const m = list[i]; if (!m.ts) continue; const d = dayOf(Clock.timeOf(chat, m)); if (d !== day) { day = d; seps.set(i, d); } }
   const out: ReactNode[] = [];
   const end = cur.cut > 0 && cur.cut < total ? cur.cut : total;   // 먼 옛 메시지로 건너가 있으면 그 언저리까지만
+  // 그려 둔 것 가운데 마지막 대화 메시지 (뒤에 주사위 같은 시스템 카드만 있어도 그 답변의 단추를 남긴다). CSS 가 :has(~ .msg) 로 찾으면
+  // 글자가 붙을 때마다 모든 메시지의 스타일을 다시 계산한다 — 받는 중에 휴대폰에서 끊기던 큰 까닭
+  let lastSay = -1; for (let i = end - 1; i >= Math.max(0, cur.head); i--) if (list[i].role !== 'system') { lastSay = i; break; }
   for (let i = Math.max(0, cur.head); i < end; i++) {
     const m = list[i], prev = list[i - 1], sep = seps.get(i);
     if (sep !== undefined) out.push(<div className="daysep" key={`sep:${cur.epoch}:${i}`}><span>{sep}</span></div>);
     const cont = grouped && m.role !== 'system' && !!prev && prev.role === m.role && (prev.charId || '') === (m.charId || '') && !prev.dice && dayKey(prev.ts) === dayKey(m.ts);
-    out.push(<MsgItem key={`${m.id}:${cur.epoch}:${cur.revs.get(m.id) || 0}`} m={m} idx={i} last={i === total - 1} cont={cont} still={!cur.fresh.has(m.id)} picked={picked === m.id} />);
+    // 메시지 하나가 그리다 오류를 내도(깨진 카드 · 정규식 · 확장) 대화 화면 전체가 죽지 않게 그 메시지만 대신 보인다
+    out.push(<Boundary key={`${m.id}:${cur.epoch}:${cur.revs.get(m.id) || 0}`} label="메시지" fallback={err => <BrokenMsg m={m} err={err} />}><MsgItem m={m} idx={i} last={i === total - 1} cont={cont} still={!cur.fresh.has(m.id)} picked={picked === m.id} tail={i === lastSay ? (i < end - 1 ? 2 : 1) : 0} /></Boundary>);
   }
   // 누른 메시지 하나만 고른다 (좁은 화면 · 터치에서 도구를 여는 방법)
   const pick = (e: MouseEvent<HTMLDivElement>) => {

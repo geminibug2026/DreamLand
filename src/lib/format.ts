@@ -229,17 +229,19 @@ function watchFrames() {
 const STK_ANY = /(<img class="xt-stk[^>]*>|<span class="xt-stk-gone">[^<]*<\/span>)/;
 const STK_ONLY = new RegExp(`^\\s*(?:${STK_ANY.source}\\s*)+$`);
 export interface RenderOpts { bubbles?: boolean; style?: string; prose?: boolean }
+const HTML_BLOCK = /^\s*<(div|table|details|style|section|article|center|ul|ol|pre|blockquote|figure|svg|p|h[1-6]|span|font|img|br|hr)\b/i;
+const FENCE = /^\s*(```+|~~~+)/;   // 실리태번(showdown)처럼 ``` 와 ~~~ 둘 다 코드 블럭
+const fenceClose = (mark: string) => new RegExp('^\\s*' + (mark[0] === '`' ? '`' : '~') + '{' + mark.length + ',}\\s*$');
 export function render(text: unknown, { bubbles = true, style, prose = true }: RenderOpts = {}): string {
   style ||= bubbles ? 'bubbles' : 'plain'; chatProse = prose;
   if (!text) return '';
   const lines = String(text).replace(/\r\n?/g, '\n').split('\n');
   let html = '', i = 0;
-  const HTML_BLOCK = /^\s*<(div|table|details|style|section|article|center|ul|ol|pre|blockquote|figure|svg|p|h[1-6]|span|font|img|br|hr)\b/i;
   while (i < lines.length) {
     const line = lines[i];
-    const fence = line.match(/^\s*(```+|~~~+)/);   // 실리태번(showdown)처럼 ``` 와 ~~~ 둘 다 코드 블럭
+    const fence = line.match(FENCE);
     if (fence) {
-      const mark = fence[1], lang = line.trim().slice(mark.length).trim(), close = new RegExp('^\\s*' + (mark[0] === '`' ? '`' : '~') + '{' + mark.length + ',}\\s*$'); const buf: string[] = []; i++;
+      const mark = fence[1], lang = line.trim().slice(mark.length).trim(), close = fenceClose(mark); const buf: string[] = []; i++;
       while (i < lines.length && !close.test(lines[i])) buf.push(lines[i++]);
       i++;
       const code = buf.join('\n');
@@ -278,6 +280,78 @@ export function render(text: unknown, { bubbles = true, style, prose = true }: R
     html += paragraph(line, style); i++;
   }
   return sanitize(html);
+}
+
+// ── 받는 중인 글 꾸미기: 앞쪽의 다 쓴 줄은 한 번 꾸민 것을 이어 쓰고, 끝쪽만 새로 꾸민다 ──
+// 답이 길어질수록 글자가 올 때마다 처음부터 다시 꾸미면(마크다운 · 정화) 한 번에 드는 시간이 늘어 휴대폰에서 끊긴다.
+// 나누는 자리는 render 가 블록을 새로 시작하는 줄 머리 가운데 (코드 블록 · HTML 블록 · 인용 · 목록 · 표 밖), 그때까지 글에 연 태그가 모두 닫혔고
+// 앞쪽 HTML 이 태그로 끝나는 곳뿐이다 — 그러면 앞뒤를 따로 꾸며 이어 붙인 것이 render(전체) 와 같다. 모르는 꼴이 나오면 거기서 더 나누지 않는다(통째로 꾸민다)
+const MULTI = /^\s*>\s?|^\s*([-*+]|\d+[.)])\s+|^\s*\|.*\|\s*$/;   // 다음 줄로 이어질 수 있는 블록 (인용 · 목록 · 표)
+const VOID = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'param', 'source', 'track', 'wbr']);
+const RAWTEXT = new Set(['style', 'script', 'textarea', 'title', 'xmp', 'noscript', 'noembed', 'noframes', 'iframe', 'plaintext']);
+const TAG_AT = /<(\/?)([a-zA-Z][^\s/>]*)[^>]*>/y;
+/** 태그 하나를 열린 태그 목록에 반영한다. 어긋나면(닫는 짝이 안 맞음) false */
+function tagStep(tag: string, close: boolean, name: string, stack: string[]): boolean {
+  name = name.toLowerCase();
+  if (close) { if (stack[stack.length - 1] !== name) return false; stack.pop(); return true; }
+  if (VOID.has(name) || (tag.endsWith('/>') && stack.some(x => x === 'svg' || x === 'math'))) return true;
+  stack.push(name); return true;
+}
+/** HTML 블록(브라우저가 글 그대로 읽는다)의 태그를 따라간다. 덜 쓴 태그 · 주석 · <!…> 처럼 모르는 것이 있으면 false */
+function trackHtml(s: string, stack: string[]): boolean {
+  for (let i = s.indexOf('<'); i >= 0; i = s.indexOf('<', i)) {
+    if (s.startsWith('<!--', i)) { const e = s.indexOf('-->', i + 4); if (e < 0) return false; i = e + 3; continue; }
+    TAG_AT.lastIndex = i; const m = TAG_AT.exec(s);
+    if (!m) { if (/[a-zA-Z/!?]/.test(s[i + 1] || '')) return false; i++; continue; }   // '<' 뒤가 글자가 아니면 그냥 글자
+    i += m[0].length; const name = m[2].toLowerCase();
+    if (!m[1] && RAWTEXT.has(name)) { const e = s.toLowerCase().indexOf('</' + name, i), gt = e < 0 ? -1 : s.indexOf('>', e); if (gt < 0) return false; i = gt + 1; continue; }   // <style> 따위의 속은 글자
+    if (!tagStep(m[0], !!m[1], name, stack)) return false;
+  }
+  return true;
+}
+/** 마크다운 줄(inline 이 온전한 태그만 살린다)의 태그를 따라간다 */
+function trackInline(line: string, stack: string[]): boolean {
+  for (const m of line.replace(/`[^`\n]+`/g, '').matchAll(/<!--[\s\S]*?-->|<(\/?)([a-zA-Z][^\s/<>]*)[^<>]*>/g)) {
+    if (m[0].startsWith('<!--')) continue;
+    if (!m[1] && RAWTEXT.has(m[2].toLowerCase())) return false;
+    if (!tagStep(m[0], !!m[1], m[2], stack)) return false;
+  }
+  return true;
+}
+/** text 를 앞뒤로 나눌 수 있는 가장 먼 자리 (줄 머리). from 은 이미 나눌 수 있는 자리 — 거기서부터 본다. 없으면 from */
+function streamCut(text: string, from: number): number {
+  let i = from, best = from, mode = 0, close: RegExp | null = null, prevOk = true, block = '';   // mode 0 보통 · 1 HTML 블록 · 2 코드 블록
+  const stack: string[] = [];
+  for (;;) {
+    const nl = text.indexOf('\n', i); if (nl < 0) break;   // 마지막 줄은 아직 쓰는 중일 수 있다
+    if (i > from && mode === 0 && prevOk && !stack.length) best = i;
+    const line = text.slice(i, nl); i = nl + 1;
+    if (mode === 2) { if (close!.test(line)) { mode = 0; prevOk = true; } continue; }
+    if (mode === 1) { if (line.trim()) { block += '\n' + line; continue; } mode = 0; prevOk = true; if (!trackHtml(block, stack)) return best; block = ''; continue; }
+    if (line.includes('\r')) return best;
+    const f = line.match(FENCE);
+    if (f) { close = fenceClose(f[1]); mode = 2; prevOk = false; continue; }
+    if (!line.trim()) { prevOk = true; continue; }
+    if (STK_ANY.test(line)) return best;   // 딱지가 낀 줄은 render 가 여러 줄로 쪼갠다 — 여기서 더 나누지 않는다
+    if (HTML_BLOCK.test(line)) { mode = 1; block = line; prevOk = false; continue; }
+    if (!trackInline(line, stack)) return best;
+    prevOk = !MULTI.test(line);
+  }
+  return best;
+}
+export interface StreamRender { key: string; src: string; html: string }
+export const newStream = (): StreamRender => ({ key: '', src: '', html: '' });
+const optKey = (opts: RenderOpts) => `${opts.style || (opts.bubbles === false ? 'plain' : 'bubbles')}|${opts.prose === false ? 0 : 1}${blockRemote() ? 1 : 0}${noFrames() ? 1 : 0}|${getLang()}`;
+/** 받는 중인 글 꾸미기: head + tail 이 render(text) 와 같다. head 는 지난번 것에 뒤로 덧붙기만 하거나(같은 글 뒤에 더 왔을 때) 처음부터 다시 짜인다 */
+export function renderStream(text: unknown, opts: RenderOpts, st: StreamRender): { head: string; tail: string } {
+  const src = text ? String(text) : '', key = optKey(opts);
+  if (st.key !== key || !src.startsWith(st.src)) { st.key = key; st.src = ''; st.html = ''; }
+  const cut = streamCut(src, st.src.length);
+  if (cut > st.src.length) {
+    const seg = render(src.slice(st.src.length, cut), opts);
+    if (!seg || seg.endsWith('>')) { st.html += seg; st.src = src.slice(0, cut); }   // 앞쪽이 글자로 끝나면 뒤 글자와 한 덩이로 읽힐 수 있다 — 이어 붙이지 않는다
+  }
+  return { head: st.html, tail: render(src.slice(st.src.length), opts) };
 }
 
 // 다 쓴 글의 화면 꼴을 기억해 둔다: 같은 글 · 같은 모양이면 마크다운 풀이와 정화를 다시 하지 않는다

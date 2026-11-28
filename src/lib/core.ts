@@ -504,7 +504,8 @@ export interface Store {
   msgsFast(chatId: string): Promise<Msg[]>;
   /** 메모리에 들고 있는 그 방의 목록 (없으면 undefined) — 읽기만 할 때 */
   msgsCached(chatId: string): Msg[] | undefined;
-  saveMsgs(chat: Chat, list: Msg[]): Promise<void>;
+  /** snap: 저장할 그 순간의 목록 사본 (기다리지 않고 저장을 걸어 둘 때 — 그사이 list 에 붙는 것은 이번 저장에 들어가지 않는다) */
+  saveMsgs(chat: Chat, list: Msg[], snap?: Msg[]): Promise<void>;
   /** 메시지 목록만 저장한다 (대화방의 미리보기 · 개수 · 시각은 고치지 않는다) */
   putMsgs(chatId: string, list: Msg[]): Promise<void>;
   /** 저장된 대화에서 ids 의 메시지만 fn 으로 고쳐 쓴다 (화면이 들고 있는 목록을 통째로 덮어쓰지 않게). 고친 수 */
@@ -520,9 +521,15 @@ export interface Store {
   connFor(chat?: Chat | null): Conn | undefined;
   presetFor(chat?: Chat | null): Preset;
   persona(chat?: Chat | null): Persona;
-  exportAll(): Promise<Record<string, unknown>>;
+  /** assets: false 면 그림 · 에셋(가장 큰 묶음)을 빼고 글 · 설정만 — 빠르고 가볍다 */
+  exportAll(o?: { assets?: boolean }): Promise<Record<string, unknown>>;
   importAll(data: unknown, replace?: boolean): Promise<void>;
 }
+// 설정 저장: 잇달아 바꾸면 0.2초 모아 한 번에 쓴다. 창을 내리거나 닫을 때는 기다리지 않고 바로 쓴다 (바꾸자마자 앱을 닫아도 남게)
+let setTimer: ReturnType<typeof setTimeout> | undefined, setDirty = false;
+const writeSettings = async () => { setDirty = false; clearTimeout(setTimer); await DB.put('kv', await Vault.packSettings()); };
+export const flushSettings = () => { if (setDirty) void writeSettings(); };
+if (typeof document !== 'undefined') { document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') flushSettings(); }); addEventListener('pagehide', flushSettings); }
 const ixOf: Record<string, { arr: unknown; len: number; last?: string } | undefined> = {};
 export const S: Store = {
   chars: [], chats: [], personas: [], lore: [], presets: [], conns: [], regex: [], settings: defaultSettings(),
@@ -584,6 +591,7 @@ export const S: Store = {
     const list = (this as unknown as Record<string, Colls[K][]>)[coll];
     const i = list.findIndex(x => x.id === obj.id);
     if (i >= 0) list[i] = obj; else list.push(obj);
+    if (this._ix) delete this._ix[coll]; delete ixOf[coll];   // 찾기 색인은 다음 get 때 새로 (목록을 다른 곳에서 고쳐도 낡은 색인을 믿지 않게)
     if (coll === 'conns') { const packed = await Vault.packConn(obj as Conn); if (packed.sec) (obj as Conn).sec = packed.sec; await DB.put(coll, packed); }
     else if (coll === 'chars') { const before = (obj as Char).avatar; await DB.put(coll, obj); Av.settle(obj as Char, before); }
     else await DB.put(coll, obj);
@@ -594,12 +602,13 @@ export const S: Store = {
   async remove(coll, id) {
     const self = this as unknown as Record<string, { id: string }[]>;
     self[coll] = self[coll].filter(x => x.id !== id);
+    if (this._ix) delete this._ix[coll]; delete ixOf[coll];
     await DB.del(coll, id);
     if (coll === 'conns') await Secrets.del(id);
     if (coll === 'chats') { await lazy?.one('msgs', id); await MS.remove(msgIo, id); await DB.del('mem', id); await DB.del('kv', 'vec:' + id).catch(() => { }); await DB.del('kv', 'memcp:' + id).catch(() => { }); emit('chat:deleted', id); }
     emit(coll, null);
   },
-  saveSettings: debounce(async () => DB.put('kv', await Vault.packSettings()), 200),
+  saveSettings: () => { setDirty = true; clearTimeout(setTimer); setTimer = setTimeout(() => void writeSettings(), 200); },
   set(patch) { Object.assign(this.settings, patch); this.saveSettings(); emit('settings', patch); },
   holdAvatars: ids => Av.hold(ids),
   avatarData: o => Av.data(o?.avatar),
@@ -615,7 +624,7 @@ export const S: Store = {
     return r.list;
   },
   msgsCached: chatId => msgCache.get(chatId),
-  async saveMsgs(chat, list) {
+  async saveMsgs(chat, list, snap) {
     chat.count = list.length;
     let last: Msg | undefined; for (let i = list.length - 1; i >= 0; i--) if (list[i].role !== 'system') { last = list[i]; break; }
     last ||= list[list.length - 1];
@@ -623,7 +632,7 @@ export const S: Store = {
     chat.updatedAt = tail ? Math.max(tail.ts || 0, tail.swipes?.[tail.sw]?.ts || 0) || now() : now();
     chat.preview = last ? msgText(last).replace(/\s+/g, ' ').slice(0, 90) : '';
     await lazy?.one('msgs', chat.id);
-    const e = extVer.get(chat.id) || 0; await MS.write(msgIo, chat.id, list);
+    const e = extVer.get(chat.id) || 0; await MS.write(msgIo, chat.id, snap || list);
     if (e === (extVer.get(chat.id) || 0)) msgKeep(chat.id, list);   // 그사이 다른 곳에서 이 방을 썼으면 다음에 다시 읽는다
     await this.save('chats', chat, true);
   },
@@ -651,9 +660,10 @@ export const S: Store = {
     const own = this.get('personas', chat?.personaId), bound = this.get('personas', this.bindOf(chat).personaId);
     return (own && (chat as Chat).personaAuto === false ? own : bound || own) || this.get('personas', this.settings.activePersona) || this.personas[0];
   },
-  async exportAll() {
+  async exportAll(o = {}) {
     const out: Record<string, unknown> = { app: 'dreamland', version: 1, exportedAt: new Date().toISOString() };
-    for (const c of STORES) out[c] = await DB.all(c);
+    // 그림을 빼면 assets 칸을 아예 두지 않는다: 이 백업으로 되살려도 지금 그림은 그대로 남는다
+    for (const c of STORES) if (c !== 'assets' || o.assets !== false) out[c] = await DB.all(c);
     out.msgs = MS.flatten(out.msgs as MS.HeadRow[]);   // 긴 대화의 조각은 한 방 한 줄({ id, list })로 합쳐 넣는다 — 예전 판 · 다른 도구도 읽게
     out.conns = (out.conns as Conn[]).map(({ sec: _sec, ...c }) => { void _sec; return { ...c, apiKey: '', serviceAccount: '' }; });   // 비밀 값은 백업에 넣지 않는다 (암호문도)
     out.mem = (out.mem as unknown[]).map(m => JSON.parse(JSON.stringify(m, (_k, v) => ArrayBuffer.isView(v) ? undefined : v)));   // 벡터는 다시 계산할 수 있는 캐시
@@ -672,9 +682,15 @@ export const S: Store = {
       if (c === 'conns') rows = rows.map(r => { const o = oldConns.get(r.id as string); return o ? { ...r, apiKey: r.apiKey || o.apiKey || '', serviceAccount: r.serviceAccount || o.serviceAccount || '', ...(o.sec ? { sec: o.sec } : {}) } : r; });
       if (c === 'kv') rows = rows.filter(r => !/^(ext:|extdata:|vec:)/.test(String(r.id)) && (replace || r.id !== 'settings'))   // 합쳐 넣을 때는 지금 설정을 그대로 둔다
         .map(r => r.id === 'settings' ? { ...r, exts: oldSet?.exts || {}, ...(oldSet?.vault ? { vault: oldSet.vault } : {}), ...(oldSet?.illustSec ? { illustSec: oldSet.illustSec } : {}), illust: { ...(r.illust as Plain || {}), naiKey: (r.illust as Plain | undefined)?.naiKey || (oldSet?.illust as Plain | undefined)?.naiKey || '' } } : r);
-      if (replace) { if (c === 'kv') { for (const r of await DB.all('kv')) if (!/^(ext:|extdata:)/.test(String(r.id))) await DB.del('kv', r.id); } else await DB.clear(c); }
-      else if (c === 'msgs') { const stale = await MS.staleParts(msgIo, rows as unknown as MS.HeadRow[]); if (stale.length) await DB.batch('msgs', (_o, log) => { for (const id of stale) log.del(id); }); }   // 덮어쓸 방에 남은 조각 (가져온 목록과 어긋난다)
+      if (!replace && c === 'msgs') { const stale = await MS.staleParts(msgIo, rows as unknown as MS.HeadRow[]); if (stale.length) await DB.batch('msgs', (_o, log) => { for (const id of stale) log.del(id); }); }   // 덮어쓸 방에 남은 조각 (가져온 목록과 어긋난다)
+      // 바꿔 넣기도 먼저 비우지 않는다: 새 것을 다 써 넣은 뒤에야 백업에 없는 옛 줄을 지운다.
+      // (예전엔 비운 다음 넣어서, 넣다가 저장 공간 부족 · 창 닫힘으로 멈추면 그 묶음의 지금 자료가 통째로 사라졌다)
       await DB.bulk(c, rows);
+      if (replace) {
+        const keep = new Set(rows.map(r => String(r.id))), keepExt = (k: IDBValidKey) => c === 'kv' && /^(ext:|extdata:)/.test(String(k));
+        const old = (await DB.keys(c)).filter(k => !keep.has(String(k)) && !keepExt(k));
+        if (old.length) await DB.batch(c, (_o, log) => { for (const k of old) log.del(k); });
+      }
     }
     await this.load();
     // 합쳐 넣을 때도 백업 설정 안의 "서로 이어 주는 것"은 들인다 (지금 것이 먼저): 캐릭터 · 프리셋 정규식 허락, 정규식 묶음, 연결 프로필, 폴더, 게시판의 캐릭터별 페르소나, 삽화의 캐릭터 생김새, 캐릭터 에셋 설정, 템플릿, 빠른 답장 세트, 전역 변수

@@ -51,6 +51,8 @@ export async function start(opts: Shell = {}) {
   try {
     pm('start'); await shell.before?.(); pm('before');   // 비어 있는 브라우저면 서버 자료 폴더의 자료를 먼저 가져온다 (src/datafolder/hydrate.ts)
     await S.load(); pm('load');
+    // 브라우저가 저장 공간이 모자랄 때 이 앱의 자료를 지우지 않게 '오래 보관'을 청한다 (크롬 · 사파리는 묻지 않고 정한다. 묻는 창을 띄우는 파이어폭스에서는 청하지 않는다)
+    try { const st = navigator.storage; if (st?.persist && !/firefox/i.test(navigator.userAgent) && !(await st.persisted?.())) void st.persist().catch(() => { }); } catch { /* 지원하지 않는 브라우저 */ }
     shell.loaded?.();
     // 프리셋의 옛 '요약 메모리' 칸은 이제 장기기억이 들어가는 자리다
     for (const p of S.presets || []) { let ch = false; for (const b of p.blocks || []) if (b.kind === 'summary' && (b.name === '요약 메모리' || b.content === '[Story so far]\n{{slot}}')) { b.name = '장기기억 자리'; if (b.content === '[Story so far]\n{{slot}}') b.content = '{{slot}}'; ch = true; } if (ch) await S.save('presets', p, true); }

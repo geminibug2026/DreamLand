@@ -448,12 +448,18 @@ async function restoreBackup(name) {
   return { records: n, written, trashed, pre: pre?.name || '', epoch: newEpoch() };
 }
 let lastDaily = '', lastBig = 0;
-async function dailyCheck() {   // 오늘 백업이 없으면 하나 만든다 (serial 안에서)
+async function dailyCheck() {   // 오늘 백업이 없으면 하나 만든다 (kickDaily 가 저장 줄 밖에서 부른다)
   const today = dayKey(clock()); if (lastDaily === today) return null;
   const has = (await listBackups()).some(b => dayKey(b.at) === today);
   if (has) { lastDaily = today; await pruneBackups(); return null; }
   const r = await makeBackup('daily'); if (r) lastDaily = today;   // 자료가 아직 없으면 다음 저장 때 다시 본다
   return r;
+}
+// 하루 백업: 저장 줄(serial) 밖에서 돈다. 기록 파일은 늘 통째로 바꿔 쓰고(atomicWrite) 그림은 내용 이름이라, 도는 중에 저장이 와도 백업 파일은 깨지지 않는다
+let dailyRun = null;
+function kickDaily() {
+  if (dailyRun || lastDaily === dayKey(clock())) return;
+  dailyRun = new Promise(r => setTimeout(r, 3000)).then(() => dailyCheck()).catch(e => console.error('하루 백업 실패', e)).finally(() => { dailyRun = null; });
 }
 async function bigBackup(reason) { if (clock() - lastBig < 120000) return null; lastBig = clock(); return makeBackup(reason); }   // 큰 작업 직전 (2분에 한 번까지)
 async function dirSize(dir) { let n = 0; for (const d of await fsp.readdir(dir, { withFileTypes: true }).catch(() => [])) { const p = path.join(dir, d.name); n += d.isDirectory() ? await dirSize(p) : (await fsp.stat(p).catch(() => ({ size: 0 }))).size; } return n; }
@@ -477,7 +483,7 @@ async function storeOps(body) {
     });
   }
   return serial(async () => {
-    await dailyCheck().catch(e => console.error('하루 백업 실패', e));
+    kickDaily();   // 하루 백업은 저장을 붙잡지 않고 뒤에서 (그림이 많으면 몇 분 걸려, 그동안 모든 저장이 기다리다 실패하던 것)
     if (ops.filter(o => o && o.op === 'del').length >= 20) await bigBackup('pre-delete').catch(e => console.error('백업 실패', e));
     const results = [];
     for (const o of ops) {
@@ -526,7 +532,7 @@ async function storeApi(req, res, url) {
   }
   if (req.method !== 'POST') return send(res, 405, { error: 'method' });
   // 창을 닫을 때의 sendBeacon 은 머리글을 달 수 없다: 같은 출처(Origin)일 때만 받는다
-  if (p === 'beacon') { if (req.headers.origin !== `http://${req.headers.host}`) return send(res, 403, { error: 'forbidden' }); }
+  if (p === 'beacon') { if (!req.headers.origin || !sameHost(req)) return send(res, 403, { error: 'forbidden' }); }
   else if (req.headers['x-dreamland'] !== '1') return send(res, 403, { error: 'forbidden' });
   const body = await readBody(req, 512 * 1024 * 1024);
   if (p === 'put' || p === 'beacon') return send(res, 200, await storeOps(body));
@@ -620,11 +626,15 @@ function termPrint(b) {
   console.log(out.join('\n'));
 }
 
+/** 같은 곳에서 온 요청인지: 주소의 호스트(이름:포트)가 이 서버와 같은지만 본다 — https 터널 · 역방향 프록시로 열어도 앱이 서버와 이야기할 수 있게 (다른 웹사이트는 그대로 막힌다) */
+function sameHost(req) {
+  let oh = ''; try { oh = new URL(String(req.headers.origin)).host; } catch { return false; }
+  return !!oh && (oh === req.headers.host || oh === req.headers['x-forwarded-host']);
+}
 const UNSAFE_KEY = /^(__proto__|constructor|prototype)$/;
 async function api(req, res, url) {
   // 다른 웹사이트가 이 로컬 서버를 호출하지 못하게 한다
-  const origin = req.headers.origin;
-  if (origin && origin !== `http://${req.headers.host}`) return send(res, 403, { error: 'forbidden origin' });
+  if (req.headers.origin && !sameHost(req)) return send(res, 403, { error: 'forbidden origin' });
   // 폴더 읽기는 서버를 실행한 PC 에서 접속했을 때만 허용한다
   const local = isLocal(req);
   if (!local && /^\/api\/(fs|detect|resolve)/.test(url.pathname)) return send(res, 403, { error: '이 기능은 서버를 실행한 PC 에서만 쓸 수 있습니다' });
@@ -989,7 +999,7 @@ async function staleBuild() {
 
 module.exports = { Store, server };
 if (require.main !== module) return;
-cleanTmp(STORE_DIR).then(() => cleanTmp(BACKUP_DIR)).then(() => serial(dailyCheck)).catch(e => console.error('자료 폴더 확인 실패', e));
+cleanTmp(STORE_DIR).then(() => cleanTmp(BACKUP_DIR)).then(() => kickDaily()).catch(e => console.error('자료 폴더 확인 실패', e));
 server.on('error', e => {
   if (e.code === 'EADDRINUSE') console.error(`\n  ${PORT}번 포트를 이미 쓰고 있어요. 드림랜드가 이미 켜져 있다면 브라우저에서 http://localhost:${PORT} 를 열어 주세요.\n  다른 포트로 열려면 PORT 환경 변수를 정해 주세요. (예: PORT=4180)\n`);
   else console.error(e);

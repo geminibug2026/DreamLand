@@ -1,7 +1,7 @@
 // 초상 일꾼(thumb.worker.ts)에 일을 맡기는 창구. 일꾼을 못 만들면 쓰는 쪽이 예전 방식으로 돈다
 import type { LiteRow } from './avkey';
 
-export interface AvReply { n: number; ok?: boolean; blob?: Blob; orig?: boolean; skip?: boolean; gone?: boolean; error?: string; rows?: LiteRow[]; fps?: [string, string][]; done?: boolean }
+export interface AvReply { n: number; ok?: boolean; blob?: Blob; orig?: boolean; skip?: boolean; gone?: boolean; error?: string; rows?: LiteRow[]; fps?: [string, string][]; done?: boolean; url?: string }
 let worker: Worker | null | undefined, wn = 0, crashes = 0;
 const waits = new Map<number, (r: AvReply) => void>();
 function get(): Worker | null {

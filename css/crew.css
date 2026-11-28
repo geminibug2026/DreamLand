@@ -97,8 +97,9 @@
 .cr-seats-tick { margin: 0; padding: 0 14px 10px; font-size: 12.5px; line-height: 1.5; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .cr-seats-tick b { font-weight: 500; color: var(--dim); margin-right: 8px; font-size: 11px; letter-spacing: .06em; }
 
 /* 서랍이 열리면 그 옆으로 비켜 선다 */
-@media (min-width: 821px) { body:has(.chat-layout.with-drawer) .cr-seats { transform: translateX(-352px); } }
-@media (max-width: 820px) { body:has(.chat-layout.with-drawer) .cr-seats { display: none; } }
+/* chat-drawer: 대화 화면의 서랍이 열려 있다 (src/pages/Chat.tsx — body:has() 는 문서 전체를 다시 계산하게 해서 쓰지 않는다) */
+@media (min-width: 821px) { html.chat-drawer .cr-seats { transform: translateX(-352px); } }
+@media (max-width: 820px) { html.chat-drawer .cr-seats { display: none; } }
 
 /* ════════ 메시지 아래의 표시 ════════ */
 .cr-under { display: grid; gap: 6px; margin-top: 8px; justify-items: start; }

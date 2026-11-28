@@ -389,11 +389,24 @@ export function traceRegex(textIn: string, opts: EnvOpts = {}): { out: string; s
   for (const it of regexScripts({ chat: env.chat, charId: env.charId, preset: env.preset, all: true })) { const s = regexStep(it, text, env); steps.push(s); if (!s.skip) text = s.after as string; }
   return { out: text, steps };
 }
+// 프롬프트를 짤 때 · 메시지를 그릴 때는 메시지마다 applyRegex 를 부른다 (긴 방이면 수백 번). 같은 틱 안에서는 범위별 스크립트 목록과
+// 놓일 자리(who) · 적용 방식(target) · 고칠 때(edit)로 거른 목록을 한 번만 짠다 — 휴대폰에서 프롬프트 짜는 시간의 1/3 이 목록을 다시 짜는 데 들었다
+interface ScriptMemo { chat: Chat | null | undefined; charId?: string; preset?: Preset | null; its: ScriptIt[]; pass: Map<string, Regex[]> }
+let scriptMemo: { src: unknown[]; list: ScriptMemo[] } | null = null;
+function scriptsNow(env: RegexEnv): ScriptMemo {
+  const src = [S.regex, S.regex.length, S.presets, S.settings, S.settings.regexAllow];
+  if (!scriptMemo || scriptMemo.src.some((x, i) => x !== src[i])) { if (!scriptMemo) queueMicrotask(() => { scriptMemo = null; }); scriptMemo = { src, list: [] }; }
+  let m = scriptMemo.list.find(x => x.chat === env.chat && x.charId === env.charId && x.preset === env.preset);
+  if (!m) { m = { chat: env.chat, charId: env.charId, preset: env.preset, its: regexScripts(env), pass: new Map() }; scriptMemo.list.push(m); }
+  return m;
+}
 export function applyRegex<T>(textIn: T, opts: EnvOpts = {}): T {
   if (!textIn || typeof textIn !== 'string') return textIn;
   let text: string = textIn;
-  const env = regexEnv(opts);
-  for (const it of regexScripts(env)) { if (regexSkip(it.r, env)) continue; text = runRegexScript(it.r, text, env.ctx); if (!text) break; }
+  const env = regexEnv(opts), m = scriptsNow(env), k = `${env.who}|${env.target}|${env.edit ? 1 : 0}`;
+  let pass = m.pass.get(k);
+  if (!pass) { const base = { who: env.who, target: env.target, edit: env.edit }; pass = m.its.filter(it => !regexSkip(it.r, base)).map(it => it.r); m.pass.set(k, pass); }   // 깊이를 뺀 조건으로 미리 거른다 (깊이는 아래에서 메시지마다)
+  for (const r of pass) { if (regexSkip(r, env)) continue; text = runRegexScript(r, text, env.ctx); if (!text) break; }
   return text as T;
 }
 
@@ -1190,7 +1203,9 @@ async function call(conn: Conn, url: string, opts: CallOpts): Promise<Response> 
   }
 }
 async function callOnce(conn: Conn, url: string, { method = 'POST', headers = {}, body, signal }: CallOpts): Promise<Response> {
-  headers = { ...headers, ...jsonOr<Record<string, string>>(conn.extraHeaders, {}) };
+  // 사용자가 적은 머리글이 기본 머리글을 덮는다. 대소문자만 다른 같은 머리글(Authorization · authorization)이 둘 다 가면 값이 합쳐져 인증이 깨지므로 하나로
+  const extra = jsonOr<Record<string, string>>(conn.extraHeaders, {}), low = new Set(Object.keys(extra).map(k => k.toLowerCase()));
+  headers = { ...Object.fromEntries(Object.entries(headers).filter(([k]) => !low.has(k.toLowerCase()))), ...extra };
   const tap = signal ? taps.get(signal) : undefined;   // 터미널 로그(전체): 실제로 보낸 요청 · 받은 응답
   tap?.req(method, url, body);
   let res: Response | null | undefined;

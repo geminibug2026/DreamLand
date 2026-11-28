@@ -18,7 +18,7 @@ import { Assets } from '../lib/assets';
 import { Memory, Auditor } from '../lib/memlite';
 import { Illust, translateText } from '../lib/illust';
 import { Clock } from '../lib/clock';
-import { render, renderKept } from '../lib/format';
+import { render, renderKept, renderStream, newStream, type StreamRender } from '../lib/format';
 import { t, getLang, fmtDate, has as hasKey } from '../i18n';
 import { COMMANDS as ST_COMMANDS } from '../stscript/run';
 import '../stscript/commands';
@@ -287,21 +287,36 @@ export function shownText(m: Msg, at: RoomView = cur) {
 }
 /** 메시지 본문 HTML. keep: 다 쓴 글이면 꾸민 결과를 기억해 두었다 다시 쓴다 (받는 중인 글은 매번 달라지니 켜지 않는다) */
 export function bodyHtml(m: Msg, keep = false, at: RoomView = cur) {
-  const style = m.role === 'system' ? 'plain' : modeOf(at.chat) === 'talk' && !m.scene ? 'chat' : S.settings.rpBubbles ? 'bubbles' : 'novel';
-  const owners = assetOwners(at.chat);
-  // 에셋 그림은 짧은 blob: 주소 · 틀 · 크기까지 글에 넣은 뒤 꾸미므로, 기억해 둔 결과(renderKept)도 설정 · 보관함이 바뀌면 새로 꾸며진다. 받는 중에는 덜 쓴 {{img:: 를 가린다
-  return (keep ? renderKept : render)(Assets.inline(Assets.expand(shownText(m, at), owners, `${m.id}:${m.sw}`, { partial: !keep }), owners), { style, prose: m.role !== 'user' && talkProseOf(at.chat) === 'guess' });
+  return (keep ? renderKept : render)(bodySrc(m, keep, at), bodyOpts(m, at));
 }
-/** 받는 중인 본문을 새 글로 맞춘다: 앞에서부터 그대로인 조각(다 쓴 문단)은 두고, 달라진 데부터만 바꾼다.
- *  결과는 innerHTML = html 과 같다. 매 화면 본문 전체를 새로 만들지 않아 스타일 계산 · 배치가 늘어난 끝부분만큼만 든다 (긴 답일수록 차이가 크다) */
+const bodyOpts = (m: Msg, at: RoomView) => ({ style: m.role === 'system' ? 'plain' : modeOf(at.chat) === 'talk' && !m.scene ? 'chat' : S.settings.rpBubbles ? 'bubbles' : 'novel', prose: m.role !== 'user' && talkProseOf(at.chat) === 'guess' });
+/** 꾸미기 직전의 글. 에셋 그림은 짧은 blob: 주소 · 틀 · 크기까지 글에 넣은 뒤 꾸미므로, 기억해 둔 결과(renderKept)도 설정 · 보관함이 바뀌면 새로 꾸며진다. 받는 중에는 덜 쓴 {{img:: 를 가린다 */
+function bodySrc(m: Msg, keep: boolean, at: RoomView) { const owners = assetOwners(at.chat); return Assets.inline(Assets.expand(shownText(m, at), owners, `${m.id}:${m.sw}`, { partial: !keep }), owners); }
+/** 받는 중인 본문 (bodyHtml 과 같은 결과를 앞쪽 · 끝쪽으로): 앞쪽의 다 쓴 줄은 지난번에 꾸민 것을 이어 쓴다 (src/lib/format renderStream) */
+const streamBody = (m: Msg, st: StreamRender) => renderStream(bodySrc(m, false, cur), bodyOpts(m, cur), st);
+// 받는 중인 본문을 새 글로 맞출 때: 앞에서부터 그대로인 조각(다 쓴 문단)은 두고, 달라진 데부터만 바꾼다.
+// 결과는 innerHTML = html 과 같다. 매 화면 본문 전체를 새로 만들지 않아 스타일 계산 · 배치가 늘어난 끝부분만큼만 든다 (긴 답일수록 차이가 크다)
 let parseDoc: Document | null = null;
-function patchBody(el: Element, html: string) {
+/** el 의 at 번째 자식부터를 html 과 맞춘다: 그대로인 앞 노드는 두고 처음 달라진 데부터 바꾼다. rest 면 맞춘 뒤의 자식은 지운다 (아니면 다 같을 때 뒤는 그대로 둔다). html 의 노드 수 */
+function mergeAt(el: Element, at: number, html: string, rest: boolean): number {
   const box = (parseDoc ||= document.implementation.createHTMLDocument('')).body; box.innerHTML = html;   // 그림을 불러오지 않는 빈 문서에서 읽는다
-  let a = el.firstChild, b = box.firstChild;
+  const n = box.childNodes.length;
+  let a: ChildNode | null = el.childNodes[at] || null, b = box.firstChild;
   while (a && b && a.isEqualNode(b)) { a = a.nextSibling; b = b.nextSibling; }
-  while (a) { const n = a.nextSibling; a.remove(); a = n; }
-  while (b) { const n = b.nextSibling; el.appendChild(b); b = n; }
+  if (b || rest) { while (a) { const x = a.nextSibling; a.remove(); a = x; } while (b) { const x = b.nextSibling; el.appendChild(b); b = x; } }
   box.textContent = '';
+  return n;
+}
+/** 받는 중인 본문 맞추기: 앞쪽(head)이 지난번 것 뒤로 늘기만 했으면 늘어난 조각과 끝쪽만 읽어 맞춘다 (긴 답이라도 매 화면 끝부분만큼만 든다) */
+export interface StreamDom { el: Element | null; head: string; n: number }
+export function patchStream(el: Element, head: string, tail: string, d: StreamDom) {
+  if (d.el !== el || !head.startsWith(d.head)) {   // 처음 · React 가 다시 그린 뒤 · 앞쪽이 새로 짜였다: 통째로 맞추고 앞쪽 노드 수를 센다
+    mergeAt(el, 0, head + tail, true);
+    const box = (parseDoc ||= document.implementation.createHTMLDocument('')).body; box.innerHTML = head; d.n = box.childNodes.length; box.textContent = '';
+    d.el = el; d.head = head; return;
+  }
+  if (head.length > d.head.length) { d.n += mergeAt(el, d.n, head.slice(d.head.length), false); d.head = head; }
+  mergeAt(el, d.n, tail, true);
 }
 /** 메시지 옆에 적는 시각: 이야기 시계를 쓰는 방은 이야기 시각, 시각을 쓰지 않는 방은 비움 */
 export const msgClock = (m: Msg, s: Swipe) => { const k = Clock.mode(cur.chat); return k === 'none' ? '' : k === 'story' ? fmtTime(Clock.timeOf(cur.chat, m)) : fmtTime(s.ts || m.ts); };
@@ -451,6 +466,8 @@ export function speak(text: string, charId?: string, key = '') {   // 읽어 주
 }
 
 // ════════ 보내기 · 명령 ════════
+/** 지금 바꾼 화면이 한 번 그려질 때까지 (창이 숨어 있어 그리지 않으면 0.1초 뒤) */
+const painted = () => new Promise<void>(r => { let done = false; const go = () => { if (!done) { done = true; r(); } }; requestAnimationFrame(() => setTimeout(go, 0)); setTimeout(go, 100); });
 export async function send() {
   const inp = ui.input; if (cur.busy || !inp || !cur.chat) return;
   const raw = inp.value.trim();
@@ -476,7 +493,10 @@ export async function send() {
     if (chat.auto) chat.auto.streak = 0;
     cur.chimeRun = 0; clearTimeout(chimeTimer); Live.touch();
     inp.value = ''; inp.style.height = 'auto'; if (cur.chat === chat) toBottom();
-    S.touchMsgs(m); await S.saveMsgs(chat, msgs);
+    // 저장을 기다리지 않고 바로 답 받기를 시작한다 (휴대폰에서 말풍선이 0.1초쯤 늦게 뜨던 것). 저장은 지금 목록의 사본으로 — 곧 붙는 빈 답 칸은 이번 저장에 들어가지 않는다.
+    // 저장은 방마다 차례대로 쓰이므로 답이 끝난 뒤의 저장과 엇갈리지 않는다
+    S.touchMsgs(m); void S.saveMsgs(chat, msgs, msgs.slice()).catch(e => { console.error('[저장]', e); toast(errMsg(e), 'err'); });
+    await painted();   // 내 말이 먼저 화면에 그려진 뒤에 프롬프트를 짠다 (한 덩어리로 이어 돌면 그동안 내 말도 안 보인다)
   }
   groupAutoRun = 0; clearTimeout(groupAutoTimer);
   // 수동 순서인 그룹 방: 내가 보낸 뒤 아무도 저절로 답하지 않는다 — 입력창의 "다음에 말할 사람"으로 고른다
@@ -744,15 +764,16 @@ export async function closeScene(summary = '', auto = false) {
 // ════════ 생성 ════════
 /** 다음에 말할 사람을 고르는 데 끼어드는 자리 (src/threads 가 건다: 눈치껏 순서 · 귓속말을 들은 사람 · 자리에 없는 사람 빼기). pick = 이 사람으로 정함, pool = 이 사람들 가운데서 평소대로 */
 export const speakerHook: { fn: ((chat: Room, chars: Cast[], msgs: Msg[]) => { pick?: Cast; pool?: Cast[] } | null | undefined) | null } = { fn: null };
-function pickSpeaker(chars: Cast[]) {
-  const chat = cur.chat!, awake = chars.filter(c => !(chat.muted || []).includes(c.id)); if (awake.length) chars = awake;
-  if (chars.length > 1 && speakerHook.fn) { try { const h = speakerHook.fn(chat, chars, cur.msgs); if (h?.pick) return h.pick; if (h?.pool?.length) chars = h.pool; } catch (e) { console.warn('[다음 화자]', e); } }
+/** 다음에 말할 캐릭터. 뒤에서 다른 방의 답을 받을 때도 그 방의 차례 · 기록으로 고른다 (지금 보고 있는 방이 아니라) */
+function pickSpeaker(chat: Room, msgs: Msg[], chars: Cast[]) {
+  const awake = chars.filter(c => !(chat.muted || []).includes(c.id)); if (awake.length) chars = awake;
+  if (chars.length > 1 && speakerHook.fn) { try { const h = speakerHook.fn(chat, chars, msgs); if (h?.pick) return h.pick; if (h?.pool?.length) chars = h.pool; } catch (e) { console.warn('[다음 화자]', e); } }
   if (chars.length === 1) return chars[0];
-  const lastAi = [...cur.msgs].reverse().find(m => m.role === 'assistant'), tail = cur.msgs[cur.msgs.length - 1];
+  const lastAi = [...msgs].reverse().find(m => m.role === 'assistant'), tail = msgs[msgs.length - 1];
   const lastText = tail ? msgText(tail) : '';
   if (chat.groupOrder === 'list') { const i = chars.findIndex(c => c.id === lastAi?.charId); return chars[(i + 1) % chars.length]; }
   if (chat.groupOrder === 'pooled') {   // 돌아가며: 내 마지막 말 뒤로 아직 말하지 않은 사람 가운데 한 명. 모두 말했으면 방금 말한 사람만 빼고
-    const spoke = new Set<string>(); for (let i = cur.msgs.length - 1; i >= 0 && cur.msgs[i].role !== 'user'; i--) if (cur.msgs[i].role === 'assistant') spoke.add(cur.msgs[i].charId);
+    const spoke = new Set<string>(); for (let i = msgs.length - 1; i >= 0 && msgs[i].role !== 'user'; i--) if (msgs[i].role === 'assistant') spoke.add(msgs[i].charId);
     const fresh = chars.filter(c => !spoke.has(c.id)), rest = chars.filter(c => c.id !== lastAi?.charId), from = fresh.length ? fresh : rest.length ? rest : chars;
     return from[Math.floor(Math.random() * from.length)];
   }
@@ -778,14 +799,14 @@ export async function generate(type: GenType = 'normal', opt: GenOpt = {}): Prom
   let used = conn, fell = false;   // 실제로 답한 연결 (주 연결이 안 돼 대체 연결로 넘어갔으면 그쪽)
   const last = msgs[msgs.length - 1];
   if ((type === 'regen' || type === 'continue') && last?.role !== 'assistant') type = 'normal';
-  let speaker = opt.speaker || (type === 'normal' || type === 'impersonate' ? pickSpeaker(chars) : (S.get('chars', last.charId) || chars[0]));
+  let speaker = opt.speaker || (type === 'normal' || type === 'impersonate' ? pickSpeaker(chat, msgs, chars) : (S.get('chars', last.charId) || chars[0]));
   const preset = S.presetFor(chat), persona = S.persona(chat);
   const inScene = modeOf(chat) === 'talk' && !!chat.scene?.on, talkNow = modeOf(chat) === 'talk' && !inScene;
   if (!opt.chime) { cur.chimeRun = opt.proactive ? 0 : cur.chimeRun || 0; clearTimeout(chimeTimer); }
   // 오프라인인 캐릭터는 답하지 않는다. 그룹이면 깨어 있는 다른 캐릭터가 받고, 아무도 없으면 깨어난 뒤에 답한다
   if (talkNow && mo('presenceDelay') && type === 'normal' && !opt.proactive && !opt.chime && presenceOf(chat, speaker).status === 'offline') {
     const up = opt.speaker ? [] : awakeChars(chat).filter(c => presenceOf(chat, c).status !== 'offline');
-    if (up.length) speaker = pickSpeaker(up);
+    if (up.length) speaker = pickSpeaker(chat, msgs, up);
     else {
       const p = presenceOf(chat, speaker), wake = wakeMsOf(chat, speaker), owe = mo('offlineWake') !== false && last?.role === 'user';
       if (owe) { chat.owed ||= { at: now(), charId: speaker.id }; await S.save('chats', chat, true); }
@@ -837,18 +858,19 @@ export async function generate(type: GenType = 'normal', opt: GenOpt = {}): Prom
   const startTop = ui.scroll?.scrollTop ?? 0;   // 답변을 받는 동안 위로 올려 봤는지 가리는 기준
 
   let acc = '', raf = 0, apiThink = false, bodyEl: Element | null = null, reasonLen = -1;
+  const stream = newStream(), streamDom: StreamDom = { el: null, head: '', n: 0 };   // 받는 중인 본문: 앞쪽의 다 쓴 줄은 한 번만 꾸미고 · 한 번만 읽는다
   const talkStagger = !!built.talk && S.settings.modes.stagger !== false && type !== 'continue';
   // 느린 기기에서는 받는 글을 그릴 때마다 한 화면이 넘게 걸린다. 그리는 데 걸린 시간을 재서, 오래 걸리면 그만큼 띄엄띄엄 그린다 (스크롤 · 누름이 끼어들 틈을 남긴다). 빠른 기기는 그대로 매 화면 그린다
   let paintAt = 0, paintMs = 0, paintTm = 0;
   const paint = () => {   // 이 메시지 하나만 고친다
     raf = 0; if (!target) return;
     const began = paintAt = performance.now(); requestAnimationFrame(() => { paintMs = performance.now() - began; });   // 다음 화면이 시작될 때까지 = 꾸미기 + 배치 + 그리기
-    const html = (talkStagger ? '' : bodyHtml(target)) || TYPING;
+    const part = talkStagger ? { head: '', tail: '' } : streamBody(target, stream), head = part.head, tail = head || part.tail ? part.tail : TYPING, html = head + tail;
     cur.paint.set(target.id, html);
     if (!shown()) return;   // 다른 방을 보고 있다: 이 방으로 돌아오면 목록이 cur.paint 에서 받는 중인 글을 그린다
     // 본문만 바뀌었으면 React 를 거치지 않고 그 자리의 글만 바꾼다 (생각 글이 늘었거나 아직 그리지 않았으면 메시지를 다시 그린다)
     const rl = (sw?.reasoning || '').length;
-    if (bodyEl?.isConnected && rl === reasonLen) patchBody(bodyEl, html);
+    if (bodyEl?.isConnected && rl === reasonLen) patchStream(bodyEl, head, tail, streamDom);
     else { flush('m:' + target.id); reasonLen = rl; bodyEl = ui.msgs?.querySelector(`article.msg[data-id="${CSS.escape(target.id)}"] .msg-body`) || null; }
     if (S.settings.autoScroll) followBottom(atBottom);
     // 상태창 변수 블록(<UpdateVariable>)은 화면에 숨는다 — 답이 끝난 것처럼 보여도 아직 받는 중이면 그렇다고 알린다

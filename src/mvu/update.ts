@@ -242,7 +242,7 @@ export async function updateVariables(current_message_content: string, variables
   await host.emit(variable_events.COMMAND_PARSED + '_ended_for_zod', variables, commands, current_message_content);
   pathFixPass(commands);
   // 셈이 필요한 값(따옴표 없는 식 · 낱말)이 있을 때만 셈 모듈을 불러 둔다 (값 읽기는 동기라 미리)
-  if (commands.some(c => c.args.slice(1).some(needsMath))) await loadMath();
+  const mathVals = commands.flatMap(c => c.args.slice(1)).filter(needsMath); if (mathVals.length) await loadMath(mathVals);
 
   for (const command of commands) {
     const path = command.args[0], reason_str = command.reason ? `(${command.reason})` : '';

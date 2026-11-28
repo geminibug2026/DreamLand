@@ -4,12 +4,13 @@ import type { ComponentType } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { flushSync } from 'react-dom';
 import { DB, emit, on } from './lib/core';
-import { registerPage, route } from './lib/router';
+import { go, registerPage, route } from './lib/router';
 import { start, NAV } from './lib/boot';
 import { installMirror, type MirrorDb } from './datafolder/mirror';
 import { setMirror } from './datafolder/instance';
 import { hydrateFromServer } from './datafolder/hydrate';
 import { toast } from './ui';
+import { Boundary } from './ui/Boundary';
 import { lazyWarm } from './lib/lazy';
 import { Rail, openPalette } from './Shell';
 import { t, initLang } from './i18n';
@@ -33,7 +34,12 @@ const drop = () => { cur?.unmount(); cur = null; };
 function mount(root: HTMLElement, arg: unknown, Component: ComponentType<{ arg?: unknown }>) {
   drop(); opening++;
   const box = document.createElement('div'); box.style.display = 'contents'; root.append(box);
-  cur = createRoot(box); flushSync(() => cur!.render(<Component arg={arg} />));
+  cur = createRoot(box); flushSync(() => cur!.render(<Boundary label="화면" fallback={(err, retry) => <PageCrash err={err} retry={retry} />}><Component arg={arg} /></Boundary>));
+}
+/** 화면 하나가 그리다 오류를 냈을 때: 앱 전체가 빈 화면이 되지 않고 이 칸만 알린다 (다시 시도 · 홈으로) */
+function PageCrash({ err, retry }: { err: Error; retry: () => void }) {
+  return <div className="page-crash" role="alert"><b>{t('shell.pageCrash')}</b><small>{err.message}</small>
+    <div className="row"><button type="button" className="btn" onClick={retry}>{t('shell.retry')}</button><button type="button" className="btn ghost" onClick={() => go('home')}>{t('shell.goHome')}</button></div></div>;
 }
 on('route', page => { if (!names.has(String(page))) drop(); });
 

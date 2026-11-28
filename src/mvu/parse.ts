@@ -31,8 +31,33 @@ export const yamlStringifyQuoted = (v: unknown): string => YAML.stringify(v, { b
 
 // ── 셈 (mathjs): 따로 떼어 둔 mathEval.ts 를 셈이 필요할 때만 불러온다 (대화방을 열 때 0.9MB 를 풀지 않게) ──
 let mathMod: typeof import('./mathEval') | null = null;
-/** 셈 모듈을 불러 둔다 (한 번만) */
-export async function loadMath(): Promise<void> { mathMod ??= await import('./mathEval'); }
+// 셈은 일꾼(화면 밖)에서: 갱신하기 전에 셈이 필요한 값만 모아 보내고, 받은 답을 여기 적어 둔다 (값 읽기 parseCommandValue 는 동기라 미리)
+const answers = new Map<string, { v: unknown } | null>();
+let worker: Worker | null | undefined, seq = 0;
+const waits = new Map<number, (out: ({ v: unknown } | null)[]) => void>();
+function mathWorker(): Worker | null {
+  if (worker !== undefined) return worker;
+  try {
+    worker = new Worker(new URL('./math.worker.ts', import.meta.url), { type: 'module' });
+    worker.onmessage = (e: MessageEvent<{ id: number; out: ({ v: unknown } | null)[] }>) => { waits.get(e.data.id)?.(e.data.out); waits.delete(e.data.id); };
+    worker.onerror = () => { worker = null; for (const [, f] of waits) f([]); waits.clear(); };   // 일꾼이 죽으면 이 자리에서 셈한다
+  } catch { worker = null; }
+  return worker;
+}
+/**
+ * 셈 준비. values 를 주면 그중 셈이 필요한 값의 답을 일꾼에게 받아 둔다. 비워 부르면 일꾼만 미리 띄운다 (mathjs 를 화면 밖에서 풀어 둠).
+ * 일꾼을 못 쓰는 브라우저 · 일꾼이 늦거나 죽으면 예전처럼 이 자리에서 셈 모듈을 불러 셈한다
+ */
+export async function loadMath(values: unknown[] = []): Promise<void> {
+  const list = [...new Set(values.filter(needsMath).map(v => String(v).trim()))].filter(x => !answers.has(x));
+  const w = mathWorker();
+  if (!list.length) { if (!w && values.length) mathMod ??= await import('./mathEval'); return; }
+  if (w) {
+    const out = await new Promise<({ v: unknown } | null)[]>(res => { const id = ++seq; waits.set(id, res); w.postMessage({ id, list }); setTimeout(() => { if (waits.delete(id)) res([]); }, 10000); });
+    if (out.length === list.length) { if (answers.size > 3000) answers.clear(); list.forEach((x, i) => answers.set(x, out[i])); return; }
+  }
+  mathMod ??= await import('./mathEval');
+}
 /** 이 값이 셈 단계까지 가는가 — parseCommandValue 의 앞 단계(참 · 거짓 · JSON · 느슨한 JSON · 작은따옴표 YAML)로 끝나지 않는 값 */
 export function needsMath(valStr: unknown): boolean {
     if (typeof valStr !== 'string') return false;
@@ -91,7 +116,9 @@ export function parseCommandValue(valStr: unknown): any {
     // 'hello_world', '10 + 2', 'sqrt(16)'
 
     // 셈 모듈이 아직 없으면 지금 부를 수 없다(동기 함수) — 갱신 전에 updateVariables 가 needsMath 로 보고 미리 불러 둔다
-    if (mathMod) { const r = mathMod.evalMath(trimmed); if (r) return r.v; }
+    const ans = answers.get(trimmed);
+    if (ans !== undefined) { if (ans) return ans.v; }   // 일꾼이 셈해 둔 답 (null 이면 식이 아니다)
+    else if (mathMod) { const r = mathMod.evalMath(trimmed); if (r) return r.v; }
 
     // 实验性功能，暂不启用
     // 尝试将字符串解析为日期对象，用于传入_.add直接以毫秒数更新时间，如 `_.add('当前时间', 10 * 60 * 1000);`

@@ -58,11 +58,12 @@
    마지막 메시지에만 단추를 보이던 규칙이, 주사위 같은 시스템 카드가 뒤에 붙으면 그 앞 답변의 단추를 모두 감췄다.
    "뒤에 시스템 카드만 있는 메시지"도 마지막으로 친다. (다시 생성 · 이어 쓰기는 정말 마지막 답변일 때만 있다) */
 @media (max-width: 820px), (hover: none) {
-  .msg:not(.sys):not(:last-child):not(:has(~ .msg:not(.sys))) .msg-main > .msg-tools { display: flex; opacity: 1; }
-  .msg:not(.sys):not(:has(~ .msg:not(.sys))) .msg-head .msg-tools.mt-top { display: flex !important; }
+  /* last-say: 마지막 대화 메시지 · before-sys: 그 뒤에 시스템 카드만 있다 (src/chat/Messages.tsx 가 붙인다 — :has(~ .msg) 는 글자가 붙을 때마다 모든 메시지를 다시 계산하게 해서 쓰지 않는다) */
+  .msg.last-say.before-sys:not(.sys) .msg-main > .msg-tools { display: flex; opacity: 1; }
+  .msg.last-say:not(.sys) .msg-head .msg-tools.mt-top { display: flex !important; }
 }
 @media (max-width: 820px) {
-  .msg:not(.sys):not(:last-child):not(:has(~ .msg:not(.sys))) .msg-main > .msg-tools:not(:has(.swipe)) { display: none; }
+  .msg.last-say.before-sys:not(.sys) .msg-main > .msg-tools:not(:has(.swipe)) { display: none; }
 }
 
 /* ── 장면 패널의 탭 ── 칸을 네 묶음으로 나눠 보인다 */

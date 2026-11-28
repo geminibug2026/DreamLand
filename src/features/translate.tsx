@@ -1,5 +1,6 @@
 // 번역: X.translate · 명령어 · 대화 화면 단추 · 기능 화면 › 번역 (옛 js/f-translate.js)
 import type { FeatureDef } from '../main';
+import { copyText } from '../lib/clip';
 import type { Command } from '../addons/types';
 import { useCss } from '../addons/parts';
 import { openModal, reactNode } from '../addons/parts';
@@ -40,7 +41,7 @@ function setup() {
       try {
         const out = await (X.translate || translate)(text, (named.target || cfg().lang) as string, { chat: chatApi.current().chat, preset: named.preset, conn });
         openModal({ title: t('translate.cmd.resultTitle', { lang: langLabel(named.target || cfg().lang) }), spec: 'div.trx-result',
-          actions: [{ label: t('translate.cmd.insert'), onclick: () => chatApi.insert(out) }, { label: t('common.copy'), cls: 'primary', ic: 'copy', onclick: () => { void navigator.clipboard.writeText(out); toast(t('chat.msg.copied')); } }] },
+          actions: [{ label: t('translate.cmd.insert'), onclick: () => chatApi.insert(out) }, { label: t('common.copy'), cls: 'primary', ic: 'copy', onclick: () => { void copyText(out).then(ok => toast(t(ok ? 'chat.msg.copied' : 'chat.msg.copyFail'), ok ? undefined : 'err')); } }] },
         () => <><div className="trx-result-src">{text}</div><div className="trx-result-out">{out}</div></>);
       } finally { chatApi.setStatus(''); }
     },

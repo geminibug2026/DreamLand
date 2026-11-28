@@ -28,7 +28,8 @@ function hit(a: unknown) {
 
 async function setup() {
   useCss('atlas.css');
-  await load(); wire();
+  // 도감 기록은 뒤에서 읽는다 (첫 화면을 기다리게 하지 않게). 읽기 전에 온 사건은 poke 가 흘려보내고, 기록을 고치는 듣기(wire)는 읽은 뒤에 붙인다
+  void load().then(wire).catch(e => console.warn('[성좌 도감]', e));
   if (!document.getElementById('at-toasts')) { const el = document.createElement('div'); el.id = 'at-toasts'; document.body.append(el); createRoot(el).render(<Cards />); }
 
   for (const ev of ['message:sent', 'generate:end', 'chat:new', 'chat:open', 'scene:close', 'call:end', 'checkpoints:changed', 'almanac:changed', 'message:swiped']) on(ev, hit);
