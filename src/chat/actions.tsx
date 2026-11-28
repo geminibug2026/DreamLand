@@ -219,10 +219,11 @@ export function holdView(id?: string): () => void {
   const fix = () => { const n = all().find(a => a.dataset.id === key); if (n && sc.isConnected) sc.scrollTop += n.getBoundingClientRect().top - top - off; };
   return () => { fix(); requestAnimationFrame(fix); setTimeout(fix, 80); };
 }
-/** 메시지 하나를 새로 만든다 (그 메시지가 화면에서 제자리에 남는다) */
-export function redraw(m: Msg, quiet = false) {
+/** 메시지 하나를 새로 만든다 (그 메시지가 화면에서 제자리에 남는다)
+ *  나타나는 움직임(아래에서 떠오르기)은 anim 일 때만 (스와이프 · 다시 생성 시작) — 답변이 끝났을 때 · 삽화가 붙을 때 이미 보이던 답변이 다시 떠오르며 흔들리지 않게 */
+export function redraw(m: Msg, _quiet = false, anim = false) {
   const back = holdView(m.id);
-  cur.paint.delete(m.id); cur.revs.set(m.id, (cur.revs.get(m.id) || 0) + 1); if (!quiet) cur.fresh.add(m.id);
+  cur.paint.delete(m.id); cur.revs.set(m.id, (cur.revs.get(m.id) || 0) + 1); if (anim) cur.fresh.add(m.id); else cur.fresh.delete(m.id);
   flush('msgs'); back();
 }
 function appendMsg(m: Msg) { cur.fresh.add(m.id); flush('msgs'); }
@@ -345,7 +346,7 @@ export async function swipe(m: Msg, dir: number) {
   const n = m.sw + dir;
   if (n < 0) return;
   if (n >= m.swipes.length) { if (cur.msgs[cur.msgs.length - 1] === m) void generate('regen'); return; }
-  m.sw = n; rewindState(); await save(m); redraw(m);
+  m.sw = n; rewindState(); await save(m); redraw(m, false, true);
   // 이 답이 내 메시지에 단 반응은 답의 버전마다 다르다: 바로 앞 내 메시지도 다시 그린다
   for (let i = cur.msgs.indexOf(m) - 1; i >= 0; i--) { const u = cur.msgs[i]; if (u.role !== 'user') continue; if (u.reactions?.some(r => r.from === m.id)) redraw(u); break; }
   emit('message:swiped', { chat: cur.chat, msg: m, msgs: cur.msgs });
@@ -775,7 +776,7 @@ export async function generate(type: GenType = 'normal', opt: GenOpt = {}): Prom
     msgs.push(target); if (shown()) appendMsg(target);
   }
   else if (type === 'regen') {
-    target = last; target.swipes.push({ text: '', ts: now() }); target.sw = target.swipes.length - 1; if (shown()) redraw(target);
+    target = last; target.swipes.push({ text: '', ts: now() }); target.sw = target.swipes.length - 1; if (shown()) redraw(target, false, true);
     // 새 버전에는 아직 반응이 없다: 앞 버전이 내 메시지에 단 반응을 걷는다 (다시 그려 숨김)
     if (shown()) { const t0 = target; for (let i = msgs.indexOf(t0) - 1; i >= 0; i--) { const u = msgs[i]; if (u.role !== 'user') continue; if (u.reactions?.some(r => r.from === t0.id)) redraw(u); break; } }
   }

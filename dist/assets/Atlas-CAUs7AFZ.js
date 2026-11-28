@@ -1,1 +1,0 @@
-import{Ga as e}from"./boot-Bzg_uubT.js";var t={name:`atlas`,Component:e};export{t as page};

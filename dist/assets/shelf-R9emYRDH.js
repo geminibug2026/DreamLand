@@ -1,1 +1,0 @@
-export{t as shelf}from"./shelf-BBMNcsL0.js";

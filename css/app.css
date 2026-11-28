@@ -312,6 +312,7 @@ button.chip:hover { color: var(--text); background: var(--surface2); }
 .msg-tools { display: flex; align-items: center; gap: 2px; opacity: 0; transition: opacity .2s; margin-top: 4px; flex-wrap: wrap; }
 .msg:hover .msg-tools, .msg:last-child .msg-tools, .msg-tools:focus-within { opacity: 1; }
 .msg-tools .ibtn { width: 30px; height: 30px; } .msg-tools .ibtn .ic { width: 15px; height: 15px; }
+.msg-tools.mt-wait { visibility: hidden; }   /* 답변이 오는 동안에도 단추 줄 자리를 잡아 둔다 — 끝날 때 단추가 생기며 글이 밀려 내려가지 않게 */
 .swipe { display: flex; align-items: center; gap: 2px; margin-right: 6px; padding: 0 2px; border-radius: 999px; background: var(--surface2); font-size: .8em; color: var(--dim); font-variant-numeric: tabular-nums; }
 .msg.sys { justify-content: center; } .sys-line { display: flex; align-items: center; gap: 6px; max-width: 90%; padding: 6px 16px; border-radius: 999px; background: var(--surface2); color: var(--dim); text-align: center; }
 .sys-line .msg-body { font-size: .9em; line-height: 1.5; color: var(--dim); } .sys-line .msg-body p { margin: 0; } .sys-line .msg-tools { margin: 0; flex-wrap: nowrap; }

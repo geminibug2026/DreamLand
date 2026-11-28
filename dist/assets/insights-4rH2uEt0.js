@@ -1,0 +1,1 @@
+export{Os as openInsights}from"./boot-DsjeC9D6.js";

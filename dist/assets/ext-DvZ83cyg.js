@@ -1,0 +1,1 @@
+export{nc as APP_VERSION,rc as TEMPLATE,ic as catalog,ac as enabled,sc as initExtensions,cc as install,lc as installFromUrl,uc as loaded,dc as readCatalog,fc as setEnabled,pc as unload}from"./boot-DsjeC9D6.js";
