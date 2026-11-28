@@ -1,0 +1,1 @@
+export{St as cfg,kt as translate}from"./boot-BqscgcXE.js";

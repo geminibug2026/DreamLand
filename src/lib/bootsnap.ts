@@ -4,7 +4,7 @@
 import { route } from './router';
 import { quickOfBlob } from './blobUrl';
 
-const KEEP_ID = new Set(['app', 'rail', 'page']), BAND = 240, MAX = 900_000;
+const KEEP_ID = new Set(['app', 'rail', 'page']), BAND = 240, MAX = 700_000;
 function snap(): { html: string; ready: { sel: string; n: number } } | null {
   const app = document.getElementById('app'), page = route.page;
   if (!app || !page || document.documentElement.classList.contains('dl-snapping')) return null;
@@ -67,7 +67,9 @@ export function saveBootSnap() {
   try {
     const s = snap();
     if (!s) { localStorage.removeItem('dl-boot-snap'); return; }
-    localStorage.setItem('dl-boot-snap', JSON.stringify({ v: 1, page: route.page, w: innerWidth, h: innerHeight, ts: Date.now(), html: s.html, ready: s.ready }));
+    const put = (html: string) => localStorage.setItem('dl-boot-snap', JSON.stringify({ v: 1, page: route.page, w: innerWidth, h: innerHeight, ts: Date.now(), html, ready: s.ready }));
+    try { put(s.html); }
+    catch { localStorage.removeItem('dl-boot-snap'); put(s.html.replace(/url\(&quot;data:image\/[^&]*&quot;\)|url\("data:image\/[^"]*"\)/g, 'none').replace(/ src="data:image\/[^"]*"/g, ' data-snap-img=""')); }   // 저장 칸이 모자라면 초상을 빼고
   } catch (e) { console.warn('[첫 화면 적기]', e); try { localStorage.removeItem('dl-boot-snap'); } catch { /* 없음 */ } }
 }
 

@@ -106,14 +106,14 @@ const keep = async (k: string, b: Blob) => {
   const u = URL.createObjectURL(b); blobKey.set(u, k);
   try { const im = new Image(); im.src = u; await im.decode(); } catch { /* 못 풀어도 건다 */ }
   thumbs.set(k, u); state.delete(k);
-  setTimeout(() => void quickPut(k, b), 1200);
+  setTimeout(() => void quickPut(k, b), 300);
 };
 
 // ── 바로 쓰는 작은 초상 (localStorage 'dl-thumbq') ──
 // 새로고침하면 위의 작은 그림 주소(blob)가 사라져서, 저장소에서 다시 꺼내 오는 동안 빈 동그라미가 보였다.
 // 화면에 걸었던 초상을 더 작게(가로 256) 글자로 적어 두고, 다음에 켤 때 진짜가 준비될 때까지 그것을 건다 (최근 40장).
 // 켤 때 덮어 보여 주는 지난번 화면(lib/bootsnap.ts)도 이것으로 초상을 그린다
-const QK = 'dl-thumbq', QMAX = 40, QPX = 256;
+const QK = 'dl-thumbq', QMAX = 40, QPX = 224, QBYTES = 40000;
 let quick: Map<string, string> | null = null, qSave = 0;
 const quickMap = () => {
   if (quick) return quick; quick = new Map();
@@ -121,16 +121,26 @@ const quickMap = () => {
   return quick;
 };
 const blobKey = new Map<string, string>();   // blob 주소 → 그 그림의 열쇠
-const quickSave = () => { if (qSave) return; qSave = window.setTimeout(() => { qSave = 0; try { localStorage.setItem(QK, JSON.stringify([...quickMap()])); } catch { /* 가득 차면 다음에 */ } }, 1500); };
+/** 적기: 저장 칸이 가득 차면 오래된 것부터 덜어 내며 다시 (다른 저장이 칸을 많이 쓰는 휴대폰에서도 최근 몇 장은 남게) */
+const quickWrite = () => {
+  const m = quickMap();
+  for (let tries = 0; tries < 6; tries++) {
+    try { localStorage.setItem(QK, JSON.stringify([...m])); return; }
+    catch { if (!m.size) return; const drop = Math.max(1, Math.ceil(m.size / 3)); for (let i = 0; i < drop; i++) m.delete(m.keys().next().value as string); }
+  }
+};
+const quickSave = () => { if (qSave) return; qSave = window.setTimeout(() => { qSave = 0; quickWrite(); }, 600); };
+// 나가기(새로고침 · 닫기) 직전에 아직 적지 못한 것을 적는다
+addEventListener('pagehide', () => { if (qSave) { clearTimeout(qSave); qSave = 0; quickWrite(); } });
 async function quickPut(k: string, b: Blob) {
   const m = quickMap(), had = m.get(k); if (had) { m.delete(k); m.set(k, had); return; }   // 이미 있으면 최근 것으로만
   if (typeof OffscreenCanvas === 'undefined' || typeof createImageBitmap === 'undefined') return;
   try {
     const bmp = await createImageBitmap(b), w = Math.min(QPX, bmp.width), h = Math.max(1, Math.round(bmp.height * w / bmp.width));
     const c = new OffscreenCanvas(w, h); c.getContext('2d')!.drawImage(bmp, 0, 0, w, h); bmp.close();
-    const out = await c.convertToBlob({ type: 'image/webp', quality: 0.8 });
+    const out = await c.convertToBlob({ type: 'image/webp', quality: 0.75 });
     const url = await new Promise<string>((res, rej) => { const f = new FileReader(); f.onload = () => res(String(f.result)); f.onerror = rej; f.readAsDataURL(out); });
-    if (url.length > 60000) return;
+    if (url.length > QBYTES) return;
     m.set(k, url); while (m.size > QMAX) m.delete(m.keys().next().value as string);
     quickSave();
   } catch { /* 못 만들면 다음에 */ }

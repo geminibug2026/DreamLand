@@ -1,1 +1,0 @@
-export{r as similar}from"./lint-7MNGu-F5.js";
