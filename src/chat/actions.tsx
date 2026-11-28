@@ -210,7 +210,10 @@ function followBottom(on: boolean) {
  *  기준은 고친 메시지(id), 없으면 화면 맨 위에 걸친 메시지. 맨 아래를 보고 있었으면 맨 아래에 남는다 */
 export function holdView(id?: string): () => void {
   const sc = ui.scroll, box = ui.msgs; if (!sc || !box) return () => { };
-  if ((nearBottom() && !id) || pinned) return () => { if (sc.isConnected) sc.scrollTop = sc.scrollHeight; };   // 맨 아래에 붙어 있는 동안에는 고친 메시지의 자리를 지키지 않는다
+  // 맨 아래를 보고 있었고 고친 것이 마지막 주고받기(내 마지막 말 · 그 뒤의 답)라면 맨 아래에 그대로 붙는다 — 캐릭터가 내 말에 이모지를 달거나 답이 끝나 다시 그릴 때
+  // 그 메시지 자리를 지키려다 '맨 아래로 따라가기'와 서로 반대로 당겨 화면이 위아래로 튀지 않게
+  const tail = !!id && (() => { const L = cur.msgs, i = L.findIndex(m => m.id === id), u = L.map(m => m.role).lastIndexOf('user'); return i >= 0 && i >= Math.min(u < 0 ? L.length - 1 : u, L.length - 1); })();
+  if ((nearBottom() && (!id || tail)) || pinned) return () => { if (sc.isConnected) sc.scrollTop = sc.scrollHeight; };   // 맨 아래에 붙어 있는 동안에는 고친 메시지의 자리를 지키지 않는다
   const top = sc.getBoundingClientRect().top, all = () => [...box.querySelectorAll<HTMLElement>('article.msg[data-id]')];
   let el = id ? all().find(a => a.dataset.id === id) : undefined;
   if (!el) el = all().find(a => a.getBoundingClientRect().bottom > top);
@@ -226,7 +229,17 @@ export function redraw(m: Msg, _quiet = false, anim = false) {
   // 말풍선을 하나씩 보여 주는 중이면 지금 보이는 만큼을 그대로 둔다 (다 떴다가 사라지며 깜빡이지 않게)
   if (!staggering.has(m.id)) cur.paint.delete(m.id);
   cur.revs.set(m.id, (cur.revs.get(m.id) || 0) + 1); if (anim) cur.fresh.add(m.id); else cur.fresh.delete(m.id);
-  flush('msgs'); back();
+  flush('msgs'); seeNow([m.id]); back();
+}
+/** 새로 만든 메시지 칸은 처음부터 제 높이로 그린다.
+ *  긴 대화를 빠르게 하려고 메시지 칸은 화면 밖이면 그리지 않고 260px 자리만 잡아 두는데(css/detail.css), 새로 만든 칸은 그 높이를 아직 몰라
+ *  화면 안에 있어도 1~2 프레임 동안 260px 로 잡혔다가 제 높이로 줄며 화면이 튀었다 (캐릭터가 내 말에 이모지를 달 때 · 번역 · 수정 뒤).
+ *  잠깐 늘 그리게 했다가, 한 번 그려 높이를 기억한 뒤 원래대로 돌린다 */
+function seeNow(ids: string[]) {
+  const els = ids.map(id => ui.msgs?.querySelector<HTMLElement>(`article.msg[data-id="${CSS.escape(id)}"]`)).filter((x): x is HTMLElement => !!x);
+  if (!els.length) return;
+  for (const el of els) el.style.contentVisibility = 'visible';
+  requestAnimationFrame(() => requestAnimationFrame(() => { for (const el of els) el.style.contentVisibility = ''; }));
 }
 function appendMsg(m: Msg) { cur.fresh.add(m.id); flush('msgs'); }
 
@@ -295,13 +308,13 @@ export const msgClock = (m: Msg, s: Swipe) => { const k = Clock.mode(cur.chat); 
 
 /** 먼저 그려 둔 화면에, 뒤늦게 읽힌 에셋 · 삽화 · 기억을 채운다 */
 export function fillLate(had: { assets: boolean; illust: boolean }, owners: string[]) {
-  const fillAssets = !had.assets && Assets.count(owners) > 0;
+  const fillAssets = !had.assets && Assets.count(owners) > 0; const redone: string[] = [];
   for (let i = cur.head; i < cur.msgs.length; i++) {
     const m = cur.msgs[i], s = m.swipes[m.sw]; if (!s || (m.role === 'system' && (m.dice || m.curtain))) continue;
     if (!((!had.illust && s.illust?.length) || (fillAssets && /asset-(frame|miss)/.test(bodyHtml(m, true))))) continue;
-    cur.revs.set(m.id, (cur.revs.get(m.id) || 0) + 1);
+    cur.revs.set(m.id, (cur.revs.get(m.id) || 0) + 1); redone.push(m.id);
   }
-  flush('msgs'); drawHud(); drawDossier(); if (cur.drawer) drawDrawer();
+  flush('msgs'); seeNow(redone); drawHud(); drawDossier(); if (cur.drawer) drawDrawer();
 }
 
 // ── 메시지 동작 ──

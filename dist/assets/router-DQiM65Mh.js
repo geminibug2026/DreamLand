@@ -1,0 +1,1 @@
+export{Vb as backFirst,Hb as beforeGo,Ub as go,Wb as pageNames,Gb as refresh,Kb as registerPage,qb as route}from"./boot-BBdd8_fj.js";
