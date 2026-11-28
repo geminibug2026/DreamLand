@@ -82,9 +82,9 @@ function paragraph(line: string, style: string): string {
     const t = line.trim(), one = (a: string, z: string) => t.length > 2 && !new RegExp(`[${a}${z}]`).test(t.slice(1, -1));
     if (/^\*[^*]+\*$/.test(t) || /^\([^)]*\)$/.test(t)) return `<p class="nar act">${inline(t.replace(/^\*|\*$/g, ''))}</p>`;
     if (isThink(t) && one("'‘", '’')) return `<div class="think"><span>${inline(t.slice(1, -1))}</span></div>`;
-    if (isSay(t) && one('"“「『', '”」』')) return `<div class="say voice"><span>${inline(t)}</span></div>`;
+    if (isSay(t) && one('"“「『', '”」』')) return `<div class="say voice"><span><q>${inline(t)}</q></span></div>`;
     if (chatProse && SEG1.test(t) && isProse(t.replace(SEG, ' ').trim())) {   // 지문 사이에 대사가 낀 줄: 조각마다 나눈다
-      return t.split(SEG).filter(p => p && p.trim()).map(p => { const x = p.trim(); return isSay(x) ? `<div class="say voice"><span>${inline(x)}</span></div>` : isThink(x) ? `<div class="think"><span>${inline(x.slice(1, -1))}</span></div>` : /[^\s.,!?…~\-—*]/.test(x) ? `<p class="nar">${inline(x)}</p>` : ''; }).join('');
+      return t.split(SEG).filter(p => p && p.trim()).map(p => { const x = p.trim(); return isSay(x) ? `<div class="say voice"><span><q>${inline(x)}</q></span></div>` : isThink(x) ? `<div class="think"><span>${inline(x.slice(1, -1))}</span></div>` : /[^\s.,!?…~\-—*]/.test(x) ? `<p class="nar">${inline(x)}</p>` : ''; }).join('');
     }
     if (chatProse && isProse(t)) return `<p class="nar">${inline(t)}</p>`;
     return `<div class="say"><span>${inline(t)}</span></div>`;
@@ -93,7 +93,7 @@ function paragraph(line: string, style: string): string {
     if (!SEG1.test(line)) return `<p class="nar">${inline(line)}</p>`;
     // *…* 로 감싼 구간 안에 대사가 있으면(*"옆에 누구 있어?"* — 통화 너머 목소리 · 기울여 쓴 말): 구간째 기울이고 그 안에서 대사를 가른다.
     // 대사부터 자르면 양쪽 별표가 짝을 잃고 글자 그대로 남는다
-    const seg = (s: string) => s.split(SEG).filter(Boolean).map(p => isSay(p.trim()) ? `<span class="q">${inline(p)}</span>` : isThink(p.trim()) ? `<span class="t">${inline(p)}</span>` : inline(p)).join('');
+    const seg = (s: string) => s.split(SEG).filter(Boolean).map(p => isSay(p.trim()) ? `<q class="q">${inline(p)}</q>` : isThink(p.trim()) ? `<span class="t">${inline(p)}</span>` : inline(p)).join('');
     let html = '', from = 0;
     for (const m of line.matchAll(/(^|[^\w*])\*(?!\*)([^*\n]+)\*(?!\w)/g)) {
       if (!SEG1.test(m[2])) continue;
@@ -106,7 +106,7 @@ function paragraph(line: string, style: string): string {
   let out = '';
   for (const p of parts) {
     const t = p.trim(), a = t[0];
-    if (/^["“「『]/.test(a) && /["”」』]$/.test(t)) out += `<div class="say"><span>${inline(t.slice(1, -1))}</span></div>`;
+    if (/^["“「『]/.test(a) && /["”」』]$/.test(t)) out += `<div class="say"><span><q>${inline(t.slice(1, -1))}</q></span></div>`;
     else if (/^['‘]/.test(a) && /['’]$/.test(t)) out += `<div class="think"><span>${inline(t.slice(1, -1))}</span></div>`;
     else if (/[^\s.,!?…~\-—*]/.test(t)) out += `<p class="nar">${inline(t)}</p>`;
   }

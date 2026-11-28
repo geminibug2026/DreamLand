@@ -1,1 +1,0 @@
-import{Ga as e}from"./boot-DsjeC9D6.js";var t={name:`atlas`,Component:e};export{t as page};

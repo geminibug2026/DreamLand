@@ -5,8 +5,9 @@
   --SmartThemeShadowColor: rgb(0 0 0 / .15); --SmartThemeBorderColor: var(--line); --SmartThemeCheckboxBgColor: var(--surface2); --SmartThemeBlurStrength: 0px;
   --mainFontSize: var(--fs, 16px); --mainFontFamily: var(--font); --monoFontFamily: ui-monospace, monospace; --animation-duration: 125ms; --animation-duration-2x: 250ms;
   --black30a: rgb(0 0 0 / .3); --black50a: rgb(0 0 0 / .5); --black70a: rgb(0 0 0 / .7); --white30a: rgb(255 255 255 / .3); --white50a: rgb(255 255 255 / .5); --grey50: #888; --grey70: #aaa;
-  --sheldWidth: 100%; --topBarBlockSize: 0px; --fullscreen-height: 100dvh;
+  --sheldWidth: 100vw; --topBarBlockSize: 0px; --bottomFormBlockSize: 32px; --fullscreen-height: 100dvh; --golden: #e0b400; --white70a: rgb(255 255 255 / .7);
 }
+@media (min-width: 821px) { :root { --sheldWidth: min(100vw, 860px); } }
 #dl-st-park { display: none !important; }
 .msg > .mesAvatarWrapper { display: none !important; }   /* 확장이 메시지 주인을 가리는 데만 쓰는 실리태번 아바타 자리 */
 .st-ext-settings { display: flex; flex-direction: column; gap: 8px; }
@@ -46,3 +47,25 @@ small.notes, .notes { color: var(--dim); }
 .extraMesButtons > *:hover { opacity: 1; }
 /* 확장의 창 */
 .dl-st-dlg { display: flex; flex-direction: column; gap: 10px; } .dl-st-popup { max-width: 100%; overflow: auto; } .dl-st-popup img { max-width: 100%; height: auto; }
+/* 입력창 양옆 자리 (#leftSendForm · #rightSendForm): 확장이 붙인 단추가 입력창 안에 놓인다 */
+.composer-box > .dl-st-side { display: flex; align-items: center; gap: 4px; flex: none; align-self: center; --bottomFormBlockSize: 32px; }
+.composer-box > .dl-st-side:empty { display: none; }
+.dl-st-side .interactable { cursor: pointer; }
+/* 떠 있는 목록 (빠른 페르소나 등이 body 에 붙이는 .list-group) */
+body > [id] > .list-group { list-style: none; display: flex; flex-direction: column; margin: 0; padding: 6px; background: var(--surface); color: var(--text); border: 1px solid var(--line); border-radius: var(--r-xs, 10px); box-shadow: 0 8px 28px rgb(0 0 0 / .18); }
+body > [id] > .list-group > .list-group-item { list-style: none; cursor: pointer; }
+body > [id]:has(> .list-group) { z-index: 3000; }
+.quickPersonaMenuImg.selected { outline-color: var(--accent) !important; }
+/* 떠 있는 창 (#movingDivs: 노트북 등) — 실리태번 화면의 창틀 · 단추 줄 */
+#movingDivs > * { background: var(--surface); color: var(--text); border: 1px solid var(--line); border-radius: var(--r-xs, 12px); box-shadow: 0 10px 36px rgb(0 0 0 / .22); box-sizing: border-box; min-width: min(340px, 92vw); }
+#movingDivs .panelControlBar { display: flex; align-items: center; justify-content: flex-end; gap: 4px; margin: -4px -4px 4px; }
+#movingDivs .panelControlBar > * { display: inline-flex; align-items: center; justify-content: center; width: 34px; height: 34px; border-radius: 8px; cursor: pointer; opacity: .7; font-size: 16px; }
+#movingDivs .panelControlBar > *:hover { opacity: 1; background: var(--surface2); }
+#movingDivs .drag-grabber { cursor: grab; margin-right: auto; }
+#movingDivs > .dl-st-max { inset: 12px !important; width: auto !important; height: auto !important; max-width: none !important; max-height: none !important; }
+@media (max-width: 820px) {
+  /* 좁은 화면: 실리태번 모바일처럼 위쪽에 화면 폭으로 펼친다 (끌어 옮기기 · 크게 단추는 쓰지 않는다) */
+  #movingDivs > * { left: 8px !important; right: 8px !important; top: calc(env(safe-area-inset-top, 0px) + 64px) !important; bottom: auto !important; width: auto !important; min-width: 0 !important; max-width: none !important; max-height: calc(100dvh - 190px) !important; }
+  #movingDivs .drag-grabber, #movingDivs .inline-drawer-maximize, #movingDivs .floating_panel_maximize { display: none !important; }
+  #movingDivs .panelControlBar { justify-content: flex-end; }
+}

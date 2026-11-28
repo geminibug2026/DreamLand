@@ -48,9 +48,9 @@ const syncLive = () => { for (const f of lives) { try { f(); } catch (e) { conso
 // ════════ 이벤트 ════════
 type Fn = (...a: unknown[]) => unknown;
 class Emitter {
-  events: Record<string, Fn[]> = {}; fired = new Set<string>(); auto = new Set<string>();
+  events: Record<string, Fn[]> = {}; fired = new Set<string>(); auto = new Set<string>(); late?: (e: string, fn: Fn) => void;
   constructor(auto: string[] = []) { for (const e of auto) this.auto.add(e); }
-  on(e: string, fn: Fn) { if (typeof fn !== 'function') return; (this.events[e] ||= []).push(fn); if (this.auto.has(e) && this.fired.has(e)) void Promise.resolve().then(() => fn()); }
+  on(e: string, fn: Fn) { if (typeof fn !== 'function') return; (this.events[e] ||= []).push(fn); if (this.auto.has(e) && this.fired.has(e)) void Promise.resolve().then(() => fn()); this.late?.(e, fn); }
   makeLast(e: string, fn: Fn) { this.on(e, fn); }
   makeFirst(e: string, fn: Fn) { (this.events[e] ||= []).unshift(fn); }
   removeListener(e: string, fn: Fn) { const l = this.events[e]; if (l) this.events[e] = l.filter(x => x !== fn); }
@@ -63,6 +63,12 @@ export const event_types: Obj = {
   APP_INITIALIZED: 'app_initialized', APP_READY: 'app_ready', EXTRAS_CONNECTED: 'extras_connected', MESSAGE_SWIPED: 'message_swiped', MESSAGE_SENT: 'message_sent', MESSAGE_RECEIVED: 'message_received', MESSAGE_EDITED: 'message_edited', MESSAGE_DELETED: 'message_deleted', MESSAGE_UPDATED: 'message_updated', MESSAGE_FILE_EMBEDDED: 'message_file_embedded', MESSAGE_REASONING_EDITED: 'message_reasoning_edited', MESSAGE_REASONING_DELETED: 'message_reasoning_deleted', MESSAGE_SWIPE_DELETED: 'message_swipe_deleted', MORE_MESSAGES_LOADED: 'more_messages_loaded', IMPERSONATE_READY: 'impersonate_ready', CHAT_CHANGED: 'chat_id_changed', GENERATION_STARTED: 'generation_started', GENERATION_STOPPED: 'generation_stopped', GENERATION_ENDED: 'generation_ended', SD_PROMPT_PROCESSING: 'sd_prompt_processing', EXTENSIONS_FIRST_LOAD: 'extensions_first_load', EXTENSION_SETTINGS_LOADED: 'extension_settings_loaded', SETTINGS_LOADED: 'settings_loaded', SETTINGS_UPDATED: 'settings_updated', GROUP_UPDATED: 'group_updated', MOVABLE_PANELS_RESET: 'movable_panels_reset', SETTINGS_LOADED_BEFORE: 'settings_loaded_before', SETTINGS_LOADED_AFTER: 'settings_loaded_after', CHATCOMPLETION_SOURCE_CHANGED: 'chatcompletion_source_changed', CHATCOMPLETION_MODEL_CHANGED: 'chatcompletion_model_changed', OAI_PRESET_CHANGED_BEFORE: 'oai_preset_changed_before', OAI_PRESET_CHANGED_AFTER: 'oai_preset_changed_after', OAI_PRESET_EXPORT_READY: 'oai_preset_export_ready', OAI_PRESET_IMPORT_READY: 'oai_preset_import_ready', WORLDINFO_SETTINGS_UPDATED: 'worldinfo_settings_updated', WORLDINFO_UPDATED: 'worldinfo_updated', CHARACTER_EDITOR_OPENED: 'character_editor_opened', CHARACTER_EDITED: 'character_edited', CHARACTER_PAGE_LOADED: 'character_page_loaded', CHARACTER_GROUP_OVERLAY_STATE_CHANGE_BEFORE: 'character_group_overlay_state_change_before', CHARACTER_GROUP_OVERLAY_STATE_CHANGE_AFTER: 'character_group_overlay_state_change_after', USER_MESSAGE_RENDERED: 'user_message_rendered', CHARACTER_MESSAGE_RENDERED: 'character_message_rendered', FORCE_SET_BACKGROUND: 'force_set_background', CHAT_DELETED: 'chat_deleted', CHAT_CREATED: 'chat_created', CHAT_RENAMED: 'chat_renamed', GROUP_CHAT_DELETED: 'group_chat_deleted', GROUP_CHAT_CREATED: 'group_chat_created', GENERATE_BEFORE_COMBINE_PROMPTS: 'generate_before_combine_prompts', GENERATE_AFTER_COMBINE_PROMPTS: 'generate_after_combine_prompts', GENERATE_AFTER_DATA: 'generate_after_data', GROUP_MEMBER_DRAFTED: 'group_member_drafted', GROUP_WRAPPER_STARTED: 'group_wrapper_started', GROUP_WRAPPER_FINISHED: 'group_wrapper_finished', WORLD_INFO_ACTIVATED: 'world_info_activated', TEXT_COMPLETION_SETTINGS_READY: 'text_completion_settings_ready', CHAT_COMPLETION_SETTINGS_READY: 'chat_completion_settings_ready', CHAT_COMPLETION_PROMPT_READY: 'chat_completion_prompt_ready', CHARACTER_FIRST_MESSAGE_SELECTED: 'character_first_message_selected', CHARACTER_DUPLICATED: 'character_duplicated', CHARACTER_RENAMED: 'character_renamed', CHARACTER_RENAMED_IN_PAST_CHAT: 'character_renamed_in_past_chat', SMOOTH_STREAM_TOKEN_RECEIVED: 'stream_token_received', STREAM_TOKEN_RECEIVED: 'stream_token_received', STREAM_REASONING_DONE: 'stream_reasoning_done', FILE_ATTACHMENT_DELETED: 'file_attachment_deleted', WORLDINFO_FORCE_ACTIVATE: 'worldinfo_force_activate', OPEN_CHARACTER_LIBRARY: 'open_character_library', ONLINE_STATUS_CHANGED: 'online_status_changed', IMAGE_SWIPED: 'image_swiped', CONNECTION_PROFILE_LOADED: 'connection_profile_loaded', CONNECTION_PROFILE_CREATED: 'connection_profile_created', CONNECTION_PROFILE_DELETED: 'connection_profile_deleted', CONNECTION_PROFILE_UPDATED: 'connection_profile_updated', TOOL_CALLS_PERFORMED: 'tool_calls_performed', TOOL_CALLS_RENDERED: 'tool_calls_rendered', SECRET_WRITTEN: 'secret_written', SECRET_DELETED: 'secret_deleted', SECRET_ROTATED: 'secret_rotated', SECRET_EDITED: 'secret_edited', PRESET_CHANGED: 'preset_changed', PRESET_DELETED: 'preset_deleted', PRESET_RENAMED: 'preset_renamed', PRESET_RENAMED_BEFORE: 'preset_renamed_before', MAIN_API_CHANGED: 'main_api_changed', WORLDINFO_ENTRIES_LOADED: 'worldinfo_entries_loaded', WORLDINFO_SCAN_DONE: 'worldinfo_scan_done', MEDIA_ATTACHMENT_DELETED: 'media_attachment_deleted', PERSONA_CHANGED: 'persona_changed', PERSONA_CREATED: 'persona_created', PERSONA_UPDATED: 'persona_updated', PERSONA_RENAMED: 'persona_renamed', PERSONA_DELETED: 'persona_deleted', TTS_JOB_STARTED: 'tts_job_started', TTS_AUDIO_READY: 'tts_audio_ready', TTS_JOB_COMPLETE: 'tts_job_complete',
 };
 export const eventSource = new Emitter([event_types.APP_READY, event_types.APP_INITIALIZED]);
+// 대화를 이미 알린 뒤에 CHAT_CHANGED 를 듣기 시작한 확장(설정 화면을 받아 온 뒤에 귀를 다는 확장)에게도 지금 대화를 한 번 알린다
+// — 실리태번에서는 확장이 다 준비된 뒤에 대화가 열리므로, 그 순서를 맞춘다
+eventSource.late = (e, fn) => {
+  if (e !== event_types.CHAT_CHANGED || !eventSource.fired.has(e) || !cur.chat) return;
+  const id = cur.chat.id; setTimeout(() => { if (cur.chat?.id !== id) return; try { void Promise.resolve(fn(id)).catch(err => console.error('[실리 확장] chat_id_changed 처리 중 오류', err)); } catch (err) { console.error('[실리 확장] chat_id_changed 처리 중 오류', err); } }, 0);
+};
 
 // ════════ 대화 · 캐릭터를 실리태번 꼴로 ════════
 // chat: 실리태번 메시지 꼴의 배열 (늘 같은 배열 — import 해 둔 확장도 지금 대화를 본다). 앱의 메시지가 바뀌면 다시 채우고,
@@ -137,7 +143,9 @@ const characters = new Proxy(stChars, {
   has(t, k) { ensureChars(); return Reflect.has(t, k); }, ownKeys(t) { ensureChars(); return Reflect.ownKeys(t); },
   getOwnPropertyDescriptor(t, k) { ensureChars(); return Reflect.getOwnPropertyDescriptor(t, k); },
 });
-const charIndex = () => { ensureChars(); const id = cur.chat?.charIds[0]; const i = id ? stChars.findIndex(c => c.__dlid === id) : -1; return i < 0 ? undefined : i; };
+const charIndex = () => { ensureChars(); const id = cur.chat?.charIds[0]; const i = id ? stChars.findIndex(c => c.__dlid === id) : -1; return i < 0 ? undefined : String(i); };
+/** 캐릭터가 둘 이상인 방 = 실리태번의 그룹 (members 는 캐릭터의 avatar 이름 = 앱의 캐릭터 id) */
+const groupNow = (): Obj[] => { const c = cur.chat; return c && c.charIds.length > 1 ? [{ id: c.id, name: c.name || '', members: [...c.charIds], disabled_members: [], chat_id: c.id, chats: [c.id], avatar_url: '', allow_self_responses: false, activation_strategy: 0, generation_mode: 0, fav: false }] : []; };
 const name1 = () => cur.chat ? S.persona(cur.chat).name : (S.personas[0]?.name || 'User');
 const name2 = () => { const id = cur.chat?.charIds[0]; return (id && S.get('chars', id)?.name) || ''; };
 /** 대화의 메타데이터 (실리태번 chat_metadata). variables 는 앱의 대화 변수와 같은 것 */
@@ -238,7 +246,7 @@ Object.assign(common, {
   deleteLastMessage: async () => { await deleteAt(cur.msgs.length - 1); }, deleteMessage: async (i: number) => { await deleteAt(Number(i)); },
   updateMessageBlock: async () => { await commit(); }, appendMediaToMessage: () => { }, messageFormatting: (mes: unknown) => render(String(mes ?? ''), { style: 'novel' }),
   stopGeneration: () => { chatApi.stop?.(); return true; }, activateSendButtons: () => { }, deactivateSendButtons: () => { }, scrollChatToBottom: () => { const sc = ui.scroll; if (sc) sc.scrollTop = sc.scrollHeight; },
-  getThumbnailUrl: (type: string, file: string) => type === 'persona' ? avatarUrl('persona', String(file)) : `/thumbnail?type=${encodeURIComponent(type || 'avatar')}&file=${encodeURIComponent(String(file))}`,
+  getThumbnailUrl: (type: string, file: string, t?: boolean) => `/thumbnail?type=${encodeURIComponent(type || 'avatar')}&file=${encodeURIComponent(String(file))}${t ? '&t=' + Date.now() : ''}`,
   getCharacters: async () => { charsDirty = true; ensureChars(); }, getOneCharacter: async () => { charsDirty = true; }, selectCharacterById: () => { },
   saveMetadata: () => chatApi.save(), saveMetadataDebounced: () => { void chatApi.save(); }, updateChatMetadata: (patch: Obj, reset = false) => { const m = metaOf(cur.chat); if (reset) for (const k of Object.keys(m)) delete m[k]; Object.assign(m, patch || {}); },
   main_api: 'openai', online_status: 'Connected', is_send_press: false, animation_duration: 125, animation_easing: 'ease-in-out', max_context: 128000, amount_gen: 1024, menu_type: '', default_avatar: '', system_avatar: '',
@@ -279,6 +287,11 @@ Object.assign(common, {
 });
 // 같은 이름이 모듈마다 다른 뜻인 것
 impl['scripts/macros/macro-system'] = { macros: slash.macros };
+impl['scripts/personas'] = {
+  getUserAvatars: async () => S.personas.map(p => p.id), getUserAvatar: (id: string) => avatarUrl('persona', String(id)),
+  setUserAvatar: (id: string) => setPersona(String(id)), setPersonaDescription: () => { }, initPersonas: async () => { }, retriggerFirstMessageOnEmptyChat: async () => { },
+};
+common.Popper = { createPopper };
 impl['lib'] = { default: { DOMPurify, Handlebars, moment, showdown, Fuse, localforage } };
 // 값으로 내보내는 것 가운데 바뀌는 것 (대역 모듈의 let 이 다시 읽는다)
 Object.defineProperties(common, {
@@ -286,11 +299,34 @@ Object.defineProperties(common, {
   chat_metadata: { get: () => metaOf(cur.chat), enumerable: true }, user_avatar: { get: () => (cur.chat ? S.persona(cur.chat).id : ''), enumerable: true },
 });
 Object.defineProperty(common, 'world_names', { get: worldNames, enumerable: true });
+Object.defineProperties(common, { groups: { get: groupNow, enumerable: true }, selected_group: { get: () => groupNow()[0]?.id ?? null, enumerable: true } });
 
+/** 페르소나 바꾸기 (실리태번 setUserAvatar): 대화 중이면 이 대화의 페르소나로, 아니면 기본 페르소나로 */
+async function setPersona(id: string) {
+  if (!S.get('personas', id)) return;
+  const c = cur.chat;
+  if (c) { c.personaId = id; c.personaAuto = false; await S.save('chats', c, true); chatApi.redraw(); }
+  else S.set({ activePersona: id });
+  syncLive(); syncPark();
+  void eventSource.emit(event_types.PERSONA_CHANGED, id); void eventSource.emit(event_types.SETTINGS_UPDATED);
+}
+/** 실리태번에 함께 실린 Popper 의 작은 대역: 떠 있는 메뉴를 단추 옆에 붙인다 (placement: top · bottom · left · right, -start · -end) */
+function createPopper(ref: Element, pop: HTMLElement, o: { placement?: string } = {}) {
+  const place = () => {
+    if (!ref?.isConnected || !pop?.isConnected) return;
+    const r = ref.getBoundingClientRect(), p = o.placement || 'bottom', st = pop.style, w = pop.offsetWidth, h = pop.offsetHeight, gap = 6;
+    st.position = 'fixed'; st.margin = '0'; st.right = 'auto'; st.bottom = 'auto';
+    let x = p.endsWith('-end') ? r.right - w : p.endsWith('-start') ? r.left : r.left + (r.width - w) / 2, y = p.startsWith('top') ? r.top - h - gap : r.bottom + gap;
+    if (p.startsWith('left')) { x = r.left - w - gap; y = r.top; } else if (p.startsWith('right')) { x = r.right + gap; y = r.top; }
+    st.left = Math.max(4, Math.min(x, innerWidth - w - 4)) + 'px'; st.top = Math.max(4, Math.min(y, innerHeight - h - 4)) + 'px';
+  };
+  place(); requestAnimationFrame(place); addEventListener('resize', place); addEventListener('scroll', place, true);
+  return { state: {}, update: () => { place(); return Promise.resolve({}); }, forceUpdate: place, setOptions: (n: { placement?: string }) => { Object.assign(o, n || {}); place(); return Promise.resolve({}); }, destroy: () => { removeEventListener('resize', place); removeEventListener('scroll', place, true); } };
+}
 /** getContext(): 실리태번 확장이 가장 많이 쓰는 입구 */
 export function getContext(): Obj {
   return {
-    chat, characters, groups: [], name1: name1(), name2: name2(), characterId: charIndex(), groupId: null, chatId: cur.chat?.id, getCurrentChatId, getRequestHeaders,
+    chat, characters, groups: groupNow(), name1: name1(), name2: name2(), characterId: charIndex(), groupId: groupNow()[0]?.id ?? null, chatId: cur.chat?.id, getCurrentChatId, getRequestHeaders,
     reloadCurrentChat: common.reloadCurrentChat, renameChat: async () => { }, saveSettingsDebounced, onlineStatus: 'Connected', maxContext: common.getMaxContextSize(), chatMetadata: metaOf(cur.chat),
     saveMetadataDebounced: common.saveMetadataDebounced, streamingProcessor: null, eventSource, eventTypes: event_types, event_types,
     addOneMessage: common.addOneMessage, deleteLastMessage: common.deleteLastMessage, deleteMessage: common.deleteMessage, generate: common.Generate, sendStreamingRequest: async () => { throw new Error('not supported'); }, sendGenerationRequest: async () => { throw new Error('not supported'); }, stopGeneration: common.stopGeneration,
@@ -346,7 +382,7 @@ const interceptors: string[] = [];
 
 // ════════ 실리태번 화면 자리 ════════
 // 확장은 #extensions_settings(설정) · #extensionsMenu(마법봉 메뉴) · #message_template(메시지 단추) · #send_textarea(입력창) · #chat .mes 를 찾는다
-export const dom = { settings: null as HTMLElement | null, settings2: null as HTMLElement | null, menu: null as HTMLElement | null, park: null as HTMLElement | null };
+export const dom = { settings: null as HTMLElement | null, settings2: null as HTMLElement | null, menu: null as HTMLElement | null, park: null as HTMLElement | null, left: null as HTMLElement | null, right: null as HTMLElement | null };
 function scaffold() {
   if (dom.park) return;
   const park = document.createElement('div'); park.id = 'dl-st-park'; park.hidden = true;
@@ -359,9 +395,11 @@ function scaffold() {
     + '<div id="expression-wrapper"><div id="expression-holder"></div></div><div id="visual-novel-wrapper"></div><div id="character_popup"></div><div id="shadow_popup"></div><div id="dialogue_popup"></div><div id="api_button"></div><div id="option_regenerate"></div><div id="option_continue"></div><div id="mes_continue"></div><div id="mes_stop"></div><div id="mes_impersonate"></div><div id="zoomed_avatar_template"></div><div id="group_member_template"></div>';
   document.body.append(park);
   const moving = document.createElement('div'); moving.id = 'movingDivs'; document.body.append(moving);
-  dom.park = park; dom.settings = park.querySelector('#extensions_settings'); dom.settings2 = park.querySelector('#extensions_settings2'); dom.menu = park.querySelector('#extensionsMenu');
+  dom.park = park; dom.settings = park.querySelector('#extensions_settings'); dom.settings2 = park.querySelector('#extensions_settings2'); dom.menu = park.querySelector('#extensionsMenu'); dom.left = park.querySelector('#leftSendForm'); dom.right = park.querySelector('#rightSendForm'); dom.left?.classList.add('dl-st-side'); dom.right?.classList.add('dl-st-side');
   // 실리태번 설정 서랍(.inline-drawer): 머리를 누르면 펼치고 접는다 (실리태번 본체가 하던 일)
   document.addEventListener('click', e => {
+    const max = (e.target as Element | null)?.closest?.('#movingDivs .inline-drawer-maximize, #movingDivs .floating_panel_maximize');
+    if (max) { max.closest('#movingDivs > *')?.classList.toggle('dl-st-max'); return; }
     const head = (e.target as Element | null)?.closest?.('.inline-drawer-toggle'); if (!head) return;
     const box = head.closest('.inline-drawer'), body = box?.querySelector<HTMLElement>(':scope > .inline-drawer-content'); if (!body) return;
     const open = body.style.display === 'block' || getComputedStyle(body).display !== 'none'; body.style.display = open ? 'none' : 'block';
@@ -383,14 +421,46 @@ function syncPark() {
   power_user.personas = Object.fromEntries(S.personas.map(p => [p.id, p.name])); power_user.persona_descriptions = Object.fromEntries(S.personas.map(p => [p.id, { description: p.description || '', position: 0 }])); power_user.default_persona = S.personas[0]?.id || null;
 }
 // 확장이 #chat 에 건 감시(MutationObserver): 앱의 대화 칸은 화면을 오갈 때마다 새로 생기므로, 새 칸에도 같은 감시를 건다
-const chatWatch: [MutationObserver, MutationObserverInit][] = [];
+// 실리태번은 확장이 준비된 뒤에 대화를 #chat 에 붙이므로 확장은 메시지가 「붙는」 것을 보고 꾸민다. 앱은 대화를 먼저 그려 두므로,
+// 이미 있던 메시지는 확장이 준비된 뒤(받아 오던 것이 끝난 뒤) 붙은 것처럼 한 번 알려 준다 — 한 메시지를 같은 감시에 두 번 알리지 않는다
+type Watch = [MutationObserver, MutationObserverInit];
+const chatWatch: Watch[] = [];
+const moCb = new WeakMap<MutationObserver, MutationCallback>(), told = new WeakMap<MutationObserver, WeakSet<Node>>();
+const toldOf = (o: MutationObserver) => { let w = told.get(o); if (!w) told.set(o, w = new WeakSet()); return w; };
 let liveChat: Element | null = null;
 function patchObserve() {
-  const orig = MutationObserver.prototype.observe;
+  const Native = window.MutationObserver, orig = Native.prototype.observe;
   if ((orig as { dl?: boolean }).dl) return;
-  const patched = function (this: MutationObserver, target: Node, opts?: MutationObserverInit) { if (target instanceof Element && target.id === 'chat') { chatWatch.push([this, opts || {}]); if (liveChat && liveChat !== target) orig.call(this, liveChat, opts); } return orig.call(this, target, opts); };
+  class DLObserver extends Native {
+    constructor(cb: MutationCallback) { super((recs, o) => { for (const r of recs) for (const n of r.addedNodes) toldOf(o).add(n); return cb(recs, o); }); moCb.set(this, cb); }
+  }
+  (window as unknown as Obj).MutationObserver = DLObserver;
+  const patched = function (this: MutationObserver, target: Node, opts?: MutationObserverInit) {
+    if (target instanceof Element && target.id === 'chat') { const w: Watch = [this, opts || {}]; chatWatch.push(w); if (liveChat && liveChat !== target) orig.call(this, liveChat, opts); if (liveChat) tellLater(w); }
+    return orig.call(this, target, opts);
+  };
   (patched as { dl?: boolean }).dl = true; (patched as { orig?: unknown }).orig = orig;
-  MutationObserver.prototype.observe = patched;
+  Native.prototype.observe = patched;
+}
+const tellQ = new Set<Watch>(); let tellTimer = 0;
+/** 확장이 받아 오던 것(jQuery 요청)이 끝나고 잠깐 뒤에 알린다 — 그 사이에 확장이 듣는 귀를 단다 */
+function tellLater(w: Watch) {
+  tellQ.add(w); if (tellTimer) return;
+  let quiet = 0, n = 0;
+  const tick = () => { const busy = Number(((window as unknown as Obj).jQuery as { active?: number } | undefined)?.active || 0) > 0; quiet = busy ? 0 : quiet + 1; if (quiet >= 2 || ++n > 100) { tellTimer = 0; tellNow(); } else tellTimer = window.setTimeout(tick, 40); };
+  tellTimer = window.setTimeout(tick, 40);
+}
+function tellNow() {
+  const box = liveChat; if (!box?.isConnected) { tellQ.clear(); return; }
+  for (const w of [...tellQ]) {
+    tellQ.delete(w); const [o, opts] = w, cb = moCb.get(o); if (!cb || !opts.childList) continue;
+    const seen = toldOf(o);
+    for (const n of box.querySelectorAll(':scope > .mes')) {
+      if (seen.has(n)) continue; seen.add(n);
+      const rec = { type: 'childList', target: box, addedNodes: [n], removedNodes: [], previousSibling: n.previousSibling, nextSibling: n.nextSibling, attributeName: null, attributeNamespace: null, oldValue: null };
+      try { cb([rec as unknown as MutationRecord], o); } catch (e) { console.warn('[실리 확장] 메시지를 알리다 오류', e); }
+    }
+  }
 }
 /** 대화 화면의 요소에 실리태번 이름을 붙인다 (확장이 #chat .mes[mesid] · .mes_text · #send_textarea 를 찾게) — 그 자리에서 바로 (한 프레임 늦으면 단추가 뒤늦게 생긴다) */
 function decorateNow() {
@@ -400,6 +470,7 @@ function decorateNow() {
     if (!box.id) box.id = 'chat'; liveChat = box;
     const orig = ((MutationObserver.prototype.observe as { orig?: MutationObserver['observe'] }).orig) || MutationObserver.prototype.observe;
     for (const [o, opts] of chatWatch) { try { orig.call(o, box, opts); } catch { } }
+    for (const w of chatWatch) tellLater(w);
   }
   const tpl = dom.park?.querySelector('#message_template .extraMesButtons'), extra = tpl && tpl.children.length ? tpl : null;
   if (box) {
@@ -409,11 +480,18 @@ function decorateNow() {
       if (!art.classList.contains('mes')) art.classList.add('mes');
       if (art.getAttribute('mesid') !== String(i)) { art.setAttribute('mesid', String(i)); art.setAttribute('ch_name', m.role === 'user' ? name1() : charName(m)); art.setAttribute('is_user', String(m.role === 'user')); art.setAttribute('is_system', String(m.role === 'system' || !!m.hidden)); }
       art.querySelector('.msg-body:not(.mes_text)')?.classList.add('mes_text');
-      if (!art.querySelector(':scope > .mesAvatarWrapper')) { const w = document.createElement('div'); w.className = 'mesAvatarWrapper'; const src = m.role === 'user' ? avatarUrl('persona', cur.chat ? S.persona(cur.chat).id : '') : m.role === 'assistant' ? avatarUrl('avatar', m.charId) : ''; w.innerHTML = `<div class="avatar"><img src="${src}" alt=""></div>`; art.prepend(w); }
+      if (!art.querySelector(':scope > .mesAvatarWrapper')) { const w = document.createElement('div'); w.className = 'mesAvatarWrapper'; const src = m.role === 'user' ? avatarUrl('persona', cur.chat ? S.persona(cur.chat).id : '') : m.role === 'assistant' ? avatarUrl('avatar', m.charId) : 'img/five.png'; w.innerHTML = `<div class="avatar"><img src="${src}" alt=""></div>`; art.prepend(w); }
       if (extra) for (const tools of art.querySelectorAll<HTMLElement>('.msg-tools')) if (!tools.querySelector(':scope > .extraMesButtons')) { const c = extra.cloneNode(true) as HTMLElement; tools.append(c); }
     }
   }
   const inp = ui.input; if (inp && inp.id !== 'send_textarea' && !document.getElementById('send_textarea')) inp.id = 'send_textarea';
+  // 입력창 양옆 자리 (#leftSendForm · #rightSendForm): 확장이 붙인 단추(빠른 페르소나 등)가 앱의 입력창에 보이게 옮겨 둔다
+  const cbox = document.querySelector('.composer-box'), ta = cbox?.querySelector('textarea');
+  for (const [el, at] of [[dom.left, ta], [dom.right, cbox?.querySelector('.send')]] as [HTMLElement | null, Element | null | undefined][]) {
+    if (!el) continue;
+    if (cbox && at && at.parentElement === cbox) { if (el.nextElementSibling !== at) cbox.insertBefore(el, at); }
+    else if (!el.isConnected || !el.closest('.composer-box')?.isConnected) dom.park?.append(el);
+  }
   const send = document.querySelector<HTMLElement>('.composer-box .send'); if (send && !document.getElementById('send_but')) send.id = 'send_but';
 }
 let watching = false;
