@@ -23,7 +23,7 @@ const pageName = (file: string) => { const b = file.replace(/^.*\/|\.tsx$/g, '')
 const names = new Set([...eager.map(p => p.name), ...Object.keys(lazyPages).map(pageName)]);
 
 /** 화면이 아닌 기능(대화 패널 · 창 · 명령 등)은 src/features/*.tsx 에서 feature 라는 이름으로 내보낸다. setup 은 첫 화면을 그리기 전에 파일 이름 차례로 한 번 불린다 */
-export interface FeatureDef { name: string; setup: () => void | Promise<void> }
+export interface FeatureDef { name: string; setup: () => void | Promise<void>; /** setup 이 기다릴 저장소 읽기를 미리 시작한다 (기능마다 차례로 기다리지 않고 한꺼번에 읽게) */ prefetch?: () => unknown }
 const feats = Object.values(import.meta.glob<{ feature?: FeatureDef }>('./features/*.tsx', { eager: true })).map(m => m.feature).filter((f): f is FeatureDef => !!f);
 
 // 화면은 바꿀 때마다 새로 올리고, 떠날 때 내린다
@@ -58,6 +58,7 @@ await start({
   rail: () => { if (!railUp) { railUp = true; flushSync(() => railRoot.render(<Rail />)); } else emit('rail'); },
   palette: openPalette,
   pages: async () => {
+    for (const f of feats) try { void Promise.resolve(f.prefetch?.()).catch(() => { }); } catch { /* setup 에서 다시 읽는다 */ }
     for (const f of feats) try { await f.setup(); } catch (e) { console.error('[기능]', f.name, e); toast(t('shell.featureFail', { name: f.name }), 'err'); }
     for (const { name, Component } of eager) registerPage(name, (root, arg) => mount(root, arg, Component));
     for (const [file, load] of Object.entries(lazyPages)) {

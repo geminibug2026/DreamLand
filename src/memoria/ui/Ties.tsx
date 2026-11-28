@@ -14,12 +14,13 @@ import { Tr } from './ReaderView';
 import { TieMap, tieMapView, type TieMapView } from './TieMap';
 import { TypeChips, editTie, groupName, typeName } from './TiePick';
 import { bondNow, jumpTo, noMap } from './viewsShared';
+import { cssHref } from '../../lib/cssv';
 
 /** 이 탭의 보기 상태 (탭을 옮기거나 다시 그려도 남는다) */
 interface YeonView { map: TieMapView; way: string; who: string; more: number; open: Record<string, boolean> }
 const viewOf = (st: StOpen): YeonView => (st.yeon ||= { map: tieMapView(), way: '', who: '', more: 30, open: {} }) as YeonView;
 const nameKey = (s: string) => String(s || '').toLowerCase().replace(/[\s._\-'"`]+/g, '');
-function useCss() { if (typeof document !== 'undefined' && !document.querySelector('link[data-memoria-yeon]')) { const l = document.createElement('link'); l.rel = 'stylesheet'; l.href = new URL('css/f-memoria-yeon.css', document.baseURI).href; l.dataset.memoriaYeon = '1'; document.head.append(l); } }
+function useCss() { if (typeof document !== 'undefined' && !document.querySelector('link[data-memoria-yeon]')) { const l = document.createElement('link'); l.rel = 'stylesheet'; l.href = new URL(cssHref('f-memoria-yeon.css'), document.baseURI).href; l.dataset.memoriaYeon = '1'; document.head.append(l); } }
 
 const wayName = (w: string) => ((WAYS as readonly string[]).includes(w) ? t('memoria.ties.way.' + w) : w);
 

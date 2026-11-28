@@ -17,6 +17,7 @@ import { chatApi } from '../chat/actions';
 import * as memMod from '../lib/memory';
 import * as core from '../lib/core';
 import { onFrame } from '../lib/frame';
+import { cssHref } from '../lib/cssv';
 
 const OWNER = 'memoria';
 
@@ -153,7 +154,7 @@ function warmAddress(chat?: ChatM | null, wait = 1500) {
 }
 
 function setup() {
-  if (!document.querySelector('link[data-memoria]')) { const l = document.createElement('link'); l.rel = 'stylesheet'; l.href = new URL('css/f-memoria.css', document.baseURI).href; l.dataset.memoria = '1'; document.head.append(l); }
+  if (!document.querySelector('link[data-memoria]')) { const l = document.createElement('link'); l.rel = 'stylesheet'; l.href = new URL(cssHref('f-memoria.css'), document.baseURI).href; l.dataset.memoria = '1'; document.head.append(l); }
   const x = X, { on } = core, M = Memory, { fmtDays } = memMod;
   // 옛 모듈이 먼저 꽂아 둔 것이 있으면 걷어 내고 꽂는다
   for (const [k, v] of x.commands) if (v.owner === OWNER) x.commands.delete(k);

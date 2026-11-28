@@ -1,0 +1,1 @@
+export{xr as viewer}from"./boot-hvLXd5fx.js";

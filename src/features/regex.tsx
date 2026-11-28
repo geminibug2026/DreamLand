@@ -10,6 +10,7 @@ import { scopedRegex } from '../lib/cards';
 import { chatApi } from '../chat/actions';
 import type { Chat } from '../lib/types';
 import { t, tn } from '../i18n';
+import { cssHref, cssLink } from '../lib/cssv';
 
 type AllowMap = Record<string, Record<string, boolean | 'ask'> | undefined>;
 const redrawChat = () => { try { if (route.page === 'chat' && !chatApi.current().busy) chatApi.redraw(); } catch { /* 대화 화면이 아직 없으면 그대로 둔다 */ } };
@@ -34,7 +35,7 @@ const inScope = (): Entry[] => { const chat = chatApi.current().chat; return reg
 let wired = false;
 function setup() {
   regexScopeHooks.redrawChat = redrawChat;
-  if (!document.querySelector('link[href$="css/regex.css"]')) { const link = document.createElement('link'); link.rel = 'stylesheet'; link.href = 'css/regex.css'; document.head.append(link); }
+  if (!cssLink('regex.css')) { const link = document.createElement('link'); link.rel = 'stylesheet'; link.href = cssHref('regex.css'); document.head.append(link); }
   if (!wired) { wired = true; on('chat:open', chat => { setTimeout(() => askEmbedded(chat as Chat | null), 400); }); }
 
   X.commands.set('/regex-toggle', { owner: 'regex', get args() { return t('regex.cmd.toggleArgs'); }, get help() { return t('regex.cmd.toggleHelp'); }, run: async arg => {

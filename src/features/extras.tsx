@@ -31,9 +31,12 @@ if (!I.footprint) I.footprint = 'M8 4c1.7 0 3 2 3 4.5S9.7 13 8 13s-3-2-3-4.5S6.3
 const isTalk = (chat: Chat) => chat.mode === 'talk' && !(chat as { sceneLive?: boolean; scene?: { on?: boolean } }).sceneLive;
 let wired = false, ringTimer = 0;
 
+// 딱지 목록 읽기: 켤 때 미리 시작해 두고(prefetch) setup 은 그것을 기다린다
+let stk: Promise<void> | null = null;
+const stickersReady = () => stk ||= Stickers.load();
 async function setup() {
   useCss('extras.css');
-  await Stickers.load().catch(e => console.warn('[딱지]', e));
+  await stickersReady().catch(e => console.warn('[딱지]', e));
   void BgShelf.load().catch(() => { });
   void Trash.sweep().catch(e => console.warn('[지운 메시지]', e));
 
@@ -110,4 +113,4 @@ async function setup() {
   on<string | number[] | { pattern?: string | number[] }>('fx:buzz', p => { const v = p && typeof p === 'object' && !Array.isArray(p) ? p.pattern : p; if (v) buzz(v as string | number[], 'game'); });
 }
 
-export const feature: FeatureDef = { name: OWNER, setup };
+export const feature: FeatureDef = { name: OWNER, setup, prefetch: stickersReady };

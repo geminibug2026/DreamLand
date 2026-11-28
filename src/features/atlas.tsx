@@ -52,4 +52,4 @@ async function setup() {
   X.panels.push({ owner: OWNER, id: 'atlas', get title() { return t('atlas.panel'); }, icon: 'atlas', render: chat => reactNode('atlas-panel', 'div.col', <PersonPanel chat={chat} />) });
   X.commands.set('/atlas', { owner: OWNER, get help() { return t('atlas.cmd'); }, run: () => go('atlas') });
 }
-export const feature: FeatureDef = { name: 'atlas', setup };
+export const feature: FeatureDef = { name: 'atlas', setup, prefetch: load };

@@ -19,12 +19,13 @@ import * as C from '../lib/core';
 import { cur, guard } from '../scenebook/util';
 import { Illust } from '../scenebook/illust';
 import { t, tn } from '../i18n';
+import { cssHref } from '../lib/cssv';
 
 const OWNER = 'scenebook';
 const TAB_WORDS: Record<string, string> = { 갤러리: 'gallery', 작업: 'queue', 인물: 'cast', 참조: 'refs', 생성: 'gen', gallery: 'gallery', queue: 'queue' };
 
 function setup() {
-  if (!document.querySelector('link[data-sb]')) { const link = document.createElement('link'); link.rel = 'stylesheet'; link.href = 'css/f-scenebook.css'; link.dataset.sb = '1'; document.head.append(link); }
+  if (!document.querySelector('link[data-sb]')) { const link = document.createElement('link'); link.rel = 'stylesheet'; link.href = cssHref('f-scenebook.css'); link.dataset.sb = '1'; document.head.append(link); }
   const x = X, { on, now } = C;
 
   // ════════ 등록 ════════ (옛 모듈이 남긴 것이 있으면 걷어 내고 한 번만)

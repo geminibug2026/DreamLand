@@ -19,9 +19,12 @@ type LiveChat = Chat & { scene?: { on?: boolean }; sceneLive?: boolean };
 const texting = (c: LiveChat) => c.mode === 'talk' && !c.scene?.on;
 let wired = false;
 
+// 게시판 읽기: 켤 때 미리 시작해 두고(prefetch) setup 은 그것을 기다린다
+let fr: Promise<void> | null = null;
+const feedReady = () => fr ||= load();
 async function setup() {
   useCss('feed.css');
-  await load().catch(e => console.warn('[게시판]', e));
+  await feedReady().catch(e => console.warn('[게시판]', e));
 
   // ── 대화로 되돌아오기: 그 캐릭터가 게시판에서 한 일을 프롬프트에 (추가 호출 없음) ──
   X.prompt = X.prompt.filter(p => p.owner !== OWNER);
@@ -55,4 +58,4 @@ async function setup() {
   // 자동 새로 고침: 10분마다 살펴본다 (설정에서 하루 횟수를 정했을 때만 움직인다)
   setInterval(autoTick, 600e3); setTimeout(autoTick, 90e3);
 }
-export const feature: FeatureDef = { name: OWNER, setup };
+export const feature: FeatureDef = { name: OWNER, setup, prefetch: feedReady };

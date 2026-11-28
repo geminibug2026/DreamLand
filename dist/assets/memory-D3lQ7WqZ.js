@@ -1,0 +1,1 @@
+export{mg as Memory}from"./boot-hvLXd5fx.js";

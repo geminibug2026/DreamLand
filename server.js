@@ -797,7 +797,8 @@ const server = http.createServer(async (req, res) => {
     const inData = (() => { const r = path.relative(DATA_DIR, file); return !r.startsWith('..') && !path.isAbsolute(r); })();
     if (!file.startsWith(ROOT + path.sep) || inData || path.basename(file).toLowerCase() === 'server.js' || /^data([\\/]|$)/i.test(path.relative(ROOT, file)) || /(^|[\\/])\./.test(path.relative(ROOT, file)) || /\.(bat|cmd|sh|md)$/i.test(file)) return send(res, 403, 'forbidden', 'text/plain');
     if (!(await exists(file)) || (await isDir(file))) return send(res, 404, 'not found', 'text/plain');
-    await sendStatic(req, res, file);
+    if (file === path.join(ROOT, 'dist', 'index.html')) await sendIndex(req, res, file);
+    else await sendStatic(req, res, file, url.searchParams.get('v'));
   } catch (e) {
     if (!res.headersSent) send(res, 500, { error: e.message });
     else res.end();
@@ -808,14 +809,39 @@ const server = http.createServer(async (req, res) => {
 // 빌드된 dist/assets/ 의 파일은 이름에 내용의 지문이 들어 있어 바뀌지 않는다: 오래 들고 있게 한다.
 // 나머지(index.html · css · 그림)는 매번 바뀌었는지만 묻고(ETag) 그대로면 304 로 끝낸다. 글자 파일은 gzip 으로 줄여 보낸다 (줄인 것은 기억해 둔다).
 const gzMemo = new Map();
-async function sendStatic(req, res, file) {
+// css/ · vendor/ 파일의 판 번호(내용 지문). 앱 첫 문서(index.html)를 보낼 때 그 파일 주소 뒤에 ?v=판번호 를 붙이고,
+// 그 번호가 지금 파일 내용과 같으면 브라우저가 오래 들고 있게 한다 — 새로 고칠 때마다 CSS 수십 개를 "바뀌었나요" 하고 다시 묻지 않게.
+// 파일을 고치면 번호가 바뀌어 새 주소가 되니 바로 새것을 받는다
+const verMemo = new Map();
+async function fileVer(file) {
+  const st = await fsp.stat(file).catch(() => null); if (!st || !st.isFile()) return '';
+  const m = verMemo.get(file); if (m && m.mtime === st.mtimeMs && m.size === st.size) return m.v;
+  const v = require('crypto').createHash('sha1').update(await fsp.readFile(file)).digest('hex').slice(0, 10);
+  verMemo.set(file, { mtime: st.mtimeMs, size: st.size, v }); return v;
+}
+async function sendIndex(req, res, file) {
+  let html = await fsp.readFile(file, 'utf8');
+  const refs = [...new Set([...html.matchAll(/\s(?:href|src)="((?:css|vendor)\/[^"?#]+)"/g)].map(m => m[1]))];
+  const cssDir = path.join(ROOT, 'css'), names = (await fsp.readdir(cssDir).catch(() => [])).filter(f => f.endsWith('.css'));
+  const vers = new Map(await Promise.all([...new Set([...refs, ...names.map(f => 'css/' + f)])].map(async r => [r, await fileVer(path.join(ROOT, r))])));
+  html = html.replace(/(\s(?:href|src)=")((?:css|vendor)\/[^"?#]+)(")/g, (m, a, r, z) => vers.get(r) ? `${a}${r}?v=${vers.get(r)}${z}` : m);
+  // 앱이 나중에 붙이는 CSS(기능마다 따로)도 같은 번호로 부르게 알려 준다 (src/addons/parts.tsx 의 cssHref)
+  const list = names.filter(f => vers.get('css/' + f)).map(f => `${f}:${vers.get('css/' + f)}`).join(',');
+  html = html.replace(/<html\b/, `<html data-cssv="${list}"`);
+  const body = Buffer.from(html), etag = `W/"i-${require('crypto').createHash('sha1').update(body).digest('hex').slice(0, 16)}"`;
+  const head = { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache', ETag: etag, ...SEC_HEADERS };
+  if (req.headers['if-none-match'] === etag) { res.writeHead(304, head); return res.end(); }
+  head['Content-Length'] = body.length; res.writeHead(200, head); res.end(req.method === 'HEAD' ? undefined : body);
+}
+async function sendStatic(req, res, file, ver) {
   const st = await fsp.stat(file), type = MIME[path.extname(file).toLowerCase()] || 'application/octet-stream';
   const rel = path.relative(ROOT, file).split(path.sep).join('/'), fixed = rel.startsWith('dist/assets/');
   const etag = `W/"${st.size.toString(36)}-${Math.floor(st.mtimeMs).toString(36)}"`;
   // 막 바뀐 파일은 오래 들고 있게 하지 않는다: 업데이트(git pull)가 파일을 쓰는 도중에 앱을 열면 반만 쓰인 파일이 나갈 수 있고,
   // 그것을 브라우저가 1년 동안 들고 있으면 켤 때마다 빈 화면으로 멈춘다. 잠시 뒤 다시 물을 때(ETag) 온전한 파일로 바뀐다
   const settled = Date.now() - st.mtimeMs > 30000;
-  const head = { 'Content-Type': type, 'Cache-Control': fixed && settled ? 'public, max-age=31536000, immutable' : 'no-cache', ETag: etag, Vary: 'Accept-Encoding', ...SEC_HEADERS };
+  const pinned = !!ver && /^(css|vendor)\//.test(rel) && ver === await fileVer(file);   // 판 번호가 지금 내용과 같다 (index.html 이 붙여 준 주소)
+  const head = { 'Content-Type': type, 'Cache-Control': (fixed || pinned) && settled ? 'public, max-age=31536000, immutable' : 'no-cache', ETag: etag, Vary: 'Accept-Encoding', ...SEC_HEADERS };
   if (req.headers['if-none-match'] === etag) { res.writeHead(304, head); return res.end(); }
   let body = await fsp.readFile(file);
   if (body.length !== st.size) { head['Cache-Control'] = 'no-store'; delete head.ETag; }   // 읽는 사이에 바뀌었다 (쓰는 중): 들고 있지 않게
