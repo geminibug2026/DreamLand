@@ -789,7 +789,9 @@ const server = http.createServer(async (req, res) => {
     }
     if (url.pathname.startsWith('/api/')) return await api(req, res, url);
     let rel = decodeURIComponent(url.pathname);
-    if (rel === '/script.js' || rel === '/lib.js' || rel.startsWith('/scripts/') || rel.startsWith('/lib/')) return await stxStatic(req, res, rel);   // 실리태번 확장과 그 대역 모듈
+    if (rel === '/script.js' || rel === '/lib.js' || rel.startsWith('/scripts/') || rel.startsWith('/lib/')) return await stxStatic(req, res, rel);
+    if (rel === '/thumbnail') return await stxAvatar(res, url.searchParams.get('type') === 'persona' ? 'persona' : 'avatar', url.searchParams.get('file') || '');
+    if (rel.startsWith('/User Avatars/') || rel.startsWith('/characters/')) return await stxAvatar(res, rel.startsWith('/User') ? 'persona' : 'avatar', rel.split('/').pop() || '');   // 실리태번 확장과 그 대역 모듈
     if (rel === '/' || rel === '/index.html') {   // 앱은 빌드된 dist/ 에 있다 (저장소에 함께 들어 있다)
       if (!(await exists(path.join(ROOT, 'dist', 'index.html')))) return send(res, 503, '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Dreamland</title><body style="font-family:sans-serif;display:grid;place-items:center;height:90vh;margin:0"><div style="text-align:center;line-height:1.7"><b>dist 폴더가 없어요</b><br>드림랜드 폴더를 다시 받거나, 개발 중이라면 <code>npm install</code> 뒤 <code>npm run build</code> 를 실행해 주세요.</div>', 'text/html; charset=utf-8');
       rel = '/dist/index.html';
@@ -825,6 +827,16 @@ async function stxStatic(req, res, rel) {
   const shims = path.join(ROOT, 'vendor', 'st'), file = path.resolve(shims, '.' + rel);
   if (!within(shims, file) || !(await exists(file)) || (await isDir(file))) return send(res, 404, 'not found', 'text/plain');
   return sendStatic(req, res, file);
+}
+/** 실리태번 아바타 주소 (/thumbnail?type=avatar&file=<캐릭터 id> · /User Avatars/<페르소나 id> · /characters/<캐릭터 id>): 자료 폴더의 그림을 그대로 준다 */
+async function stxAvatar(res, kind, file) {
+  const store = kind === 'persona' ? 'personas' : 'chars'; let rec = null;
+  try { if (file && idOk(file)) rec = await getRec(store, file); } catch { }
+  const v = rec && rec.value && rec.value.avatar, m = typeof v === 'string' && v.match(/^data:([^;,]+);base64,([\s\S]*)$/);
+  // 그림이 없으면 실리태번처럼 기본 얼굴을 준다 (확장이 그림에서 색을 뽑다가 멈추지 않게)
+  if (!m) return send(res, 200, '<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><rect width="64" height="64" fill="#8a8f98"/><circle cx="32" cy="25" r="11" fill="#c9ccd2"/><path d="M12 58c3-12 11-18 20-18s17 6 20 18z" fill="#c9ccd2"/></svg>', 'image/svg+xml');
+  const buf = Buffer.from(m[2], 'base64');
+  res.writeHead(200, { 'Content-Type': m[1], 'Content-Length': buf.length, 'Cache-Control': 'no-cache', ...SEC_HEADERS }); res.end(buf);
 }
 async function stxList() {
   const out = [];

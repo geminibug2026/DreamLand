@@ -1,1 +1,0 @@
-export{Os as openInsights}from"./boot-CoVt0wjL.js";

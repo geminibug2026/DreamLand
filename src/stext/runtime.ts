@@ -238,7 +238,7 @@ Object.assign(common, {
   deleteLastMessage: async () => { await deleteAt(cur.msgs.length - 1); }, deleteMessage: async (i: number) => { await deleteAt(Number(i)); },
   updateMessageBlock: async () => { await commit(); }, appendMediaToMessage: () => { }, messageFormatting: (mes: unknown) => render(String(mes ?? ''), { style: 'novel' }),
   stopGeneration: () => { chatApi.stop?.(); return true; }, activateSendButtons: () => { }, deactivateSendButtons: () => { }, scrollChatToBottom: () => { const sc = ui.scroll; if (sc) sc.scrollTop = sc.scrollHeight; },
-  getThumbnailUrl: (_type: string, file: string) => { const c = S.get('chars', file); return (c && S.avatarNow(c)) || ''; },
+  getThumbnailUrl: (type: string, file: string) => type === 'persona' ? avatarUrl('persona', String(file)) : `/thumbnail?type=${encodeURIComponent(type || 'avatar')}&file=${encodeURIComponent(String(file))}`,
   getCharacters: async () => { charsDirty = true; ensureChars(); }, getOneCharacter: async () => { charsDirty = true; }, selectCharacterById: () => { },
   saveMetadata: () => chatApi.save(), saveMetadataDebounced: () => { void chatApi.save(); }, updateChatMetadata: (patch: Obj, reset = false) => { const m = metaOf(cur.chat); if (reset) for (const k of Object.keys(m)) delete m[k]; Object.assign(m, patch || {}); },
   main_api: 'openai', online_status: 'Connected', is_send_press: false, animation_duration: 125, animation_easing: 'ease-in-out', max_context: 128000, amount_gen: 1024, menu_type: '', default_avatar: '', system_avatar: '',
@@ -319,7 +319,7 @@ const here = (d: unknown) => { const c = (d as { chat?: Chat })?.chat; return !c
 const afterPaint = (f: () => void) => requestAnimationFrame(() => requestAnimationFrame(f));
 function bridge() {
   // 실리태번처럼 대화가 화면에 그려진 뒤에 알린다 (확장이 #chat .mes 를 찾아 꾸민다)
-  on('chat:open', () => { chatDirty = true; charsDirty = true; syncLive(); const id = cur.chat?.id; afterPaint(() => { decorateNow(); void eventSource.emit(event_types.CHAT_CHANGED, id); }); });
+  on('chat:open', () => { chatDirty = true; charsDirty = true; syncLive(); syncPark(); const id = cur.chat?.id; afterPaint(() => { decorateNow(); void eventSource.emit(event_types.CHAT_CHANGED, id); }); });
   on<{ msg?: Msg; chat?: Chat }>('message:sent', d => { if (!here(d)) return; chatDirty = true; const i = idxOf(d?.msg); void eventSource.emit(event_types.MESSAGE_SENT, i); afterPaint(() => { decorateNow(); void eventSource.emit(event_types.USER_MESSAGE_RENDERED, i); }); });
   on<{ msg?: Msg; chat?: Chat; type?: string }>('message:received', d => { if (!here(d)) return; chatDirty = true; const i = idxOf(d?.msg), ty = d?.type || 'normal'; void eventSource.emit(event_types.MESSAGE_RECEIVED, i, ty); afterPaint(() => { decorateNow(); void eventSource.emit(event_types.CHARACTER_MESSAGE_RENDERED, i, ty); }); });
   on<{ msg?: Msg; chat?: Chat }>('message:edited', d => { if (!here(d)) return; chatDirty = true; const i = idxOf(d?.msg); void eventSource.emit(event_types.MESSAGE_EDITED, i).then(() => eventSource.emit(event_types.MESSAGE_UPDATED, i)); });
@@ -330,8 +330,8 @@ function bridge() {
   on<{ type?: string }>('generate:start', d => { void eventSource.emit(event_types.GENERATION_STARTED, d?.type || 'normal', {}, false); });
   on('generate:end', () => { void eventSource.emit(event_types.GENERATION_ENDED, cur.msgs.length); });
   on('settings', () => { void eventSource.emit(event_types.SETTINGS_UPDATED); });
-  on('chars', () => { charsDirty = true; syncLive(); });
-  on('personas', () => syncLive());
+  on('chars', () => { charsDirty = true; syncLive(); syncPark(); });
+  on('personas', () => { syncLive(); syncPark(); });
   // 보낼 프롬프트가 다 모였다: 확장이 메시지 배열을 그 자리에서 고칠 수 있다 (실리태번 CHAT_COMPLETION_PROMPT_READY)
   on<{ messages?: unknown[] }>('prompt:ready', d => { if (Array.isArray(d?.messages)) void eventSource.emit(event_types.CHAT_COMPLETION_PROMPT_READY, { chat: d.messages, dryRun: false }); });
   X.prompt = X.prompt.filter(p => p.owner !== OWNER);
@@ -352,7 +352,11 @@ function scaffold() {
   const park = document.createElement('div'); park.id = 'dl-st-park'; park.hidden = true;
   park.innerHTML = '<div id="extensions_settings" class="extension_container"></div><div id="extensions_settings2" class="extension_container"></div><div id="extensionsMenu" class="options-content"></div>'
     + '<div id="message_template"><div class="mes" mesid="" ch_name="" is_user="false" is_system="false"><div class="mesAvatarWrapper"><div class="avatar"><img src="" alt=""></div></div><div class="mes_block"><div class="ch_name flex-container justifySpaceBetween"><div class="flex-container flex1 alignitemscenter"><span class="name_text"></span></div><div class="mes_buttons"><div class="extraMesButtons"></div></div></div><div class="mes_reasoning_details"></div><div class="mes_text"></div><div class="mes_img_container"></div><div class="mes_file_container"></div></div></div></div>'
-    + '<div id="top-settings-holder"></div><div id="form_sheld"><div id="send_form"></div></div><div id="leftSendForm"></div><div id="rightSendForm"></div><div id="data_bank_wand_container"></div>';
+    + '<div id="top-settings-holder"></div><div id="top-bar"></div><div id="sheld"></div><div id="form_sheld"><div id="send_form"></div></div><div id="leftSendForm"></div><div id="rightSendForm"></div><div id="data_bank_wand_container"></div>'
+    // 실리태번 본체의 고정 요소들: 확장이 불러오는 순간 찾는다 (없으면 null 오류로 불러오기가 멈춘다). 값은 지금 대화 · 캐릭터 · 페르소나로 맞춰 둔다 (syncPark)
+    + '<div id="chat" class="dl-st-chat-park"></div><div id="form_create"><div id="avatar-and-name-block"><input id="avatar_url_pole" value=""><input id="character_name_pole" value=""></div><textarea id="description_textarea"></textarea><textarea id="personality_textarea"></textarea><textarea id="scenario_pole"></textarea><textarea id="firstmessage_textarea"></textarea><textarea id="mes_example_textarea"></textarea><textarea id="creator_notes_textarea"></textarea></div>'
+    + '<div id="user_avatar_block"></div><div id="persona_description_wrap"><textarea id="persona_description"></textarea></div><input id="your_name" value=""><div id="rm_print_characters_block"></div><div id="rm_extensions_block"></div><div id="WorldInfo"></div><div id="world_info"></div><div id="bg1"></div><div id="options"><div class="options-content"></div></div><div id="extensionsMenuButton"></div>'
+    + '<div id="expression-wrapper"><div id="expression-holder"></div></div><div id="visual-novel-wrapper"></div><div id="character_popup"></div><div id="shadow_popup"></div><div id="dialogue_popup"></div><div id="api_button"></div><div id="option_regenerate"></div><div id="option_continue"></div><div id="mes_continue"></div><div id="mes_stop"></div><div id="mes_impersonate"></div><div id="zoomed_avatar_template"></div><div id="group_member_template"></div>';
   document.body.append(park);
   const moving = document.createElement('div'); moving.id = 'movingDivs'; document.body.append(moving);
   dom.park = park; dom.settings = park.querySelector('#extensions_settings'); dom.settings2 = park.querySelector('#extensions_settings2'); dom.menu = park.querySelector('#extensionsMenu');
@@ -364,9 +368,39 @@ function scaffold() {
     const ic = head.querySelector('.inline-drawer-icon'); ic?.classList.toggle('down', open); ic?.classList.toggle('up', !open); ic?.classList.toggle('fa-circle-chevron-down', open); ic?.classList.toggle('fa-circle-chevron-up', !open);
   });
 }
+const avatarUrl = (kind: 'avatar' | 'persona', id: string) => kind === 'persona' ? `/User Avatars/${encodeURIComponent(id)}` : `/thumbnail?type=avatar&file=${encodeURIComponent(id)}`;
+/** 숨은 실리태번 요소의 값을 지금 대화 · 캐릭터 · 페르소나로 (확장이 읽고 · 바뀌는 것을 지켜본다) */
+function syncPark() {
+  const park = dom.park; if (!park) return;
+  const c = cur.chat?.charIds[0] ? S.get('chars', cur.chat.charIds[0]) : null, me = cur.chat ? S.persona(cur.chat) : S.personas[0];
+  const set = (sel: string, v: string) => { const el = park.querySelector<HTMLInputElement | HTMLTextAreaElement>(sel); if (!el || el.value === v) return; el.value = v; if (el instanceof HTMLInputElement) el.setAttribute('value', v); };
+  set('#avatar_url_pole', c?.id || ''); set('#character_name_pole', c?.name || ''); set('#description_textarea', c?.description || ''); set('#personality_textarea', c?.personality || ''); set('#scenario_pole', c?.scenario || '');
+  set('#firstmessage_textarea', c?.firstMes || ''); set('#mes_example_textarea', c?.mesExample || ''); set('#creator_notes_textarea', c?.creatorNotes || ''); set('#persona_description', me?.description || ''); set('#your_name', me?.name || '');
+  const block = park.querySelector('#user_avatar_block'); if (block) {
+    const want = S.personas.map(p => `${p.id}:${p.id === me?.id ? 1 : 0}`).join('|');
+    if (block.getAttribute('data-sig') !== want) { block.setAttribute('data-sig', want); block.innerHTML = S.personas.map(p => `<div class="avatar-container${p.id === me?.id ? ' selected' : ''}" imgfile="${p.id}" data-avatar-id="${p.id}"><div class="avatar"><img src="${avatarUrl('persona', p.id)}" alt=""></div><div class="ch_name">${p.name.replace(/</g, '&lt;')}</div></div>`).join(''); }
+  }
+  power_user.personas = Object.fromEntries(S.personas.map(p => [p.id, p.name])); power_user.persona_descriptions = Object.fromEntries(S.personas.map(p => [p.id, { description: p.description || '', position: 0 }])); power_user.default_persona = S.personas[0]?.id || null;
+}
+// 확장이 #chat 에 건 감시(MutationObserver): 앱의 대화 칸은 화면을 오갈 때마다 새로 생기므로, 새 칸에도 같은 감시를 건다
+const chatWatch: [MutationObserver, MutationObserverInit][] = [];
+let liveChat: Element | null = null;
+function patchObserve() {
+  const orig = MutationObserver.prototype.observe;
+  if ((orig as { dl?: boolean }).dl) return;
+  const patched = function (this: MutationObserver, target: Node, opts?: MutationObserverInit) { if (target instanceof Element && target.id === 'chat') { chatWatch.push([this, opts || {}]); if (liveChat && liveChat !== target) orig.call(this, liveChat, opts); } return orig.call(this, target, opts); };
+  (patched as { dl?: boolean }).dl = true; (patched as { orig?: unknown }).orig = orig;
+  MutationObserver.prototype.observe = patched;
+}
 /** 대화 화면의 요소에 실리태번 이름을 붙인다 (확장이 #chat .mes[mesid] · .mes_text · #send_textarea 를 찾게) — 그 자리에서 바로 (한 프레임 늦으면 단추가 뒤늦게 생긴다) */
 function decorateNow() {
-  const box = ui.msgs; if (box && !box.id) box.id = 'chat';
+  const box = ui.msgs;
+  if (box && box !== liveChat && box.isConnected) {   // 새 대화 칸: 숨은 자리의 이름을 넘기고, 확장의 감시를 옮긴다
+    const park = dom.park?.querySelector('.dl-st-chat-park'); if (park) park.id = '';
+    if (!box.id) box.id = 'chat'; liveChat = box;
+    const orig = ((MutationObserver.prototype.observe as { orig?: MutationObserver['observe'] }).orig) || MutationObserver.prototype.observe;
+    for (const [o, opts] of chatWatch) { try { orig.call(o, box, opts); } catch { } }
+  }
   const tpl = dom.park?.querySelector('#message_template .extraMesButtons'), extra = tpl && tpl.children.length ? tpl : null;
   if (box) {
     const ix = new Map(cur.msgs.map((m, i) => [m.id, i]));
@@ -375,6 +409,7 @@ function decorateNow() {
       if (!art.classList.contains('mes')) art.classList.add('mes');
       if (art.getAttribute('mesid') !== String(i)) { art.setAttribute('mesid', String(i)); art.setAttribute('ch_name', m.role === 'user' ? name1() : charName(m)); art.setAttribute('is_user', String(m.role === 'user')); art.setAttribute('is_system', String(m.role === 'system' || !!m.hidden)); }
       art.querySelector('.msg-body:not(.mes_text)')?.classList.add('mes_text');
+      if (!art.querySelector(':scope > .mesAvatarWrapper')) { const w = document.createElement('div'); w.className = 'mesAvatarWrapper'; const src = m.role === 'user' ? avatarUrl('persona', cur.chat ? S.persona(cur.chat).id : '') : m.role === 'assistant' ? avatarUrl('avatar', m.charId) : ''; w.innerHTML = `<div class="avatar"><img src="${src}" alt=""></div>`; art.prepend(w); }
       if (extra) for (const tools of art.querySelectorAll<HTMLElement>('.msg-tools')) if (!tools.querySelector(':scope > .extraMesButtons')) { const c = extra.cloneNode(true) as HTMLElement; tools.append(c); }
     }
   }
@@ -428,7 +463,7 @@ let started: Promise<void> | null = null;
 export function start(): Promise<void> {
   return started ||= (async () => {
     (globalThis as unknown as Obj).__dlST = R;
-    void loadCss('stext.css'); scaffold(); await globals(); bridge(); watchDom(); syncLive(); wand();
+    void loadCss('stext.css'); patchObserve(); scaffold(); syncPark(); await globals(); bridge(); watchDom(); syncLive(); wand();
     await eventSource.emit(event_types.APP_INITIALIZED);
     const on = enabledMap(), items = (await list(true)).filter(x => on[x.name] && x.manifest).sort((a, b) => (Number(a.manifest!.loading_order) || 0) - (Number(b.manifest!.loading_order) || 0));
     for (const it of items) await loadOne(it);

@@ -1,0 +1,1 @@
+export{Os as openInsights}from"./boot-Bzg_uubT.js";
