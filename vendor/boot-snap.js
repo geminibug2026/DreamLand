@@ -21,7 +21,8 @@
     addEventListener('pointerdown', done, true); addEventListener('keydown', done, true);
     var tick = function () {
       if (gone) return;
-      if (app.querySelectorAll(S.ready.sel).length >= S.ready.n) { requestAnimationFrame(function () { requestAnimationFrame(done); }); return; }
+      var pics = !S.ready.pic || Date.now() - t0 > 3000 || app.querySelectorAll('#page [style*="url("], #page img[src]').length >= S.ready.pic;   // 덮개의 초상만큼 진짜에도 초상이 걸렸나
+      if (pics && app.querySelectorAll(S.ready.sel).length >= S.ready.n) { requestAnimationFrame(function () { requestAnimationFrame(done); }); return; }
       if (Date.now() - t0 > 6000) return done();
       requestAnimationFrame(tick);
     };

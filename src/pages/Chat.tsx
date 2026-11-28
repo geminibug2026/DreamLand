@@ -12,13 +12,21 @@ import { Hud } from '../chat/Hud';
 import { Messages } from '../chat/Messages';
 import { Composer } from '../chat/Composer';
 import { lazyComp } from '../lib/lazy';
-import { go, route } from '../lib/router';
+import { beforeGo, go, route } from '../lib/router';
 import { tint } from '../lib/tone';
 import { S, emit, on } from '../lib/core';
 import { toast } from '../ui';
 import { Assets } from '../lib/assets';
 import { Memory } from '../lib/memlite';
 import { t } from '../i18n';
+
+// 다른 화면에서 대화로 올 때: 그 방의 메시지와 초상을 먼저 읽어 둔다 — 다 읽혀 있으면 대화 화면은 바뀌는 그 프레임 안에 다 그려진다 (빈 대화 칸이 한 번 보이지 않게)
+beforeGo.fn = (page, arg) => {
+  if (page !== 'chat' || route.page === 'chat') return null;
+  const chat = S.get('chats', (typeof arg === 'string' && arg) || S.settings.lastChat); if (!chat) return null;
+  if ((runs.get(chat.id)?.msgs || S.msgsCached(chat.id)) && chat.charIds.every(id => !S.get('chars', id) || !String(S.get('chars', id)!.avatar || '').startsWith('dlav:'))) return null;
+  return Promise.all([S.msgsFast(chat.id), S.holdAvatars(chat.charIds)]);
+};
 
 // 오른쪽 서랍은 처음 열 때 코드를 받는다 (켤 때 싣지 않게). 한 번 열면 그 뒤로는 늘 그려 둔다 (닫혀도 안의 상태가 남게)
 const Drawer = lazyComp(() => import('../chat/Drawer').then(m => m.Drawer));

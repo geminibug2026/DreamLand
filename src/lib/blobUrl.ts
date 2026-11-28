@@ -102,48 +102,46 @@ const ask = (k: string, tok: boolean, run: () => Promise<void>) => {
   });
 };
 // 준비된 작은 그림: 미리 풀어 두고 건다 (바로 쓰는 그림에서 바꿔 끼울 때 한 번 빈 칸이 보이지 않게)
-const keep = async (k: string, b: Blob) => {
+const keep = async (k: string, b: Blob, shown = true) => {
   const u = URL.createObjectURL(b); blobKey.set(u, k);
   try { const im = new Image(); im.src = u; await im.decode(); } catch { /* 못 풀어도 건다 */ }
   thumbs.set(k, u); state.delete(k);
-  setTimeout(() => void quickPut(k, b), 300);
+  if (shown) noteRecent(k);
+  setTimeout(() => void quickPut(k, b), shown ? 300 : 2500);   // 덮개용 아주 작은 그림 (미리 꺼낸 것은 한가할 때)
 };
 
-// ── 바로 쓰는 작은 초상 (localStorage 'dl-thumbq') ──
-// 새로고침하면 위의 작은 그림 주소(blob)가 사라져서, 저장소에서 다시 꺼내 오는 동안 빈 동그라미가 보였다.
-// 화면에 걸었던 초상을 더 작게(가로 256) 글자로 적어 두고, 다음에 켤 때 진짜가 준비될 때까지 그것을 건다 (최근 40장).
-// 켤 때 덮어 보여 주는 지난번 화면(lib/bootsnap.ts)도 이것으로 초상을 그린다
-const QK = 'dl-thumbq', QMAX = 40, QPX = 224, QBYTES = 40000;
-let quick: Map<string, string> | null = null, qSave = 0;
-const quickMap = () => {
-  if (quick) return quick; quick = new Map();
-  try { for (const [k, v] of JSON.parse(localStorage.getItem(QK) || '[]') as [string, string][]) if (typeof v === 'string' && v.startsWith('data:image/')) quick.set(k, v); } catch { /* 없음 */ }
-  return quick;
-};
+// ── 켤 때 미리 꺼내 두는 초상 ──
+// 새로고침하면 위의 작은 그림 주소(blob)가 사라져서, 화면이 그린 뒤에야 저장소에서 꺼내 오느라 빈(까만) 동그라미가 잠깐 보였다.
+// 최근에 화면에 걸었던 초상의 열쇠만 적어 두고(localStorage 'dl-thumbk' — 글자 몇 개), 켤 때 첫 화면을 그리기 전에 그 작은 그림들을
+// 저장소(dreamland-thumbs)에서 한꺼번에 꺼내 미리 풀어 둔다 (boot.ts 가 잠깐 기다린다) — 그림 자체는 저장 칸(localStorage)에 넣지 않는다.
+// 켤 때 덮어 보여 주는 지난번 화면(lib/bootsnap.ts)에 넣을 아주 작은 그림(글자)은 이번 실행 동안만 메모리에 만들어 둔다
+const RK = 'dl-thumbk', RMAX = 48, QPX = 224, QBYTES = 40000;
+let recent: string[] | null = null, rSave = 0;
+const recentList = () => { if (recent) return recent; try { const v = JSON.parse(localStorage.getItem(RK) || '[]'); recent = Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string').slice(-RMAX) : []; } catch { recent = []; } return recent; };
+const recentWrite = () => { try { localStorage.setItem(RK, JSON.stringify(recentList())); } catch { /* 없어도 그만 */ } };
+const noteRecent = (k: string) => { const r = recentList(), i = r.indexOf(k); if (i === r.length - 1 && i >= 0) return; if (i >= 0) r.splice(i, 1); r.push(k); if (r.length > RMAX) r.splice(0, r.length - RMAX); if (!rSave) rSave = window.setTimeout(() => { rSave = 0; recentWrite(); }, 800); };
+addEventListener('pagehide', () => { if (rSave) { clearTimeout(rSave); rSave = 0; recentWrite(); } });
+try { localStorage.removeItem('dl-thumbq'); } catch { /* 예전 판이 적어 둔 그림 글자 (이제 쓰지 않는다) */ }
+/** 켤 때: 최근 초상들을 미리 꺼내 풀어 둔다 (첫 화면이 기다릴 수 있게 Promise) */
+export const thumbsWarm: Promise<void> = (async () => {
+  const keys = recentList().slice(-24); if (!keys.length) return;
+  const got = await Promise.all(keys.map(k => thumbs.has(k) ? Promise.resolve(undefined) : tget(k)));
+  await Promise.all(got.map((b, i) => b && !thumbs.has(keys[i]) ? keep(keys[i], b, false) : null));
+  notify();
+})().catch(() => { });
+const quick = new Map<string, string>();
+const quickMap = () => quick;
 const blobKey = new Map<string, string>();   // blob 주소 → 그 그림의 열쇠
-/** 적기: 저장 칸이 가득 차면 오래된 것부터 덜어 내며 다시 (다른 저장이 칸을 많이 쓰는 휴대폰에서도 최근 몇 장은 남게) */
-const quickWrite = () => {
-  const m = quickMap();
-  for (let tries = 0; tries < 6; tries++) {
-    try { localStorage.setItem(QK, JSON.stringify([...m])); return; }
-    catch { if (!m.size) return; const drop = Math.max(1, Math.ceil(m.size / 3)); for (let i = 0; i < drop; i++) m.delete(m.keys().next().value as string); }
-  }
-};
-const quickSave = () => { if (qSave) return; qSave = window.setTimeout(() => { qSave = 0; quickWrite(); }, 600); };
-// 나가기(새로고침 · 닫기) 직전에 아직 적지 못한 것을 적는다
-addEventListener('pagehide', () => { if (qSave) { clearTimeout(qSave); qSave = 0; quickWrite(); } });
 async function quickPut(k: string, b: Blob) {
-  const m = quickMap(), had = m.get(k); if (had) { m.delete(k); m.set(k, had); return; }   // 이미 있으면 최근 것으로만
+  const m = quickMap(); if (m.has(k)) return;
   if (typeof OffscreenCanvas === 'undefined' || typeof createImageBitmap === 'undefined') return;
   try {
     const bmp = await createImageBitmap(b), w = Math.min(QPX, bmp.width), h = Math.max(1, Math.round(bmp.height * w / bmp.width));
     const c = new OffscreenCanvas(w, h); c.getContext('2d')!.drawImage(bmp, 0, 0, w, h); bmp.close();
     const out = await c.convertToBlob({ type: 'image/webp', quality: 0.75 });
     const url = await new Promise<string>((res, rej) => { const f = new FileReader(); f.onload = () => res(String(f.result)); f.onerror = rej; f.readAsDataURL(out); });
-    if (url.length > QBYTES) return;
-    m.set(k, url); while (m.size > QMAX) m.delete(m.keys().next().value as string);
-    quickSave();
-  } catch { /* 못 만들면 다음에 */ }
+    if (url.length <= QBYTES) m.set(k, url);
+  } catch { /* 못 만들면 덮개에 그 초상만 빠진다 */ }
 }
 /** blob 초상 주소의 바로 쓰는 그림 (켤 때 덮개용 — 없으면 undefined) */
 export const quickOfBlob = (u: string) => { const k = blobKey.get(u); return k ? quickMap().get(k) : undefined; };
@@ -165,7 +163,7 @@ export function thumbUrl(src?: string | null): string {
   if (!src) return '';
   const p = isAvTok(src) ? tokParts(src) : null;
   if (!p && (src.length < THUMB_MIN || !src.startsWith('data:'))) return isAvTok(src) ? '' : shownUrl(src);
-  const k = p ? p.key + '@' + THUMB_PX : keyOf(src), t = thumbs.get(k); if (t) return t;
+  const k = p ? p.key + '@' + THUMB_PX : keyOf(src), t = thumbs.get(k); if (t) { noteRecent(k); return t; }
   const s = state.get(k);
   if (s === 'orig') return shownUrl(src);
   if (s === 'gone') return p ? fulls.get(p.key) || '' : '';

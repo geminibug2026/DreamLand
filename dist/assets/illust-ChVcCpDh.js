@@ -1,1 +1,0 @@
-export{$_ as assetsArrived}from"./boot-BqscgcXE.js";

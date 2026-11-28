@@ -5,7 +5,7 @@ import { route } from './router';
 import { quickOfBlob } from './blobUrl';
 
 const KEEP_ID = new Set(['app', 'rail', 'page']), BAND = 240, MAX = 700_000;
-function snap(): { html: string; ready: { sel: string; n: number } } | null {
+function snap(): { html: string; ready: { sel: string; n: number; pic?: number } } | null {
   const app = document.getElementById('app'), page = route.page;
   if (!app || !page || document.documentElement.classList.contains('dl-snapping')) return null;
   const clone = app.cloneNode(true) as HTMLElement;
@@ -58,7 +58,9 @@ function snap(): { html: string; ready: { sel: string; n: number } } | null {
     html = clone.outerHTML; if (html.length > MAX) return null;
   }
   // 진짜 화면이 다 그려졌다고 볼 때: 대화는 메시지가 하나라도 뜨면, 다른 화면은 보이던 요소의 절반 넘게 생기면
-  const ready = page === 'chat' && clone.querySelector('.msgs > article.msg') ? { sel: '.msgs > article.msg', n: 1 } : { sel: '#page *', n: Math.max(1, Math.round(clone.querySelectorAll('#page *').length * 0.5)) };
+  const ready: { sel: string; n: number; pic?: number } = page === 'chat' && clone.querySelector('.msgs > article.msg') ? { sel: '.msgs > article.msg', n: 1 } : { sel: '#page *', n: Math.max(1, Math.round(clone.querySelectorAll('#page *').length * 0.5)) };
+  // 덮개에 초상이 있으면, 진짜 화면에도 그만큼 초상이 걸린 뒤에 바꿔 끼운다 (바꾸는 순간 초상이 빈 칸으로 보이지 않게)
+  const pics = clone.querySelectorAll('#page [style*="data:image"], #page img[src^="data:image"]').length; if (pics) ready.pic = pics;
   return { html, ready };
 }
 

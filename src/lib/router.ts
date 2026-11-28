@@ -8,8 +8,16 @@ export const route: { page: string; arg: unknown; from: string } = { page: '', a
 export const registerPage = (name: string, render: PageRender) => { pages[name] = render; };
 /** 등록된 화면 이름들 (등불지기의 open 도구가 쓴다) */
 export const pageNames = () => Object.keys(pages);
-export function go(page: string, arg?: unknown, fromHistory?: boolean) {
+/** 화면을 바꾸기 전에 읽어 둘 것 (대화 화면이 꽂는다): 읽는 동안은 지금 화면을 그대로 두고, 다 읽으면 바꾼다 — 바뀐 화면이 빈 채로 한 번 보였다 채워지지 않게 */
+export const beforeGo: { fn: ((page: string, arg: unknown) => Promise<unknown> | null) | null } = { fn: null };
+let goTicket = 0;
+export function go(page: string, arg?: unknown, fromHistory?: boolean, ready = false) {
   if (!pages[page]) page = 'home';
+  const tk = ++goTicket;
+  if (!ready && route.page && beforeGo.fn) {
+    const wait = beforeGo.fn(page, arg);
+    if (wait) { void Promise.race([wait, new Promise(r => setTimeout(r, 800))]).catch(() => { }).then(() => { if (tk === goTicket) go(page, arg, fromHistory, true); }); return; }   // 그사이 다른 화면을 눌렀으면 그쪽으로
+  }
   if (!fromHistory) try {   // 뒤로 가기가 앱 밖으로 나가지 않고 앞 화면으로 돌아가게 기록해 둔다 (같은 화면을 다시 그릴 때는 쌓지 않는다)
     const st = history.state as { dl?: number; page?: string; arg?: unknown } | null, next = { dl: 1, page, arg: arg ?? null };
     if (st?.dl !== 1) history.replaceState(next, ''); else if (st.page !== page || st.arg !== next.arg) history.pushState(next, '');

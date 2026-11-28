@@ -1,6 +1,9 @@
 // 처음 쓸 때 코드를 받는 부품 · 함수: 켤 때 읽고 푸는 코드를 줄인다 (그 기능을 쓰지 않는 사람은 끝까지 받지 않는다)
 import { Suspense, createElement, lazy, useState, type ComponentType } from 'react';
 
+/** 켠 뒤 한가할 때 미리 받아 둘 부품들 (main.tsx 가 차례로 받는다 — 화면 · 탭을 처음 열 때 빈 칸이 한 번 보였다 그려지지 않게) */
+export const lazyWarm: (() => Promise<unknown>)[] = [];
+
 /** 코드를 미리 받아 둘 수 있는 부품 */
 export type LazyComp<P extends object> = ComponentType<P> & { preload(): Promise<unknown> };
 
@@ -15,5 +18,6 @@ export function lazyComp<P extends object>(load: () => Promise<ComponentType<P>>
   // 처음 그릴 때 이미 받아 둔 코드면 바로, 아니면 기다리는 길로. 한 번 정한 길은 바꾸지 않는다 (도중에 바꾸면 안의 상태가 날아간다)
   const W = ((p: P) => { const [now] = useState(() => got); return now ? createElement(now, p) : createElement(Suspense, { fallback: null }, createElement(L as unknown as ComponentType<P>, p)); }) as LazyComp<P>;
   W.preload = () => get().catch(() => { });
+  lazyWarm.push(W.preload);
   return W;
 }
