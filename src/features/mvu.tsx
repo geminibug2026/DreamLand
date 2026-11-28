@@ -11,7 +11,8 @@ import { t } from '../i18n';
 import { formatVar, runtime, type Obj } from '../mvu/engine';
 import { get, isPlainObject } from '../mvu/lo';
 import * as A from '../mvu/app';
-import { MvuPanel } from '../mvu/Ui';
+import { lazyComp } from '../lib/lazy';
+const MvuPanel = lazyComp(() => import('../mvu/Ui').then(m => m.MvuPanel));   // 장면 패널의 변수 칸은 처음 열 때 받는다 (켤 때 싣지 않게)
 
 type R = Awaited<ReturnType<typeof runtime>>;
 let R0: R | null = null;   // 매크로는 그 자리에서 풀어야 하므로, 한 번 불러온 무거운 부분을 쥐고 있는다

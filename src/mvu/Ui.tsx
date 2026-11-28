@@ -9,6 +9,7 @@ import { S } from '../lib/core';
 import { t } from '../i18n';
 import { formatVar } from './engine';
 import * as A from './app';
+import * as Run from './run';   // 패널 단추의 일 (다시 계산 · 추가 호출 다시 · 고치기 · 기준점 · 다시 읽기 · 정리)
 
 /** 확장 화면의 설정 칸 */
 export function MvuSettings() {
@@ -71,7 +72,7 @@ export function MvuPanel({ chat }: { chat: Chat; msgs: Msg[] }) {
   const go = (fn: () => Promise<unknown>) => async () => { if (busy || cur.busy) return; setBusy(true); try { await fn(); } catch (e) { toast(String((e as Error)?.message || e), 'err'); } finally { setBusy(false); } };
   const repair = async () => {
     const dir = await promptBox(t('mvu.panel.repairAsk'), '', { placeholder: t('mvu.panel.repairPh') }); if (dir === null) return;
-    await A.repairLast(dir, (cmds, block) => new Promise<boolean>(res => {
+    await Run.repairLast(dir, (cmds, block) => new Promise<boolean>(res => {
       let done = false; const fin = (v: boolean) => { if (!done) { done = true; res(v); } };
       openModal({ title: t('mvu.panel.repairTitle'), onClose: () => fin(false), actions: [{ label: t('common.cancel'), onclick: () => fin(false) }, { label: t('mvu.panel.repairApply'), cls: 'primary', onclick: () => fin(true) }] },
         () => <div><p>{t('mvu.panel.repairN', { n: cmds.length })}</p><ol>{cmds.map((c, i) => <li key={i}><code>{c}</code></li>)}</ol><details><summary>{t('mvu.panel.repairRaw')}</summary><pre style={{ whiteSpace: 'pre-wrap' }}>{block}</pre></details></div>);
@@ -82,24 +83,24 @@ export function MvuPanel({ chat }: { chat: Chat; msgs: Msg[] }) {
     {cardBits.length ? <small className="hint">{t('mvu.panel.card', { what: cardBits.join(' · ') })}</small> : null}
     {d ? <pre className="mvu-vars" style={{ maxHeight: 320, overflow: 'auto', whiteSpace: 'pre-wrap', fontSize: '0.85em' }}>{short(formatVar(d, 'stat_data') || '{}')}</pre> : <p className="hint">{t('mvu.panel.empty')}</p>}
     <div className="row wrap">
-      <Btn label={t('mvu.panel.redo')} ic="refresh" cls="ghost" title={t('mvu.panel.redoHint')} onClick={go(A.reprocessLast)} />
-      <Btn label={t('mvu.panel.reload')} ic="book" cls="ghost" title={t('mvu.panel.reloadHint')} onClick={go(A.reloadInit)} />
+      <Btn label={t('mvu.panel.redo')} ic="refresh" cls="ghost" title={t('mvu.panel.redoHint')} onClick={go(Run.reprocessLast)} />
+      <Btn label={t('mvu.panel.reload')} ic="book" cls="ghost" title={t('mvu.panel.reloadHint')} onClick={go(Run.reloadInit)} />
       {E.mode === 'extra' ? <>
-        <Btn label={t('mvu.panel.retry')} ic="refresh" cls="ghost" title={t('mvu.panel.retryHint')} onClick={go(A.retryExtra)} />
+        <Btn label={t('mvu.panel.retry')} ic="refresh" cls="ghost" title={t('mvu.panel.retryHint')} onClick={go(Run.retryExtra)} />
         <Btn label={t('mvu.panel.repair')} ic="sparkle" cls="ghost" title={t('mvu.panel.repairHint')} onClick={go(repair)} />
       </> : null}
     </div>
     {E.legacy ? <div className="row wrap">
-      <Btn label={t('mvu.panel.snapshot')} ic="star" cls="ghost" title={t('mvu.panel.snapshotHint')} onClick={go(async () => { const v = await promptBox(t('mvu.panel.snapshotAsk'), '10'); if (v === null) return; const n = parseInt(v); if (Number.isNaN(n)) return toast(t('mvu.toast.badFloor', { n: v }), 'err'); await A.snapshotAt(n); })} />
+      <Btn label={t('mvu.panel.snapshot')} ic="star" cls="ghost" title={t('mvu.panel.snapshotHint')} onClick={go(async () => { const v = await promptBox(t('mvu.panel.snapshotAsk'), '10'); if (v === null) return; const n = parseInt(v); if (Number.isNaN(n)) return toast(t('mvu.toast.badFloor', { n: v }), 'err'); await Run.snapshotAt(n); })} />
       <Btn label={t('mvu.panel.replay')} ic="refresh" cls="ghost" title={t('mvu.panel.replayHint')} onClick={go(async () => {
         const v = await promptBox(t('mvu.panel.replayEnd'), '-1'); if (v === null) return; let to = parseInt(v); if (to === -1) to = cur.msgs.length - 1;
         if (Number.isNaN(to) || !cur.msgs[to]) return toast(t('mvu.toast.badFloor', { n: v }), 'err');
         const found = A.lastValidIndex(cur.msgs, to); if (found < 0) return toast(t('mvu.toast.replayNone'), 'err');
         const w = await promptBox(t('mvu.panel.replayStart', { n: found }), String(found)); if (w === null) return; const from = parseInt(w);
         if (Number.isNaN(from)) return toast(t('mvu.toast.badFloor', { n: w }), 'err');
-        await A.replay(from, to);
+        await Run.replay(from, to);
       })} />
-      <Btn label={t('mvu.panel.cleanup')} ic="trash" cls="ghost" title={t('mvu.panel.cleanupHint')} onClick={go(async () => { const v = await promptBox(t('mvu.panel.cleanupAsk', { n: E.snapEvery }), '10'); if (v === null) return; const n = parseInt(v); if (Number.isNaN(n)) return toast(t('mvu.toast.badFloor', { n: v }), 'err'); await A.cleanupOld(n); })} />
+      <Btn label={t('mvu.panel.cleanup')} ic="trash" cls="ghost" title={t('mvu.panel.cleanupHint')} onClick={go(async () => { const v = await promptBox(t('mvu.panel.cleanupAsk', { n: E.snapEvery }), '10'); if (v === null) return; const n = parseInt(v); if (Number.isNaN(n)) return toast(t('mvu.toast.badFloor', { n: v }), 'err'); await Run.cleanupOld(n); })} />
     </div> : null}
     {busy ? <small className="hint">{t('mvu.panel.working')}</small> : null}
   </div>;

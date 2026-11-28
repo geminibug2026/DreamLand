@@ -11,8 +11,10 @@ import { inCall } from '../call/logic';
 import { reactNode, useCss } from '../addons/parts';
 import { t } from '../i18n';
 import { boot, cfg, doneCount, factOf, freshFor, litCount, load, poke, spend, wire } from '../atlas/logic';
-import { Cards, PersonPanel } from '../atlas/ui';
+import { Cards } from '../atlas/mini';
 import type { Fresh } from '../atlas/types';
+import { lazyComp } from '../lib/lazy';
+const PersonPanel = lazyComp(() => import('../atlas/ui').then(m => m.PersonPanel));   // 대화 서랍 패널은 처음 열 때 받는다 (도감 화면 코드와 함께)
 
 const OWNER = 'atlas';
 // 아이콘: 선으로 이은 별 셋 (24 격자 한 줄 path)

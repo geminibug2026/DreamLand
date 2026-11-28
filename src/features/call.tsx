@@ -5,16 +5,19 @@ import { reactNode, useCss } from '../addons/parts';
 import { X } from '../lib/hooks';
 import { on } from '../lib/core';
 import { cur } from '../chat/store';
-import { mountPhone } from '../call/Phone';
 import { lazyComp } from '../lib/lazy';
 const CallStudio = lazyComp(() => import('../call/Studio').then(m => m.CallStudio));   // 통화 설정 화면은 처음 열 때 받는다
+import '../call/icons';   // 전화 · 마이크 아이콘은 대화 화면 첫 그림부터 쓴다 (통화 화면 코드와 떼어 켤 때 싣는다)
 import { tt } from '../call/strings';
 import * as C from '../call/logic';
 import { cfg as callCfg } from '../call/cfg';
 
 function setup() {
   useCss('call.css');
-  mountPhone();
+  // 통화 화면은 처음 전화가 걸리거나(고르는 창 포함) 걸려 올 때 코드를 받아 올린다 (켤 때 싣지 않게). 통화가 없으면 아무것도 그리지 않는 창이다
+  let off = () => { };
+  const up = () => { if (!C.session() && !C.picker()) return; off(); void import('../call/Phone').then(m => m.mountPhone()); };
+  off = C.subscribe(up); up();
   // /call 은 실리태번 STscript 의 /run 별칭이라 그대로 두고(호환), 전화는 /phone 으로. "/phone ring" 은 캐릭터가 지금 거는 것
   X.commands.set('/phone', {
     owner: 'call', args: '[ring]', get help() { return tt('call.cmd.help'); },

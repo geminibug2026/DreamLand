@@ -6,7 +6,6 @@ import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { createRoot } from 'react-dom/client';
 import { S } from '../lib/core';
 import { Emblem, Icon, useArt } from '../kit';
-import { I } from '../lib/icons';
 import { t } from '../i18n';
 import { toast } from '../ui';
 import { tt } from './strings';
@@ -17,16 +16,7 @@ import { TTS } from '../tts/api';
 import { cfg as ttsCfg, saveCfg as saveTts } from '../tts/config';
 import { ReadAlong, useReadingState } from '../tts/ReadAlong';
 
-// 전화 아이콘들 (아이콘 표에 더한다)
-Object.assign(I, {
-  phone: 'M5 4h3l2 5-2.5 1.5a11 11 0 0 0 6 6L15 14l5 2v3a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2z',
-  phoneOff: 'M5 4h3l2 5-2.5 1.5a11 11 0 0 0 6 6L15 14l5 2v3a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2zM3 3l18 18',
-  mic: 'M12 3a3 3 0 0 1 3 3v6a3 3 0 0 1-6 0V6a3 3 0 0 1 3-3zM5 11a7 7 0 0 0 14 0M12 18v3',
-  micOff: 'M12 3a3 3 0 0 1 3 3v6a3 3 0 0 1-6 0V6a3 3 0 0 1 3-3zM5 11a7 7 0 0 0 14 0M12 18v3M3 3l18 18',
-  rec: 'M12 17a5 5 0 1 0 0-10 5 5 0 0 0 0 10zM12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z',
-  keypad: 'M6 5h.01M12 5h.01M18 5h.01M6 10h.01M12 10h.01M18 10h.01M6 15h.01M12 15h.01M18 15h.01M12 20h.01',
-  voicemail: 'M6.5 15.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM17.5 15.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM6.5 15.5h11',
-});
+import './icons';   // 전화 아이콘들 (아이콘 표에 더한다)
 
 const useSession = () => { useSyncExternalStore(C.subscribe, C.version); return C.session(); };
 const useNow = (on: boolean) => { const [, set] = useState(0); useEffect(() => { if (!on) return; const id = setInterval(() => set(x => x + 1), 1000); return () => clearInterval(id); }, [on]); return Date.now(); };

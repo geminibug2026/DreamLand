@@ -8,7 +8,7 @@ import { photoHook } from '../chat/actions';
 import { decorators } from '../scenebook/decorate';
 import { historyText, noScene, photoLine, promptPieces, takeCommand } from '../photos/store';
 import { decorateSent } from '../photos/chat';
-import { hideCommands } from '../photos/prompt';
+import { hideCommands } from '../photos/cmd';
 
 const OWNER = 'photos';
 function setup() {

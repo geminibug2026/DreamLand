@@ -3,7 +3,8 @@ import { useRef, useState, type ClipboardEvent, type DragEvent, type MouseEvent,
 import { Avatar, Btn, Icon } from '../kit';
 import { usePaged, confirmBox, promptBox, toast } from '../ui';
 import { Check, PathIcon, Select, useRedraw } from '../addons/parts';
-import { A, PATHS, cfg, copy, downloadAsset, exportZip, insertTag, namePasted, refreshChat, safeDecode, save, setAliases, setOff, tagOf, upload, uploadFromUrl, whoOf, type AssetRec, type Src } from './logic';
+import { A, PATHS, cfg, copy, downloadAsset, insertTag, refreshChat, safeDecode, save, setAliases, setOff, tagOf, whoOf, type AssetRec, type Src } from './logic';
+import { exportZip, namePasted, upload, uploadFromUrl } from './tools';
 import { SBtn, Tiny, UpProgress, openGallery, sheet, smartRename, zoomAssets } from './windows';
 import { S, pickFiles } from '../lib/core';
 import { t } from '../i18n';

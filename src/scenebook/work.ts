@@ -11,9 +11,9 @@ import { blankScene, cur, lastReply, mustBeOpen } from './util';
 import { sceneLabel } from './tagrules';
 import { Illust } from './illust';
 import { t } from '../i18n';
-
-/** 마지막 처리 결과 (스튜디오 · 장면 패널의 상태 줄) */
-export const flow = { note: '' };
+// 마지막 처리 결과는 답변이 올 때(등록 쪽)도 적으므로 늘 실려 있는 쪽에 둔다 (이 파일은 처음 그릴 때 받는다)
+import { flow } from './live';
+export { flow };
 
 /** 한 번에 넣은 그림들: 다 그린 뒤 한 번만 알린다 (실패는 그때그때) */
 interface Batch { left: number; made: number; title: string }

@@ -309,10 +309,11 @@ export const Live = {
   toggle(chat: LiveChat, bag: 'trackLock' | 'trackHide' | string, key: string) { const o = (chat[bag] ||= {}) as Record<string, boolean>; if (o[key]) delete o[key]; else o[key] = true; return !!o[key]; },
 
   /** 화면을 안 보고 있을 때 도착한 연락: 탭 제목과 (허락했다면) 알림으로 알린다 */
-  ping(name: string, text: unknown) {
+  ping(name: string, text: unknown, at: { chatId?: string; charId?: string } = {}) {
     if (!document.hidden) return;
     Live.unseen = (Live.unseen || 0) + 1; document.title = `(${Live.unseen}) ${name} — Dreamland`;
-    if (SS().settings.modes?.notify && 'Notification' in window && Notification.permission === 'granted') { try { new Notification(name, { body: String(text).split('\n')[0].slice(0, 120), tag: 'dreamland' }); } catch { } }
+    // 휴대폰 알림 (안드로이드는 서비스 워커로만 띄울 수 있다 — lib/notify.ts). 사진 · 첫 줄 · 누르면 그 대화
+    if (SS().settings.modes?.notify) void import('./notify').then(n => n.notify({ title: name, body: String(text).split('\n').find(l => l.trim()) || '', chatId: at.chatId, charId: at.charId }));
   },
 };
 document.addEventListener('visibilitychange', () => { if (!document.hidden && Live.unseen) { Live.unseen = 0; document.title = 'Dreamland'; } });
@@ -416,5 +417,5 @@ Live.readCall = text => {
   return { w: Object.fromEntries(Object.entries(w).filter(([, v]) => v != null && typeof v !== 'object').map(([k, v]) => [k.replace(/\s*\(locked\)$/, ''), String(v)])), c, gone: Array.isArray(gone) ? gone.map(String) : [] };
 };
 // 알림을 켜면 그 자리에서 브라우저 허락을 받는다
-on('settings', () => { if (SS().settings.modes?.notify && 'Notification' in window && Notification.permission === 'default') Notification.requestPermission().catch(() => { }); });
+on('settings', () => { if (SS().settings.modes?.notify && 'Notification' in window && Notification.permission === 'default') void import('./notify').then(n => n.askNotify()); });
 export const newLater = (o: { in?: string; about?: string }) => ({ id: uid(), at: now() + parseDur(o.in), about: o.about || '', made: now() });

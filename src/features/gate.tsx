@@ -7,8 +7,16 @@ import { I } from '../lib/icons';
 import { reactNode, useCss } from '../addons/parts';
 import { t } from '../i18n';
 import { MACROS, OWNER, endLive, hook, noteGen, offSeen, prepare, setAskingText } from '../gate/logic';
-import { GatePane, GatePanel, askDiag, macroDict } from '../gate/ui';
-import { loreAwake } from '../lore/diag';
+import { lazyComp } from '../lib/lazy';
+
+// 설정 · 패널 · 창(이번 턴의 물음 · 매크로 사전 · 깨어난 설정)은 처음 열 때 코드를 받는다 (켤 때 싣지 않게). 엔진에 꽂는 판정 · 매크로는 위에서 그대로 싣는다
+type UI = typeof import('../gate/ui');
+const UI = () => import('../gate/ui');
+const GatePane = lazyComp(() => UI().then(m => m.GatePane));
+const GatePanel = lazyComp(() => UI().then(m => m.GatePanel));
+const askDiag = (...a: Parameters<UI['askDiag']>) => UI().then(m => m.askDiag(...a));
+const macroDict = () => UI().then(m => m.macroDict());
+const loreAwake = (...a: Parameters<typeof import('../lore/diag').loreAwake>) => import('../lore/diag').then(m => m.loreAwake(...a));
 
 if (!I.ask) I.ask = 'M12 3a9 9 0 1 0 0 18a9 9 0 0 0 0-18M9.6 9.7a2.5 2.5 0 1 1 3.7 2.2c-.8.4-1.3 1-1.3 1.9M12 16.7v.1';
 
@@ -26,7 +34,7 @@ function setup() {
   X.panels = X.panels.filter(p => p.owner !== OWNER);
   X.panels.push({ owner: OWNER, id: 'gate', get title() { return t('gate.title'); }, icon: 'ask', render: chat => reactNode('gate-panel', 'div.col', <GatePanel chat={chat} />) });
   X.studio = X.studio.filter(s => s.owner !== OWNER);
-  X.studio.push({ owner: OWNER, get title() { return t('gate.title'); }, render: () => reactNode('gate-studio', 'div.card.gt-card', <GatePane />) });
+  X.studio.push({ owner: OWNER, get title() { return t('gate.title'); }, preload: () => GatePane.preload(), render: () => reactNode('gate-studio', 'div.card.gt-card', <GatePane />) });
 
   X.commands.set('/macros', { owner: OWNER, get help() { return t('gate.cmd.macros'); }, run: () => macroDict() });
   X.commands.set('/asks', { owner: OWNER, get help() { return t('gate.cmd.asks'); }, run: (_a, api) => askDiag(api.current().chat) });

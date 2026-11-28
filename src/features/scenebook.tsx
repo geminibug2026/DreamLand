@@ -1,6 +1,6 @@
 // ── Dreamland 삽화 (씬북): 등록(X.studio / X.actions / X.panels / X.commands / X.composer)과 이벤트 ──
 // 엔진은 옛 illust.js. 화면은 src/scenebook/ 이 맡는다 (옛 js/f-scenebook.js 를 대신한다)
-import { make, mountNode } from '../scenebook/parts';
+import { make, mountNode } from '../scenebook/base';
 import { Frames } from '../scenebook/frames';
 import { lazyComp } from '../lib/lazy';
 // 삽화 작업실 · 패널은 처음 열 때 받는다 (메시지 속 삽화를 그리는 일은 위의 decorate 가 한다)
@@ -8,9 +8,10 @@ const Studio = lazyComp(() => import('../scenebook/Studio').then(m => m.Studio))
 const Panel = lazyComp(() => import('../scenebook/Studio').then(m => m.Panel));
 const openStudio = (tab?: string) => void import('../scenebook/Studio').then(m => m.openStudio(tab));
 import { schedule } from '../scenebook/decorate';
-import { compose, flow } from '../scenebook/work';
-import { manualDialog } from '../scenebook/slot';
+import { flow } from '../scenebook/live';
 import type { Msg } from '../scenebook/types';
+// 수동 생성 창 · 장면 편집기는 처음 누를 때 받는다 (켤 때 싣지 않게)
+const work = () => import('../scenebook/work'), slot = () => import('../scenebook/slot');
 
 import { toast } from '../ui';
 import { X } from '../lib/hooks';
@@ -33,8 +34,8 @@ function setup() {
   x.studio.push({ owner: OWNER, get title() { return t('scenebook.illust'); }, preload: () => Studio.preload(), render: () => mountNode(make('div', 'card sb-studio'), <Studio />) });
   x.actions.push(
     // 수동 생성: 저장된 장면 · AI 가 장면 쓰기 · 직접 쓰기 + 화면 비율을 한 창에서 고른다 (예전의 "자동으로 그리기" · "장면 분석"을 모았다)
-    { owner: OWNER, id: 'sb-manual', get label() { return t('scenebook.manualDlg.title'); }, icon: 'image', run: guard((m: Msg) => manualDialog(m)) },
-    { owner: OWNER, id: 'sb-compose', get label() { return t('scenebook.compose'); }, icon: 'sliders', run: guard((m: Msg) => compose(m)) });
+    { owner: OWNER, id: 'sb-manual', get label() { return t('scenebook.manualDlg.title'); }, icon: 'image', run: guard(async (m: Msg) => (await slot()).manualDialog(m)) },
+    { owner: OWNER, id: 'sb-compose', get label() { return t('scenebook.compose'); }, icon: 'sliders', run: guard(async (m: Msg) => (await work()).compose(m)) });
   x.composer.push({ owner: OWNER, id: 'sb-studio', get label() { return t('scenebook.action.studio'); }, icon: 'image', run: () => openStudio() });
   for (const name of ['/scenebook', '/삽화']) x.commands.set(name, { owner: OWNER, get help() { return t('scenebook.cmd.help'); }, run: arg => openStudio(TAB_WORDS[String(arg || '').trim()]) });
   x.panels.push({ owner: OWNER, id: 'scenebook', get title() { return t('scenebook.illust'); }, icon: 'image', render: () => mountNode(make('div', 'col sb-panel'), <Panel />) });

@@ -1,19 +1,10 @@
 // 삽화 화면의 작은 부품: 칸 · 고르기 · 체크 · 글상자 · 접는 묶음 · 나란히 고르기 + 옛 창에 올리는 도우미
-import { useEffect, useReducer, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode, type Ref } from 'react';
-import { createRoot, type Root } from 'react-dom/client';
-import { flushSync } from 'react-dom';
-import { Icon } from '../kit';
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { openModal as uiModal, type ModalAction, type ModalHandle } from '../ui';
 
-export const useBump = () => useReducer((x: number) => x + 1, 0)[1];
-
-/** 옛 btn() 과 같은 단추 (disabled · hidden 을 쓸 수 있다) */
-export function Btn({ label, ic, cls = '', title, disabled, onClick, innerRef }: { label?: string; ic?: string; cls?: string; title?: string; disabled?: boolean; onClick?: (e: MouseEvent<HTMLButtonElement>) => void; innerRef?: Ref<HTMLButtonElement> }) {
-  return <button ref={innerRef} type="button" className={`btn ${cls}`.trim()} title={title ?? (label ? undefined : '')} disabled={disabled} onClick={onClick}>{ic && <Icon name={ic} />}{label && <span>{label}</span>}</button>;
-}
-export function IBtn({ ic, title, cls = '', disabled, hidden, onClick }: { ic: string; title: string; cls?: string; disabled?: boolean; hidden?: boolean; onClick?: (e: MouseEvent<HTMLButtonElement>) => void }) {
-  return <button type="button" className={`ibtn ${cls}`.trim()} title={title} aria-label={title} disabled={disabled} hidden={hidden} onClick={onClick}><Icon name={ic} /></button>;
-}
+// 단추 · 옛 화면에 React 올리기는 ./base 에 (메시지 속 삽화와 함께 켤 때 싣는 쪽). 예전처럼 여기서도 쓴다
+export { Btn, IBtn, make, mountNode, sweep, useBump } from './base';
+import { useBump } from './base';
 
 export function Fld({ label, hint, cls = '', children }: { label: string; hint?: string | null; cls?: string; children: ReactNode }) {
   return <label className={`field ${cls}`.trim()}><span className="field-label">{label}</span>{children}{hint ? <small className="hint">{hint}</small> : null}</label>;
@@ -62,23 +53,6 @@ export function Seg({ label, choices, value, onChange }: { label: string; choice
     <button key={id} type="button" role="radio" data-value={id} aria-checked={v === id} className={v === id ? 'on' : undefined} tabIndex={v === id ? 0 : -1} onClick={() => pick(id)}>{caption}</button>)}</div>;
 }
 
-// ════════ 옛 창 · 옛 화면에 React 올리기 ════════
-interface Live { el: HTMLElement; root: Root; seen: boolean; at: number }
-let live: Live[] = [];
-/** 화면에서 빠진 조각을 내린다 */
-export function sweep() {
-  const t = Date.now(), gone: Live[] = [];
-  live = live.filter(x => { if (x.el.isConnected) { x.seen = true; return true; } if (x.seen || t - x.at > 60000) { gone.push(x); return false; } return true; });
-  if (gone.length) setTimeout(() => { for (const x of gone) x.root.unmount(); });
-}
-/** 옛 코드가 가져다 붙일 요소에 React 조각을 올린다. 요소가 화면에서 빠지면 알아서 내린다 */
-export function mountNode<T extends HTMLElement>(el: T, node: ReactNode): T {
-  sweep();
-  const root = createRoot(el); flushSync(() => root.render(node));
-  live.push({ el, root, seen: el.isConnected, at: Date.now() });
-  return el;
-}
-export const make = (tag: string, cls = ''): HTMLElement => { const el = document.createElement(tag); if (cls) el.className = cls; return el; };
 
 export interface Box { close(): void; el: HTMLElement }
 /** 공용 창을 열고 본문 요소(tag.cls) 안에 조각을 그린다. render 는 창 손잡이를 받는다 */

@@ -10,6 +10,8 @@ import { FormatGlyph } from './glyph';
 import { analyzeInto, compose, draw, regen } from './work';
 import type { Chat, GenConfig, Msg, Review, Scene, Slot, Swipe, Version } from './types';
 import { viewer, type ViewItem } from './viewer';
+// 대화의 삽화 칸 다시 그리기 · 버전 저장 미루기는 메시지 속 삽화도 쓰므로 늘 실려 있는 쪽에 둔다 (이 파일은 처음 누를 때 받는다)
+import { refreshFig, saveSoon } from './live';
 
 import { confirmBox, toast } from '../ui';
 import { chatApi } from '../chat/actions';
@@ -20,19 +22,7 @@ import { t } from '../i18n';
 
 // ════════ 크게 보기 · 생성 기록 · 버전 비교 ════════
 export { viewer, type ViewAction, type ViewItem } from './viewer';
-/** 대화에 붙은 삽화 칸이 다시 그리게 (큰 그림에서 버전을 넘겼을 때) — 자리 id → 다시 그리기 */
-export const figRefresh = new Map<string, Set<() => void>>();
-const refreshFig = (slotId: string) => figRefresh.get(slotId)?.forEach(f => f());
-// 버전을 빠르게 넘길 때: 화면은 바로 바꾸고, 저장은 넘기기를 멈춘 뒤 한 번만 한다. 그 사이 다른 대화로 가도 원래 대화에 저장한다
-let saveTimer = 0, pendingSave: (() => void) | null = null;
-export function saveSoon() {
-  const { chat, msgs } = cur(); if (!chat) return;
-  clearTimeout(saveTimer);
-  pendingSave = () => { pendingSave = null; if (cur().chat === chat) void chatApi.save(); else if (msgs && C.S.get('chats', chat.id)) void C.S.saveMsgs(chat, msgs); };
-  saveTimer = window.setTimeout(() => pendingSave?.(), 700);
-}
-const flushSave = () => { clearTimeout(saveTimer); pendingSave?.(); };
-addEventListener('pagehide', flushSave); document.addEventListener('visibilitychange', () => { if (document.hidden) flushSave(); });
+export { figRefresh, saveSoon } from './live';
 export function inspect(v: { scene?: Scene; config?: GenConfig | null; seed?: number | null; review?: Review; ts?: number }) {
   const data = { scene: v.scene, config: v.config, seed: v.seed, review: v.review };
   openModal({ title: t('scenebook.record'), wide: true, cls: 'col', actions: [{ label: t('scenebook.slot.download'), ic: 'import', onclick: () => { C.download('scenebook-image-record.json', JSON.stringify(data, null, 2)); return false; } }, { label: t('common.close'), cls: 'primary' }] },

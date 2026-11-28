@@ -1,55 +1,21 @@
 // 표정: 감정에 따라 바뀌는 초상 (표정 세트 · 감정 판정 · 초상/아바타/스탠딩 표시) — 옛 js/f-expressions.js
-import { useEffect, useState } from 'react';
 import type { FeatureDef } from '../main';
-import { Btn } from '../kit';
 import type { ChatX, Msg } from '../addons/types';
 import { errMsg } from '../addons/parts';
-import { Check, Select, reactNode, useRedraw, type Opt } from '../addons/parts';
+import { reactNode } from '../addons/parts';
 import { DEFAULT_LABELS, TAG_QUICK, canonLabel, extractTag, hidePartial } from '../expressions/pure';
-import { MODES, Sprites, byKeyword, candidates, cfg, charIdOf, classify, currentOf, fullName, lastReply, live, nameOf, ownerOf, persist, save, setExpr, stripLater, tagInstruction, toggleStanding, typingIn, universe } from '../expressions/store';
+import { Sprites, byKeyword, candidates, cfg, charIdOf, classify, currentOf, lastReply, live, nameOf, ownerOf, persist, save, setExpr, stripLater, tagInstruction, toggleStanding, typingIn, universe } from '../expressions/store';
 import { schedule, sync, watchStage } from '../expressions/stage';
-import { openPicker } from '../expressions/Picker';
 import { lazyComp } from '../lib/lazy';
 const ExprStudio = lazyComp(() => import('../expressions/Studio').then(m => m.ExprStudio));   // 표정 작업실은 처음 열 때 받는다
+// 장면 패널 · 표정 고르기 창도 처음 열 때 받는다 (켤 때 싣지 않게). 답변 · 화면에 끼어드는 태그 처리와 초상(stage)은 그대로 싣는다
+const ExprPanel = lazyComp(() => import('../expressions/Panel').then(m => m.ExprPanel));
+const openPicker = (...a: Parameters<typeof import('../expressions/Picker').openPicker>) => import('../expressions/Picker').then(m => m.openPicker(...a));
 import { DB, on, S } from '../lib/core';
-import { go } from '../lib/router';
 import { toast } from '../ui';
 import { X } from '../lib/hooks';
 import { chatApi } from '../chat/actions';
 import { t } from '../i18n';
-
-function openStudioTab() { go('studio'); const t = [...document.querySelectorAll<HTMLElement>('#page .tabs .tab')].find(b => b.dataset.tab === '표정'); if (t && !t.classList.contains('on')) t.click(); }
-
-/** 장면 패널: 지금 표정 (초상 영역이 없는 좁은 화면에서도 보고 바꿀 수 있게) */
-function ExprPanel({ chat, msgs }: { chat: ChatX; msgs: Msg[] }) {
-  const draw = useRedraw(), c = cfg();
-  const chars = chat.charIds.map(id => S.get('chars', id)).filter(x => !!x);
-  const [ready, setReady] = useState(() => chars.every(ch => Sprites.has(ch.id)));
-  useEffect(() => {
-    if (ready) return; let alive = true;
-    Sprites.load(chars.map(ch => ch.id)).then(() => { if (alive) setReady(true); }).catch(() => { });
-    return () => { alive = false; };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-  if (!ready) return <p className="dim">{t('expressions.panel.loading')}</p>;
-  const withSet = chars.filter(ch => Sprites.list(ch.id).length);
-  if (!withSet.length) return <><p className="dim">{t('expressions.panel.empty')}</p><Btn label={t('expressions.panel.upload')} ic="upload" cls="ghost" onClick={openStudioTab} /></>;
-  const mode = MODES().find(x => x[0] === c.mode);
-  return <>
-    {withSet.map(ch => {
-      const st = currentOf(chat, msgs, ch.id), m = lastReply(msgs, chat, ch.id), have = Sprites.labels(ch.id);
-      const opts: Opt[] = [['', t('expressions.fallbackName')], ...universe(ch.id).filter(l => have.includes(l) || l === st.label).map(l => [l, fullName(l)] as const)];
-      return <div key={ch.id} className="exs-panel-row">
-        <button type="button" className="exs-panel-pic" title={t('expressions.panel.pick')} onClick={() => m ? void openPicker(m, chat) : toast(t('expressions.noReply'))}>{st.sprite ? <img src={st.sprite.data} alt="" /> : <span>{ch.name.slice(0, 1)}</span>}</button>
-        <div className="exs-panel-text"><b>{ch.name}</b>
-          <Select title={t('expressions.panel.lastExpr')} disabled={!m} value={m ? (m.swipes[m.sw]?.expr || '') : ''} opts={opts} onChange={async v => { if (m) { await setExpr(chat, m, v); draw(); } }} /></div>
-      </div>;
-    })}
-    <Check label={t('expressions.standing.on')} on={c.standing} onChange={v => { toggleStanding(v); draw(); }} />
-    <small className="hint">{t('expressions.panel.modeLine', { mode: mode?.[1] || t('expressions.mode.off'), cost: mode?.[3] || t('expressions.mode.noCall') })}</small>
-    <Btn label={t('expressions.panel.settings')} ic="sliders" cls="ghost" onClick={openStudioTab} />
-  </>;
-}
 
 const emote = async (arg: string) => {
   const { chat, msgs } = chatApi.current(); if (!chat) return toast(t('expressions.noChat'), 'err');

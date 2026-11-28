@@ -868,7 +868,7 @@ export async function generate(type: GenType = 'normal', opt: GenOpt = {}): Prom
         if (opt.live?.kind) { target.why = opt.live.kind; if (cur.chat === chat) redraw(target); }   // 왜 온 연락인지 이름 옆에 작게
         if (chat.owed && !opt.chime) delete chat.owed;
         for (const o of lv.later) if (S.settings.modes.later !== false && (chat.later ||= []).length < (S.settings.modes.laterMax || 3)) chat.later.push(newLater(o));
-        if (document.hidden || cur.chat !== chat) { chat.unread = (chat.unread || 0) + 1; Live.ping(speaker.name, final); } else chat.seenAt = now();
+        if (document.hidden || cur.chat !== chat) { chat.unread = (chat.unread || 0) + 1; Live.ping(speaker.name, final, { chatId: chat.id, charId: speaker.id }); } else chat.seenAt = now();
       }
       if (final) emit('message:received', { msg: target, chat });   // 저장 전에 알린다 (이야기 시각 등 메시지에 적히는 것이 함께 저장되게)
       if (final && X.received.length) {   // 저장 전에 기다려 주는 일 (변수 갱신 등: 답변 글에 덧붙일 수도 있다)

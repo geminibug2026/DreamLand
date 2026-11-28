@@ -1,10 +1,12 @@
 // 캐릭터 에셋: 안내문 프리셋 · 에셋 관리 · 표시 스타일 · 도구 (옛 js/f-assets.js)
 import { useCss } from '../addons/parts';
 import { reactNode } from '../addons/parts';
-import { A, cfg, chatSrcs, ownersOf, refreshChat, registerPrompt, uploadFromUrl } from '../assets/logic';
+import { A, cfg, chatSrcs, ownersOf, refreshChat, registerPrompt } from '../assets/logic';
 import { lazyComp } from '../lib/lazy';
 const AssetsStudio = lazyComp(() => import('../assets/Studio').then(m => m.AssetsStudio));   // 에셋 작업실은 처음 열 때 받는다
-import { openGallery, watchChatImages } from '../assets/windows';
+import { watchChatImages } from '../assets/watch';
+// 갤러리 창은 처음 열 때 받는다 (켤 때 싣지 않게)
+const openGallery = (...a: Parameters<typeof import('../assets/windows').openGallery>) => import('../assets/windows').then(m => m.openGallery(...a));
 import { Sprites } from '../expressions/store';
 import { toast } from '../ui';
 import { S, on } from '../lib/core';
@@ -29,7 +31,7 @@ function setup() {
     const { chat } = chatApi.current(); if (!chat) return toast(t('assets.cmd.noChat'), 'err');
     const srcs = chatSrcs(chat); await As.load(srcs.flatMap(s => [s.owner, s.src]));
     const one = chat.charIds.length === 1 ? S.get('chars', chat.charIds[0]) : null;
-    openGallery(srcs, t('assets.galleryTitle', { name: one ? t('assets.ofName', { name: one.name }) : t('assets.gal.chatMembers') }), { onChange: () => refreshChat() });
+    await openGallery(srcs, t('assets.galleryTitle', { name: one ? t('assets.ofName', { name: one.name }) : t('assets.gal.chatMembers') }), { onChange: () => refreshChat() });
   };
   X.composer = X.composer.filter(a => a.owner !== 'assets');
   X.composer.push({ owner: 'assets', id: 'assets-gallery', icon: 'image', get label() { return t('assets.cmd.galleryMenu'); }, run: () => void gallery() });
@@ -42,7 +44,7 @@ function setup() {
       const owner = As.ownerOfChar(char.id);
       if (As.source(owner) !== owner) return toast(t('assets.cmd.linked'), 'err');
       chatApi.setStatus(t('assets.cmd.uploading'));
-      try { if (await uploadFromUrl(owner, As.verOf(owner), m[4], As.cleanName(m[2] ?? m[3] ?? m[1] ?? ''))) chatApi.redraw(); } finally { chatApi.setStatus(''); }
+      try { const { uploadFromUrl } = await import('../assets/tools'); if (await uploadFromUrl(owner, As.verOf(owner), m[4], As.cleanName(m[2] ?? m[3] ?? m[1] ?? ''))) chatApi.redraw(); } finally { chatApi.setStatus(''); }
     } });
   X.commands.set('/assets-gallery', { owner: 'assets', get help() { return t('assets.cmd.gallery'); }, run: () => gallery() });
   // 켜져 있는 파일 이름을 쉼표로 이어 돌려준다 (스크립트에서 다음 명령으로 넘겨 쓴다)

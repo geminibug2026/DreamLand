@@ -1,6 +1,5 @@
 // 표정: 대화 화면에 반영 (초상 · 아바타 · 스탠딩). 대화 화면이 그린 DOM 위에 그림을 얹는 층이라 DOM 을 직접 다룬다
 import type { CharX, ChatX, Msg } from '../addons/types';
-import { openPicker } from './Picker';
 import { Sprites, bus, cfg, charIdOf, currentOf, exprOf, lastReply, live, nameOf, pickSprite, toggleStanding, type ExprState, type Sprite } from './store';
 import { I } from '../lib/icons';
 import { S, on } from '../lib/core';
@@ -10,6 +9,9 @@ import { modal } from '../ui/dom';
 import { chatApi } from '../chat/actions';
 import { onFrame } from '../lib/frame';
 import { t } from '../i18n';
+
+// 표정 고르기 창은 처음 열 때 받는다 (켤 때 싣지 않게)
+const openPicker = (...a: Parameters<typeof import('./Picker').openPicker>) => import('./Picker').then(m => m.openPicker(...a));
 
 type Pic = Pick<Sprite, 'id' | 'data'>;
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', text = ''): HTMLElementTagNameMap[K] => { const e = document.createElement(tag); if (cls) e.className = cls; if (text) e.textContent = text; return e; };

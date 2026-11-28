@@ -3,7 +3,8 @@ import type { FeatureDef } from '../main';
 import { errMsg, isAbort } from '../addons/parts';
 import { reactNode } from '../addons/parts';
 import { VEC_TEMPLATE, cfg, dropAll, dropChat, hitOf, loreWoken, prepare } from '../vectors/logic';
-import { VectorsPane } from '../vectors/Pane';
+import { lazyComp } from '../lib/lazy';
+const VectorsPane = lazyComp(() => import('../vectors/Pane').then(m => m.VectorsPane));   // 벡터 검색 화면은 처음 열 때 받는다 (켤 때 싣지 않게)
 import { on } from '../lib/core';
 import { toast } from '../ui';
 import { X } from '../lib/hooks';
@@ -21,7 +22,7 @@ function setup() {
   } });
 
   X.studio = X.studio.filter(t => t.owner !== 'vectors');
-  X.studio.push({ owner: 'vectors', title: '벡터 검색', render: () => reactNode('vectors-studio', 'div.card.vec-card', <VectorsPane />) });
+  X.studio.push({ owner: 'vectors', title: '벡터 검색', preload: () => VectorsPane.preload(), render: () => reactNode('vectors-studio', 'div.card.vec-card', <VectorsPane />) });
 
   on('chat:deleted', id => { void dropChat(String(id), false); });
   on('data:imported', dropAll);

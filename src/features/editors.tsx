@@ -1,8 +1,12 @@
 // 대화 장면 패널의 "프리셋 변수" 자리
 import { createRoot, type Root } from 'react-dom/client';
-import { PresetVarsPanel } from '../editors';
+import { lazyComp } from '../lib/lazy';
+import type { Chat } from '../lib/types';
 import { X } from '../lib/hooks';
 import { t } from '../i18n';
+
+// 패널 코드는 패널을 처음 열 때 받는다 (편집기 묶음 전체를 켤 때 싣지 않게)
+const PresetVarsPanel = lazyComp<{ chat: Chat }>(() => import('../editors/PresetVars').then(m => m.ChatPanel));
 
 export const feature = {
   name: 'editors',

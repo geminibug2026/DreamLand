@@ -2,7 +2,7 @@
 import type { FeatureDef } from '../main';
 import { useCss } from '../addons/parts';
 import { t } from '../i18n';
-import { registerWidget, touchVisit } from '../desk/registry';
+import { cfg, registerWidget, touchVisit } from '../desk/registry';
 import { Glyph } from '../desk/art';
 import { Sky } from '../desk/widgets/sky';
 import { Bond } from '../desk/widgets/bond';
@@ -12,10 +12,15 @@ import { Record } from '../desk/widgets/record';
 import { Memo } from '../desk/widgets/memo';
 import { Quote } from '../desk/widgets/quote';
 import { Quick } from '../desk/widgets/quick';
-import { AtlasMini } from '../atlas/ui';
-import { FeedMini } from '../feed';
+import { AtlasMini } from '../atlas/mini';
+import { lazyComp } from '../lib/lazy';
 
-function setup() {
+// 게시판 위젯은 처음에 서랍 속이다: 책상에 꺼내 둔 사람만 켤 때 코드를 받고(setup 이 기다려 첫 화면에 바로 그린다), 나머지는 꺼낼 때 받는다
+const FeedMini = lazyComp(() => import('../feed/parts').then(m => m.FeedMini));
+const feedOut = () => { const s = cfg().order.find(x => x.id === 'feed'); return !!s && !s.off; };
+const prefetch = () => feedOut() ? FeedMini.preload() : undefined;
+
+async function setup() {
   useCss('desk.css');
   touchVisit();
   // 등록한 순서가 처음 배치다. 사용자가 옮긴 뒤로는 settings.desk.order 를 따른다
@@ -30,6 +35,7 @@ function setup() {
   // 다른 기능의 작은 요약. 제 틀을 가진 물건이라 bare 로 놓는다 (스타일은 그 기능이 건다)
   registerWidget({ id: 'atlas', get title() { return t('desk.w.atlas'); }, get hint() { return t('desk.w.atlasHint'); }, size: 'm', bare: true, art: () => <Glyph name="atlas" />, render: () => <AtlasMini /> });
   registerWidget({ id: 'feed', get title() { return t('feed.title'); }, size: 'm', off: true, render: () => <FeedMini /> });
+  await prefetch();   // 꺼내 둔 게시판 위젯의 코드가 올 때까지 (첫 화면에 빈칸으로 그리지 않게)
 }
 
-export const feature: FeatureDef = { name: 'desk', setup };
+export const feature: FeatureDef = { name: 'desk', setup, prefetch };

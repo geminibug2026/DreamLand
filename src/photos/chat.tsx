@@ -4,12 +4,12 @@
 import { msgText } from '../lib/core';
 import type { Msg, Swipe } from '../lib/types';
 import { cur } from '../chat/store';
-import { make, mountNode } from '../scenebook/parts';
+import { make, mountNode } from '../scenebook/base';
 import { findQuote, mapIndex } from '../scenebook/place';
 import { flat } from '../scenebook/util';
 import type { SentPhoto } from './types';
 import { photosOf, slotOf } from './store';
-import { SentBubble } from './ui';
+import { SentBubble } from './bubble';
 
 /** 사진을 둘 자리: 그 뒤에 놓을 본문 칸의 차례 (-1 = 맨 앞) · null = 아직 (그 줄이 아직 보이지 않는다) */
 function spot(p: SentPhoto, texts: string[], total: number, painting: boolean): number | null {

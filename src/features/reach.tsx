@@ -11,7 +11,10 @@ import { t } from '../i18n';
 import { chooseFor, clearChoice, wireRpm, type RChat } from '../reach/route';
 import { openPicker } from '../reach/models';
 import { applyGlobals, autoDress, outfits, wear, wornBy } from '../reach/outfit';
-import { FitPanel, openWardrobe } from '../reach/OutfitUi';
+import { lazyComp } from '../lib/lazy';
+// 차림 패널 · 옷장 창은 처음 열 때 코드를 받는다 (켤 때 싣지 않게)
+const FitPanel = lazyComp(() => import('../reach/OutfitUi').then(m => m.FitPanel));
+const openWardrobe = (...a: Parameters<typeof import('../reach/OutfitUi').openWardrobe>) => import('../reach/OutfitUi').then(m => m.openWardrobe(...a));
 
 const OWNER = 'reach';
 function setup() {

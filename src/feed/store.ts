@@ -11,9 +11,12 @@ import { chatApi } from '../chat/actions';
 import type { Char, Chat, Msg } from '../lib/types';
 import { toast } from '../ui';
 import { t } from '../i18n';
-import { ME, FEED_DEFAULTS, emptyState, type Account, type FeedCfg, type FeedState, type Note } from './types';
-import { applyBatch, cleanBatch, nid, prune, removeNote, repairJson, rng, seedOf, slug, undoBatch, uniqueHandle, unseen } from './logic';
-import { buildBoard, buildProfiles, members, meOf } from './prompt';
+import { ME, FEED_DEFAULTS, emptyState, type Account, type CleanBatch, type FeedCfg, type FeedState, type Note } from './types';
+import { nid, prune, removeNote, rng, seedOf, slug, undoBatch, uniqueHandle, unseen } from './logic';
+import { members, meOf } from './prompt';
+
+/** 호출을 짜고 답을 읽는 코드(게시판 지침 · 맥락 짜기 · 깨진 JSON 복구 · 걸러 내기)는 처음 부를 때 받는다 (켤 때 싣지 않게) */
+const gen = () => Promise.all([import('./build'), import('./batch')]).then(([b, c]) => ({ ...b, ...c }));
 
 export const OWNER = 'feed';
 /** 게시판 자료 (load 뒤에 채워진다) */
@@ -62,6 +65,7 @@ const helper = () => S.helperConn('all', null);
 /** 새 계정들의 손잡이 · 한 줄 소개 · 말투 메모를 한 번의 호출로 짓는다 */
 export async function makeProfiles(ids: string[]): Promise<number> {
   const chars = ids.map(id => S.get('chars', id)).filter((c): c is Char => !!c); if (!chars.length) return 0;
+  const { buildProfiles, repairJson } = await gen();
   const p = buildProfiles(chars, cfg()), raw = await quickCall(p.system, p.user, { maxTokens: 300 + chars.length * 220, conn: helper(), lowThink: true });
   const got = repairJson(raw) as { profiles?: unknown } | unknown[] | null, rows = Array.isArray(got) ? got : Array.isArray(got?.profiles) ? got!.profiles as unknown[] : [];
   let n = 0;
@@ -81,8 +85,9 @@ export async function refresh({ auto = false }: { auto?: boolean } = {}): Promis
   if (!members(F).length) { if (!auto) toast(t('feed.err.noMembers'), 'err'); return 0; }
   run.busy = true; changed();
   try {
+    const { buildBoard, cleanBatch, applyBatch, repairJson } = await gen();
     const now = Date.now(), c = cfg(), id = nid('b'), built = await buildBoard(F, c, { now, rnd: rng(seedOf(id)) });
-    let clean = null as ReturnType<typeof cleanBatch> | null;
+    let clean = null as CleanBatch | null;
     for (let turn = 0; turn < 2 && !clean; turn++) {
       const raw = await quickCall(built.system, built.user, { maxTokens: c.maxTokens, conn: helper() });
       const got = repairJson(raw), cb = got ? cleanBatch(got, { who: built.who, me: built.me, refs: built.refs, notes: F.notes, quota: built.quota, maxText: 500, knows: built.knows }) : null;
@@ -102,6 +107,7 @@ export async function answerNow(noteId: string): Promise<number> {
   if (!members(F).length) { toast(t('feed.err.noMembers'), 'err'); return 0; }
   run.answering = noteId; changed();
   try {
+    const { buildBoard, cleanBatch, applyBatch, repairJson } = await gen();
     const now = Date.now(), id = nid('b'), built = await buildBoard(F, cfg(), { now, only: note });
     const raw = await quickCall(built.system, built.user, { maxTokens: cfg().mingle !== false ? 900 : 500, conn: helper(), lowThink: true });   // 캐릭터끼리 주고받으면 조금 길어진다
     const got = repairJson(raw), clean = got ? cleanBatch({ acts: (got as { acts?: unknown }).acts }, { who: built.who, me: built.me, refs: built.refs, notes: F.notes, maxText: 400, knows: built.knows }) : null;

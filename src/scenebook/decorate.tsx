@@ -1,16 +1,14 @@
 // ════════ 메시지 아래 삽화 꾸미기 ════════ 대화 화면(옛 chat.js)이 그린 삽화 칸에 액자 · 버전 · 도구를 올리고, 답변 아래에 진행 · 초안 · 알림을 붙인다
 import { useEffect, useLayoutEffect, useRef } from 'react';
 import { Icon } from '../kit';
-import { Btn, IBtn, make, mountNode, sweep, useBump } from './parts';
+import { Btn, IBtn, make, mountNode, sweep, useBump } from './base';
 import { frameLayout } from './frames';
 import { FrameArt } from './frameArt';
 import { Chevron } from './glyph';
 import { sceneLabel } from './tagrules';
 import { placementOf } from './comic';
 import { placeAt } from './place';
-import { compose, draw, quickDraw, regen } from './work';
-import { figRefresh, quickEdit, saveSoon, slotMenu, slotViewer } from './slot';
-import { showPlans } from './dialogs';
+import { figRefresh, saveSoon } from './live';
 import type { Job, Msg, PlanRecord, Scene, Slot, Swipe } from './types';
 
 import { confirmBox, menu } from '../ui';
@@ -21,6 +19,11 @@ import { IllustPic } from '../chat/IllustPic';
 import { t, tn } from '../i18n';
 import { onFrame } from '../lib/frame';
 import { on } from '../lib/core';
+
+// 누를 때만 쓰는 것(다시 그리기 · 장면 수정 · 메뉴 · 큰 그림 · 장면 편집기 · 기록 창)은 처음 누를 때 받는다 (켤 때 싣지 않게)
+// 손가락이 닿을 때(pointerdown) 미리 받기 시작해, 누른 뒤의 기다림을 줄인다
+const work = () => import('./work'), slot = () => import('./slot'), dialogs = () => import('./dialogs');
+const warm = () => { void work(); void slot(); };
 
 /** 삽화 한 장: 액자 + 그림 + 그림 위 도구 + 아래 제목 줄. 대화 화면의 figure.illust 안에 들어간다 */
 export function Figure({ fig, m, sw, it }: { fig: HTMLElement; m: Msg; sw: Swipe; it: Slot }) {
@@ -45,20 +48,20 @@ export function Figure({ fig, m, sw, it }: { fig: HTMLElement; m: Msg; sw: Swipe
   const tap = () => {
     const touch = ptr.current ? ptr.current !== 'mouse' : matchMedia('(hover: none)').matches; ptr.current = '';
     if (Illust.cfg().imageTools !== 'always' && touch && !fig.classList.contains('sb-tools-on')) { reveal(); return; }
-    hide.current?.(); slotViewer(m, sw, it);
+    hide.current?.(); void slot().then(s => s.slotViewer(m, sw, it));
   };
   const tool = (f: () => unknown) => guard(() => { hide.current?.(); return f(); });
   // ‹ 2/4 › 는 바로 바뀌고, 저장은 넘기기를 멈춘 뒤 한 번
   const step = (d: number) => { Illust.select(it, it.sel + d); bump(); saveSoon(); };
   return <>
-    <div className="sb-frame" style={lay.wrapStyle}>
+    <div className="sb-frame" style={lay.wrapStyle} onPointerDown={warm}>
       <div className="sb-pic" style={lay.picStyle} onPointerDown={e => { ptr.current = e.pointerType; }}><IllustPic imgRef={img} id={it.id} w={v?.config?.width || 832} h={v?.config?.height || 1216} alt={sceneLabel(it) || t('scenebook.illust')} onClick={e => { e.stopPropagation(); e.preventDefault(); tap(); }} /></div>
       <FrameArt lay={lay} />
-      <div className="sb-fig-actions" aria-label={t('scenebook.fig.tools')}><IBtn ic="edit" title={t('scenebook.fig.editRegen')} cls="tiny" onClick={tool(() => quickEdit(m, it))} /><IBtn ic="refresh" title={t('scenebook.fig.newSeed')} cls="tiny" onClick={tool(() => regen(m, it, -1))} /></div>
+      <div className="sb-fig-actions" aria-label={t('scenebook.fig.tools')}><IBtn ic="edit" title={t('scenebook.fig.editRegen')} cls="tiny" onClick={tool(async () => (await slot()).quickEdit(m, it))} /><IBtn ic="refresh" title={t('scenebook.fig.newSeed')} cls="tiny" onClick={tool(async () => (await work()).regen(m, it, -1))} /></div>
     </div>
-    <figcaption><span className="sb-fig-title">{shownTitle(it.title)}</span>
+    <figcaption onPointerDown={warm}><span className="sb-fig-title">{shownTitle(it.title)}</span>
       {it.versions.length > 1 ? <div className="sb-ver" role="group" aria-label={t('scenebook.fig.versions')}><button type="button" title={t('scenebook.fig.prev')} aria-label={t('scenebook.fig.prev')} onClick={() => step(-1)}><Chevron side="left" /></button><span className="sb-ver-count">{`${it.sel + 1}/${it.versions.length}`}</span><button type="button" title={t('scenebook.fig.next')} aria-label={t('scenebook.fig.next')} onClick={() => step(1)}><Chevron side="right" /></button></div> : null}
-      <IBtn ic="more" title={t('scenebook.more')} cls="tiny" onClick={e => menu(e.currentTarget, slotMenu(m, sw, it))} /></figcaption>
+      <IBtn ic="more" title={t('scenebook.more')} cls="tiny" onClick={e => { const at = e.currentTarget; void slot().then(s => menu(at, s.slotMenu(m, sw, it))); }} /></figcaption>
   </>;
 }
 
@@ -71,12 +74,12 @@ function Extras({ m, sw, pending, failed, drafts, hidden, note, planning }: { m:
     {/* 장면을 고르는 중: 그릴 차례에 들어가기 전부터 같은 모양의 자리를 둔다 (다른 보조 작업이 먼저 돌아도 삽화가 오고 있음을 알게) */}
     {planning && !pending.length ? <div className="sb-pendings"><div className="sb-pending planning" style={{ aspectRatio: `${cfg.width || 832} / ${cfg.height || 1216}`, maxWidth: `min(100%, ${figWidth(cfg)}px)` }}><Icon name="image" size={22} /><b>{t('scenebook.fig.planning')}</b><span>{t('scenebook.fig.planningHint')}</span></div></div> : null}
     {pending.length ? <div className="sb-pendings">{pending.map(j => <div key={j.id} className={`sb-pending ${j.state}`} style={{ aspectRatio: `${j.config.width} / ${j.config.height}`, maxWidth: `min(100%, ${figWidth(cfg)}px)` }}><Icon name="image" size={22} /><b>{j.state === 'running' ? t('scenebook.job.running') : t('scenebook.fig.waitingTurn')}</b>{j.label ? <span>{j.label}</span> : null}</div>)}</div> : null}
-    {failed.map(j => <div key={j.id} className="sb-note bad"><Icon name="x" size={15} /><span>{[j.label, j.error].filter(Boolean).join(' · ')}</span><div className="sb-note-acts"><Btn label={t('scenebook.retry')} cls="ghost" onClick={guard(() => { j.seen = true; draw(m, [j.scene], j.config, j.slot, true); })} /><IBtn ic="x" title={t('common.close')} cls="tiny" onClick={() => { j.seen = true; schedule(); }} /></div></div>)}
+    {failed.map(j => <div key={j.id} className="sb-note bad"><Icon name="x" size={15} /><span>{[j.label, j.error].filter(Boolean).join(' · ')}</span><div className="sb-note-acts" onPointerDown={warm}><Btn label={t('scenebook.retry')} cls="ghost" onClick={guard(async () => { const w = await work(); j.seen = true; w.draw(m, [j.scene], j.config, j.slot, true); })} /><IBtn ic="x" title={t('common.close')} cls="tiny" onClick={() => { j.seen = true; schedule(); }} /></div></div>)}
     {/* 단추는 한 묶음으로: 좁은 화면에서는 글 아래 한 줄에 함께 (하나만 따로 떨어지지 않게) */}
     {drafts.length ? <div className="sb-note draft"><Icon name="sparkle" size={15} /><span><b>{tn('scenebook.fig.draftsReady', drafts.length)}</b>{' '}{drafts.map(d => shownTitle(d.title)).filter(Boolean).join(' · ')}</span>
-      <div className="sb-note-acts"><Btn label={t('scenebook.draw')} ic="image" cls="primary" onClick={guard(() => quickDraw(m))} /><Btn label={t('scenebook.compose')} ic="edit" cls="ghost" onClick={guard(() => compose(m))} />
+      <div className="sb-note-acts" onPointerDown={warm}><Btn label={t('scenebook.draw')} ic="image" cls="primary" onClick={guard(async () => (await work()).quickDraw(m))} /><Btn label={t('scenebook.compose')} ic="edit" cls="ghost" onClick={guard(async () => (await work()).compose(m))} />
       <IBtn ic="trash" title={t('scenebook.fig.discardDraft')} cls="tiny" onClick={async () => { if (!(await confirmBox(t('scenebook.fig.discardAsk'), t('scenebook.fig.discard'), true))) return; sw.illustDraft = []; delete sw.illustDraftConfig; await chatApi.save(); schedule(); }} /></div></div> : null}
-    {note ? <div className="sb-note"><Icon name="image" size={15} /><span>{note.error || t('scenebook.fig.noPlan')}</span><div className="sb-note-acts"><Btn label={t('scenebook.analyze')} ic="sparkle" cls="ghost" onClick={guard(() => compose(m, { manual: false }))} /><Btn label={t('scenebook.plans')} cls="ghost" onClick={showPlans} /><IBtn ic="x" title={t('common.close')} cls="tiny" onClick={async () => { note.seen = true; await chatApi.save(); schedule(); }} /></div></div> : null}
+    {note ? <div className="sb-note"><Icon name="image" size={15} /><span>{note.error || t('scenebook.fig.noPlan')}</span><div className="sb-note-acts" onPointerDown={warm}><Btn label={t('scenebook.analyze')} ic="sparkle" cls="ghost" onClick={guard(async () => (await work()).compose(m, { manual: false }))} /><Btn label={t('scenebook.plans')} cls="ghost" onClick={() => void dialogs().then(d => d.showPlans())} /><IBtn ic="x" title={t('common.close')} cls="tiny" onClick={async () => { note.seen = true; await chatApi.save(); schedule(); }} /></div></div> : null}
     {hidden ? <button type="button" className="chip sb-hidden-chip" onClick={async () => { for (const it of sw.illust || []) it.hidden = false; await chatApi.save(); chatApi.redraw(); }}>{tn('scenebook.fig.showHidden', hidden)}</button> : null}
   </>;
 }

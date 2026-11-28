@@ -5,7 +5,8 @@ import { createRoot } from 'react-dom/client';
 import { Icon, IconBtn } from '../kit';
 import { usePaged, confirmBox, toast, promptBox } from '../ui';
 import { PathIcon, Select, openModal, useRedraw } from '../addons/parts';
-import { A, PATHS, TIDY, addAlias, bytesOf, cfg, copy, downloadAsset, extOf, fmtBytes, insertTag, jobState, namePasted, refreshChat, save, setOff, stopJob, tagOf, tidyPlan, upload, whoOf, type AssetRec, type Src, type TidyOpt } from './logic';
+import { A, PATHS, addAlias, bytesOf, cfg, copy, downloadAsset, extOf, fmtBytes, insertTag, refreshChat, save, setOff, tagOf, whoOf, type AssetRec, type Src } from './logic';
+import { TIDY, jobState, namePasted, stopJob, tidyPlan, upload, type TidyOpt } from './tools';
 import { assetOwners } from '../chat/actions';
 import { clamp } from '../lib/core';
 import { t } from '../i18n';
@@ -99,17 +100,8 @@ export function lightbox(items: LbItem[], index = 0, after?: () => void) {
 }
 export const zoomAssets = (list: AssetRec[], a: AssetRec, after?: () => void) => lightbox(list.map(lbOf), Math.max(0, list.indexOf(a)), after);
 /** 대화 속 에셋 그림을 누르면 크게 · 못 찾은 이름표를 누르면 비슷한 에셋을 골라 별칭으로 */
-export function watchChatImages() {
-  document.addEventListener('click', e => {
-    const el = e.target as Element | null;
-    const miss = el?.closest?.<HTMLElement>('.msg-body .asset-miss, .ast-live .asset-miss');
-    if (miss) { e.preventDefault(); return void missSheet(miss, miss.dataset.miss || ''); }
-    const img = el?.closest?.<HTMLImageElement>('.msg-body .asset-img'); if (!img || cfg().zoom === false) return;
-    const all = [...img.closest('.msg-body')!.querySelectorAll<HTMLImageElement>('.asset-img')];
-    lightbox(all.map(x => ({ name: x.alt || '', src: x.src, id: x.dataset.asset })), all.indexOf(img));
-  });
-}
-function missSheet(anchor: Element, name: string) {
+/** 대화 속 없는 그림 표시를 눌렀을 때: 비슷한 이름의 에셋을 고르는 작은 창 (누르기를 듣는 곳은 ./watch) */
+export function missSheet(anchor: Element, name: string) {
   const owners = anchor.closest('.ast-live') ? previewOwners() : assetOwners(), cand = A().suggest(owners, name, 4);
   sheet(anchor, [
     ...cand.map(a => ({ label: t('assets.miss.use', { name: a.name }), hint: t('assets.miss.useHint', { alias: name }), d: PATHS.at, run: async () => { const skip = await addAlias(a, name); toast(skip ? t('assets.alias.clash') : t('assets.miss.added', { alias: name, name: a.name }), skip ? '' : 'ok'); } })),

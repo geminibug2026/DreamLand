@@ -2,6 +2,7 @@
 // start(shell) 로 시작한다. 옆 내비 · 빠른 이동 · 화면 등록은 React 판(src/Shell.tsx · src/main.tsx)이 shell 로 건넨다
 // 기능은 src/features/*.tsx 가 shell.pages 안에서 등록한다
 import { watchBootSnap } from './bootsnap';
+import { wireNotify } from './notify';
 import { S, h, on, Vault, Secrets, debounce, isNetFail, hasStoredSettings } from './core';
 import { PROVIDERS } from './engine';
 import { go, route } from './router';
@@ -62,7 +63,7 @@ export async function start(opts: Shell = {}) {
     on('route', page => document.querySelectorAll<HTMLElement>('#rail [data-page]').forEach(b => b.classList.toggle('on', b.dataset.page === page)));
     await shell.pages?.(); pm('pages');
     const last = S.settings.lastPage;
-    go(S.chars.length && last && !String(last).startsWith('ext-') ? last : 'home', last === 'chat' ? S.settings.lastChat : undefined); pm('go'); watchBootSnap();
+    go(S.chars.length && last && !String(last).startsWith('ext-') ? last : 'home', last === 'chat' ? S.settings.lastChat : undefined); pm('go'); watchBootSnap(); wireNotify();
     // 키 보호: 서버가 있으면 키를 서버 파일로 옮기고 브라우저에는 꼬리표만 남긴다
     const baseOf = (c: { provider: string }) => (PROVIDERS as Record<string, { base?: string } | undefined>)[c.provider]?.base || '';
     const sweep = debounce(async () => { try { const n = await Secrets.sweep(baseOf); if (n) { toast(tn('boot.sweep', n), 'ok'); if (['conns', 'settings', 'studio'].includes(route.page)) go(route.page, route.arg); } } catch (e) { console.warn('키 보관', e); } }, 600);

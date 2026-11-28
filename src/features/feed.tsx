@@ -12,6 +12,7 @@ import { hidePosts, takePosts } from '../feed/logic';
 import { POST_PROMPT, carryBlock, chatFeed } from '../feed/prompt';
 import { F, OWNER, account, autoTick, cfg, chatPost, dropChat, load, reconcile } from '../feed/store';
 import { lazyComp } from '../lib/lazy';
+import '../feed/icons';   // 옆 내비 · 서랍 패널의 fdboard 아이콘은 켤 때부터 있어야 한다
 const ChatPanel = lazyComp(() => import('../feed/parts').then(m => m.ChatPanel));   // 피드 패널은 처음 열 때 받는다
 
 type LiveChat = Chat & { scene?: { on?: boolean }; sceneLive?: boolean };
