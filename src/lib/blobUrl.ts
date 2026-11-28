@@ -97,20 +97,55 @@ const ask = (k: string, tok: boolean, run: () => Promise<void>) => {
   state.set(k, 'wait'); let fin!: () => void; done.set(k, new Promise<void>(r => { fin = r; }));
   const end = () => { done.delete(k); fin(); }, at = batchNow(), n = seq++;
   void tget(k).then(hit => {
-    if (hit) { keep(k, hit); end(); notify(); return; }
+    if (hit) { void keep(k, hit).then(() => { end(); notify(); }); return; }
     tasks.set(k, { k, tok, at, seq: n, run: () => run().finally(end) }); pump();
   });
 };
-const keep = (k: string, b: Blob) => { thumbs.set(k, URL.createObjectURL(b)); state.delete(k); };
+// 준비된 작은 그림: 미리 풀어 두고 건다 (바로 쓰는 그림에서 바꿔 끼울 때 한 번 빈 칸이 보이지 않게)
+const keep = async (k: string, b: Blob) => {
+  const u = URL.createObjectURL(b); blobKey.set(u, k);
+  try { const im = new Image(); im.src = u; await im.decode(); } catch { /* 못 풀어도 건다 */ }
+  thumbs.set(k, u); state.delete(k);
+  setTimeout(() => void quickPut(k, b), 1200);
+};
+
+// ── 바로 쓰는 작은 초상 (localStorage 'dl-thumbq') ──
+// 새로고침하면 위의 작은 그림 주소(blob)가 사라져서, 저장소에서 다시 꺼내 오는 동안 빈 동그라미가 보였다.
+// 화면에 걸었던 초상을 더 작게(가로 256) 글자로 적어 두고, 다음에 켤 때 진짜가 준비될 때까지 그것을 건다 (최근 40장).
+// 켤 때 덮어 보여 주는 지난번 화면(lib/bootsnap.ts)도 이것으로 초상을 그린다
+const QK = 'dl-thumbq', QMAX = 40, QPX = 256;
+let quick: Map<string, string> | null = null, qSave = 0;
+const quickMap = () => {
+  if (quick) return quick; quick = new Map();
+  try { for (const [k, v] of JSON.parse(localStorage.getItem(QK) || '[]') as [string, string][]) if (typeof v === 'string' && v.startsWith('data:image/')) quick.set(k, v); } catch { /* 없음 */ }
+  return quick;
+};
+const blobKey = new Map<string, string>();   // blob 주소 → 그 그림의 열쇠
+const quickSave = () => { if (qSave) return; qSave = window.setTimeout(() => { qSave = 0; try { localStorage.setItem(QK, JSON.stringify([...quickMap()])); } catch { /* 가득 차면 다음에 */ } }, 1500); };
+async function quickPut(k: string, b: Blob) {
+  const m = quickMap(), had = m.get(k); if (had) { m.delete(k); m.set(k, had); return; }   // 이미 있으면 최근 것으로만
+  if (typeof OffscreenCanvas === 'undefined' || typeof createImageBitmap === 'undefined') return;
+  try {
+    const bmp = await createImageBitmap(b), w = Math.min(QPX, bmp.width), h = Math.max(1, Math.round(bmp.height * w / bmp.width));
+    const c = new OffscreenCanvas(w, h); c.getContext('2d')!.drawImage(bmp, 0, 0, w, h); bmp.close();
+    const out = await c.convertToBlob({ type: 'image/webp', quality: 0.8 });
+    const url = await new Promise<string>((res, rej) => { const f = new FileReader(); f.onload = () => res(String(f.result)); f.onerror = rej; f.readAsDataURL(out); });
+    if (url.length > 60000) return;
+    m.set(k, url); while (m.size > QMAX) m.delete(m.keys().next().value as string);
+    quickSave();
+  } catch { /* 못 만들면 다음에 */ }
+}
+/** blob 초상 주소의 바로 쓰는 그림 (켤 때 덮개용 — 없으면 undefined) */
+export const quickOfBlob = (u: string) => { const k = blobKey.get(u); return k ? quickMap().get(k) : undefined; };
 async function make(k: string, src: string) {
   const r = await avJob({ src, px: THUMB_PX });
-  if (r.blob) { keep(k, r.blob); if (!r.orig) void tput(k, r.blob); }   // 줄이지 못한 것(원본 그대로)은 이번에만 쓴다
+  if (r.blob) { await keep(k, r.blob); if (!r.orig) void tput(k, r.blob); }   // 줄이지 못한 것(원본 그대로)은 이번에만 쓴다
   else state.set(k, 'orig');   // 일꾼을 못 쓰거나 그림을 풀지 못했다: 원본을 건다
 }
 async function makeTok(k: string, id: string) {
   const r = await avJob({ id, px: THUMB_PX });
   if (!r.blob) { state.set(k, 'gone'); return; }   // 그림이 없어졌거나 일꾼을 못 쓴다
-  keep(k, r.blob); if (!r.orig || r.blob.size < 400_000) void tput(k, r.blob);   // 줄이지 못한 큰 원본은 이번에만 쓴다
+  await keep(k, r.blob); if (!r.orig || r.blob.size < 400_000) void tput(k, r.blob);   // 줄이지 못한 큰 원본은 이번에만 쓴다
 }
 /**
  * 작게 그릴 자리의 초상 주소. 작은 그림이 준비되기 전에는 '' (잠깐 빈 칸) — 원본을 걸면 그 순간 원본을 풀어야 해서 오히려 느리다.
@@ -126,7 +161,7 @@ export function thumbUrl(src?: string | null): string {
   if (s === 'gone') return p ? fulls.get(p.key) || '' : '';
   if (!s) ask(k, !!p, p ? () => makeTok(k, p.id) : () => make(k, src));
   else { const w = tasks.get(k); if (w) w.at = batchNow(); }   // 아직 줄에 있다: 지금 화면이 찾으니 앞으로
-  return '';
+  return quickMap().get(k) || '';   // 준비되기 전: 지난번에 적어 둔 작은 그림이 있으면 그것을 (빈 동그라미 대신)
 }
 /** 작은 그림 주소를 기다려 받는다 (React 밖의 코드용: 색 뽑기 등) */
 export async function thumbUrlReady(src?: string | null): Promise<string> {

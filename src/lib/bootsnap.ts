@@ -2,6 +2,7 @@
 // 다음에 켤 때 vendor/boot-snap.js 가 앱 코드보다 먼저 그 모양을 덮어 보여 준다. 진짜 화면이 다 그려지면 걷어 낸다 (같은 모양이라 바뀌는 게 보이지 않는다).
 // 보이는 칸 근처만 남긴다 (긴 대화 · 목록도 작게). 그림(blob:) · 상태창(iframe) 같은 건 자리만 둔다.
 import { route } from './router';
+import { quickOfBlob } from './blobUrl';
 
 const KEEP_ID = new Set(['app', 'rail', 'page']), BAND = 240, MAX = 900_000;
 function snap(): { html: string; ready: { sel: string; n: number } } | null {
@@ -21,7 +22,7 @@ function snap(): { html: string; ready: { sel: string; n: number } } | null {
     const prune = (le: Element) => {
       for (const ch of Array.from(le.children)) {
         const cc = live.get(ch); if (!cc) continue;
-        const cr = ch.getBoundingClientRect(); if (!cr.width && !cr.height) continue;
+        const cr = ch.getBoundingClientRect(); if (!cr.width && !cr.height) { if (ch.children.length) prune(ch); continue; }   // 크기 없는 칸(display: contents 등)은 안으로
         if (cr.bottom < top || cr.top > bot) { cc.remove(); continue; }
         if (cr.height > (bot - top) * 1.5 && ch.children.length > 3) prune(ch);
       }
@@ -35,17 +36,27 @@ function snap(): { html: string; ready: { sel: string; n: number } } | null {
     d.className = (el.getAttribute('class') || '') + ' dl-snap-hole'; d.style.cssText = `display:block;width:${Math.round(r?.width || 0)}px;height:${Math.round(r?.height || 0)}px`; el.replaceWith(d);
   }
   for (const img of clone.querySelectorAll('img')) {
-    const s = img.getAttribute('src') || '';
-    if (s.startsWith('blob:') || (s.startsWith('data:') && s.length > 4096)) {
+    const s = img.getAttribute('src') || '', q = s.startsWith('blob:') ? quickOfBlob(s) : undefined;
+    if (q) { img.setAttribute('src', q); img.removeAttribute('srcset'); continue; }   // 초상: 적어 둔 작은 그림으로 (lib/blobUrl.ts)
+    if (s.startsWith('blob:') || (s.startsWith('data:') && s.length > 60000)) {
       const r = back.get(img)?.getBoundingClientRect(); img.removeAttribute('src'); img.removeAttribute('srcset'); img.setAttribute('data-snap-img', '');
       if (r) { img.style.width = Math.round(r.width) + 'px'; img.style.height = Math.round(r.height) + 'px'; }
     }
   }
-  for (const el of clone.querySelectorAll<HTMLElement>('[style*="blob:"]')) { el.style.backgroundImage = ''; if (/blob:/.test(el.getAttribute('style') || '')) el.removeAttribute('style'); }
+  // 배경으로 건 초상(blob): 적어 둔 작은 그림이 있으면 그것으로, 없으면 뺀다 (다시 켜면 그 주소는 없다)
+  for (const el of clone.querySelectorAll<HTMLElement>('[style*="blob:"]')) {
+    const st = (el.getAttribute('style') || '').replace(/url\((["']?)(blob:[^"')]+)\1\)/g, (_m, _q, u: string) => { const d = quickOfBlob(u); return d ? `url("${d}")` : 'none'; });
+    if (/blob:/.test(st)) el.removeAttribute('style'); else el.setAttribute('style', st);
+  }
   // 같은 이름(id)이 둘이 되지 않게: 앱 틀(#app · #rail · #page) 말고는 뗀다 (확장 · 앱이 id 로 찾는 것이 덮개를 잡지 않게)
   for (const el of clone.querySelectorAll('[id]')) if (!KEEP_ID.has(el.id)) el.removeAttribute('id');
   for (const el of clone.querySelectorAll('[autofocus]')) el.removeAttribute('autofocus');
-  const html = clone.outerHTML; if (html.length > MAX) return null;
+  let html = clone.outerHTML;
+  if (html.length > MAX) {   // 너무 크면 초상(작은 그림)을 빼고 한 번 더
+    for (const el of clone.querySelectorAll<HTMLElement>('[style*="data:image"]')) el.style.backgroundImage = '';
+    for (const img of clone.querySelectorAll('img[src^="data:"]')) { img.removeAttribute('src'); img.setAttribute('data-snap-img', ''); }
+    html = clone.outerHTML; if (html.length > MAX) return null;
+  }
   // 진짜 화면이 다 그려졌다고 볼 때: 대화는 메시지가 하나라도 뜨면, 다른 화면은 보이던 요소의 절반 넘게 생기면
   const ready = page === 'chat' && clone.querySelector('.msgs > article.msg') ? { sel: '.msgs > article.msg', n: 1 } : { sel: '#page *', n: Math.max(1, Math.round(clone.querySelectorAll('#page *').length * 0.5)) };
   return { html, ready };
@@ -57,7 +68,7 @@ export function saveBootSnap() {
     const s = snap();
     if (!s) { localStorage.removeItem('dl-boot-snap'); return; }
     localStorage.setItem('dl-boot-snap', JSON.stringify({ v: 1, page: route.page, w: innerWidth, h: innerHeight, ts: Date.now(), html: s.html, ready: s.ready }));
-  } catch { try { localStorage.removeItem('dl-boot-snap'); } catch { /* 없음 */ } }
+  } catch (e) { console.warn('[첫 화면 적기]', e); try { localStorage.removeItem('dl-boot-snap'); } catch { /* 없음 */ } }
 }
 
 /** 덮어 둔 첫 화면을 걷는다 (다른 화면으로 갔을 때 등) */
