@@ -323,7 +323,8 @@ button.chip:hover { color: var(--text); background: var(--surface2); }
 .msg:hover .msg-tools, .msg:last-child .msg-tools, .msg-tools:focus-within { opacity: 1; }
 .msg-tools .ibtn { width: 30px; height: 30px; } .msg-tools .ibtn .ic { width: 15px; height: 15px; }
 .msg-tools.mt-wait { visibility: hidden; }   /* 답변이 오는 동안에도 단추 줄 자리를 잡아 둔다 — 끝날 때 단추가 생기며 글이 밀려 내려가지 않게 */
-q::before, q::after { content: none; }   /* 대사 묶음(<q>): 글에 이미 따옴표가 있으니 브라우저가 덧붙이는 따옴표는 뺀다 */
+q::before, q::after { content: none; }
+.msg-body .say-in { animation: say-in .26s var(--ease) both; } @keyframes say-in { from { opacity: 0; transform: translateY(6px); } }   /* 대화 모드: 하나씩 나오는 새 말풍선 */   /* 대사 묶음(<q>): 글에 이미 따옴표가 있으니 브라우저가 덧붙이는 따옴표는 뺀다 */
 q { quotes: none; }
 .swipe { display: flex; align-items: center; gap: 2px; margin-right: 6px; padding: 0 2px; border-radius: 999px; background: var(--surface2); font-size: .8em; color: var(--dim); font-variant-numeric: tabular-nums; }
 .msg.sys { justify-content: center; } .sys-line { display: flex; align-items: center; gap: 6px; max-width: 90%; padding: 6px 16px; border-radius: 999px; background: var(--surface2); color: var(--dim); text-align: center; }

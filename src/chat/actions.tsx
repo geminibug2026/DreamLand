@@ -204,7 +204,7 @@ export function releaseView() {
 }
 function followBottom(on: boolean) {
   follow.on = on; const box = ui.msgs; if (!on || !box || !window.ResizeObserver) return;
-  if (follow.box !== box) { follow.ro?.disconnect(); follow.ro = new ResizeObserver(() => { const sc = ui.scroll; if (follow.on && sc?.isConnected) { selfScroll(sc, sc.scrollHeight); atBottom = true; } }); follow.ro.observe(box); follow.box = box; }
+  if (follow.box !== box) { follow.ro?.disconnect(); follow.ro = new ResizeObserver(() => { const sc = ui.scroll; if (follow.on && sc?.isConnected) { selfScroll(sc, sc.scrollHeight); atBottom = true; } }); follow.ro.observe(box); const sc0 = ui.scroll; if (sc0) follow.ro.observe(sc0); follow.box = box; }
 }
 /** 보던 자리를 적어 둔다. 돌려받은 함수를 다시 그린 뒤 부르면 그 자리로 되돌린다.
  *  기준은 고친 메시지(id), 없으면 화면 맨 위에 걸친 메시지. 맨 아래를 보고 있었으면 맨 아래에 남는다 */
@@ -244,7 +244,7 @@ export function pinBottom(ms = 1400) {
   const ro = new ResizeObserver(() => { if (sc.isConnected) sc.scrollTop = sc.scrollHeight; }), evs = ['wheel', 'touchstart', 'pointerdown', 'keydown'];
   const down = () => { if (pinned && unpin === off && sc.isConnected) sc.scrollTop = sc.scrollHeight; };
   const off = () => { pinned = false; ro.disconnect(); clearTimeout(timer); evs.forEach(ev => sc.removeEventListener(ev, off)); if (unpin === off) unpin = NOOP; };
-  const timer = setTimeout(off, ms); evs.forEach(ev => sc.addEventListener(ev, off, { passive: true })); ro.observe(box); unpin = off; pinned = true;
+  const timer = setTimeout(off, ms); evs.forEach(ev => sc.addEventListener(ev, off, { passive: true })); ro.observe(box); ro.observe(sc); unpin = off; pinned = true;   // 보이는 칸 자체가 줄거나 늘어도(입력창 · 선택지 줄이 바뀔 때) 같은 프레임에 맨 아래로
   // 바로 앞에서 '고친 메시지의 자리 지키기'가 예약해 둔 되돌림(다음 프레임 · 80ms 뒤)보다 나중에 한 번 더 내려간다
   requestAnimationFrame(down); setTimeout(down, 120); setTimeout(down, 300);
 }
@@ -561,12 +561,27 @@ async function runTalkCommands(chat: Room, msgs: Msg[], target: Msg, cmds: engin
 /** 말풍선을 한 줄씩 차례로 보여 준다 (저장은 이미 끝난 상태) */
 /** 말풍선을 하나씩 보여 주는 중인 메시지 */
 const staggering = new Set<string>();
+// 지킴이: 하나씩 보여 주는 동안 다른 곳(확장 · 기능)이 그 메시지 본문에 전체 글을 써 넣으면, 화면에 그려지기 전에(같은 틈에) 지금 보여야 할 만큼으로 되돌린다
+let guard: MutationObserver | null = null;
+const textOf = (html: string) => { const tp = document.createElement('template'); tp.innerHTML = html; return (tp.content.textContent || '').replace(/\s+/g, ''); };
+function guardStagger() {
+  const box = ui.msgs; if (!box) return;
+  if (!guard) guard = new MutationObserver(() => {
+    if (!staggering.size) return;
+    for (const id of staggering) {
+      const want = cur.paint.get(id); if (want == null) continue;
+      const body = ui.msgs?.querySelector(`article.msg[data-id="${CSS.escape(id)}"] .msg-body`); if (!body) continue;
+      if ((body.textContent || '').replace(/\s+/g, '').length > textOf(want).length) body.innerHTML = want;   // 더 많이 보이면(전체 글) 되돌린다
+    }
+  });
+  guard.disconnect(); guard.observe(box, { childList: true, subtree: true, characterData: true });
+}
 /** 답이 다 왔을 때: 하나씩 보여 주기 전에 첫 말풍선 + 입력 중 표시만 남겨 둔다 (전체가 한 번 보였다 사라지지 않게) */
 function holdLines(target: Msg) {
   const lines = msgText(target).split('\n').filter(l => l.trim()); if (lines.length < 2) return false;
   const sw = target.swipes[target.sw], full = sw.text;
   sw.text = lines[0]; cur.paint.set(target.id, bodyHtml(target) + TYPING); sw.text = full;
-  staggering.add(target.id);
+  staggering.add(target.id); guardStagger();
   // 하나씩 보여 주기가 끝내 시작되지 못하면(도중에 오류 등) 다 보여 준다
   const id = target.id; setTimeout(() => { if (staggering.has(id) && !revealing.has(id)) { staggering.delete(id); if (cur.paint.delete(id)) bump('m:' + id); } }, 20000);
   return true;
@@ -574,14 +589,18 @@ function holdLines(target: Msg) {
 const revealing = new Set<string>();
 async function revealLines(target: Msg) {
   const lines = msgText(target).split('\n').filter(l => l.trim()); if (lines.length < 2) { staggering.delete(target.id); return; }
-  const sw = target.swipes[target.sw], full = sw.text; revealing.add(target.id);
+  const sw = target.swipes[target.sw], full = sw.text; revealing.add(target.id); unpin();   // 맨 아래 고정은 화면을 즉시 끌어내린다 — 하나씩 보여 주는 동안은 아래에서 부드럽게 따라간다
   try { for (let i = 1; i <= lines.length; i++) {
     if (!ui.msgs?.querySelector(`[data-id="${target.id}"] .msg-body`) || cur.busy || target.swipes[target.sw].text !== full) break;
+    const stick = nearBottom();
     sw.text = lines.slice(0, i).join('\n'); cur.paint.set(target.id, bodyHtml(target) + (i < lines.length ? TYPING : '')); sw.text = full;
     flush('m:' + target.id);
-    if (nearBottom()) toBottom();
+    // 새로 나온 말풍선만 살짝 떠오르게 하고(나머지는 그대로), 화면은 한 번에 툭 올리지 않고 부드럽게 따라간다
+    const body = ui.msgs?.querySelector(`[data-id="${target.id}"] .msg-body`), kids = body ? [...body.children].filter(e => !e.classList.contains('typing')) : [];
+    kids[kids.length - 1]?.classList.add('say-in');
+    if (stick) { const sc = ui.scroll; if (sc) sc.scrollTo({ top: sc.scrollHeight, behavior: 'smooth' }); }
     if (i < lines.length) await new Promise(r => setTimeout(r, Math.min(1800, 500 + lines[i].length * 28)));
-  } } finally { staggering.delete(target.id); revealing.delete(target.id); }
+  } } finally { staggering.delete(target.id); revealing.delete(target.id); if (!staggering.size) guard?.disconnect(); }
   const stick = nearBottom();
   if (cur.paint.delete(target.id)) bump('m:' + target.id);
   if (stick) pinBottom(600);   // 다 뜬 뒤 붙는 버튼 줄 · 넘기기까지 보이게
@@ -788,7 +807,8 @@ export async function generate(type: GenType = 'normal', opt: GenOpt = {}): Prom
     // 자리를 비운 사이에 온 연락: 그 사이의 시각으로 적는다 (앞 메시지보다 뒤, 지금보다 앞) — 돌아온 시각에 몰려 온 것처럼 보이지 않게
     const prevTs = msgs[msgs.length - 1]?.ts || 0;
     if (opt.stamp && Number.isFinite(opt.stamp) && opt.stamp > prevTs && opt.stamp < now()) { target.ts = Math.round(opt.stamp); if (target.swipes[0]) target.swipes[0].ts = target.ts; }
-    msgs.push(target); if (shown()) appendMsg(target);
+    const wasBottom = shown() && nearBottom();
+    msgs.push(target); if (shown()) { appendMsg(target); if (wasBottom) { toBottom(); pinBottom(1500); } }   // 같은 프레임에 맨 아래로 — 받기 시작하며 입력창 쪽 높이가 바뀌어도 (한 박자 늦게 붙으며 튀지 않게)
   }
   else if (type === 'regen') {
     target = last; target.swipes.push({ text: '', ts: now() }); target.sw = target.swipes.length - 1; if (shown()) redraw(target, false, true);
