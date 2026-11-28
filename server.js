@@ -953,7 +953,7 @@ async function sendIndex(req, res, file) {
 }
 async function sendStatic(req, res, file, ver) {
   const st = await fsp.stat(file), type = MIME[path.extname(file).toLowerCase()] || 'application/octet-stream';
-  const rel = path.relative(ROOT, file).split(path.sep).join('/'), fixed = rel.startsWith('dist/assets/');
+  const rel = path.relative(ROOT, file).split(path.sep).join('/'), fixed = rel.startsWith('dist/assets/') || rel.startsWith('vendor/fonts/');   // vendor/fonts: 글꼴 파일은 바뀌지 않는다 (바꿀 때는 이름을 바꾼다)
   const etag = `W/"${st.size.toString(36)}-${Math.floor(st.mtimeMs).toString(36)}"`;
   // 막 바뀐 파일은 오래 들고 있게 하지 않는다: 업데이트(git pull)가 파일을 쓰는 도중에 앱을 열면 반만 쓰인 파일이 나갈 수 있고,
   // 그것을 브라우저가 1년 동안 들고 있으면 켤 때마다 빈 화면으로 멈춘다. 잠시 뒤 다시 물을 때(ETag) 온전한 파일로 바뀐다

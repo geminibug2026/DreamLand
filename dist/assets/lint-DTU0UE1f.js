@@ -1,1 +1,0 @@
-export{r as similar}from"./lint-CGaY_v-_.js";

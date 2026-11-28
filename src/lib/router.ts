@@ -20,6 +20,8 @@ export function go(page: string, arg?: unknown, fromHistory?: boolean) {
   document.querySelectorAll<HTMLElement>('#rail [data-page]').forEach(b => b.classList.toggle('on', b.dataset.page === page));
   pages[page](root, arg);
   S.set({ lastPage: page });
+  try { localStorage.setItem('dl-boot-page', page); } catch { /* 저장 칸이 없어도 그대로 */ }
+  const html = document.documentElement; if (html.dataset.bootPage && html.dataset.bootPage !== page) delete html.dataset.bootPage;   // 첫 화면 바탕(vendor/boot-look.js)은 첫 화면에서만
   emit('route', page);
 }
 export const refresh = () => go(route.page, route.arg);

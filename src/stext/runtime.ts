@@ -77,7 +77,9 @@ const base = new WeakMap<Obj, { id: string; mes: string; sw: number; hidden: boo
 const stChat: Obj[] = [];
 let stFor: { chat: Chat | null; msgs: Msg[] | null; n: number } = { chat: null, msgs: null, n: -1 }, chatDirty = true;
 const charName = (m: Msg) => m.name || S.get('chars', m.charId)?.name || '';
-const stamp = (ts?: number) => { const d = new Date(ts || Date.now()); return d.toLocaleString('en-US', { month: 'long', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' }); };
+// 실리태번의 send_date 꼴 ("November 28, 2026 1:05 PM"). 형식기는 한 번만 만든다 — toLocaleString 은 부를 때마다 새로 만들어 메시지가 많으면 켤 때 수백 ms 가 걸렸다
+const stampFmt = new Intl.DateTimeFormat('en-US', { month: 'long', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' });
+const stamp = (ts?: number) => stampFmt.format(new Date(ts || Date.now()));
 function toSt(m: Msg): Obj {
   const sw = m.swipes[m.sw] || { text: '' }, more = (m as Msg & { stMore?: Obj }).stMore || {}, extra = structuredClone((m as Msg & { stExtra?: Obj }).stExtra || {});
   const o: Obj = { ...more, name: m.role === 'user' ? (cur.chat ? S.persona(cur.chat).name : '') : m.role === 'system' ? 'System' : charName(m), is_user: m.role === 'user', is_system: m.role === 'system' || !!m.hidden, send_date: stamp(m.ts), mes: sw.text, swipes: m.swipes.map(s => s.text), swipe_id: m.sw, swipe_info: m.swipes.map(s => ({ send_date: stamp(s.ts), extra: {} })), extra, force_avatar: undefined, original_avatar: m.role === 'assistant' ? m.charId : undefined, gen_started: sw.ts ? new Date(sw.ts) : undefined, gen_finished: sw.ts ? new Date(sw.ts) : undefined };

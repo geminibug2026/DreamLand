@@ -100,6 +100,17 @@ export function applyTheme() {
   css.textContent = (t.css || '') + '\n' + (st.customCss || '');
   document.querySelector('meta[name="theme-color"]')?.setAttribute('content', c.bg || '#fff');
   fxRun();
+  saveBootLook(c.bg || '#fff');
+}
+/** 다음에 켤 때 첫 화면부터 이 모양으로 (vendor/boot-look.js 가 앱 코드보다 먼저 입힌다) */
+function saveBootLook(color: string) {
+  try {
+    const root = document.documentElement; let style = root.getAttribute('style') || '';
+    if (style.length > 400000) style = style.replace(/--bg-image:[^;]*;?/, '');   // 아주 큰 배경 그림은 빼고 (저장 칸이 넘치지 않게 — 그림만 조금 늦게 뜬다)
+    const fonts = [...document.querySelectorAll<HTMLLinkElement>('link[data-font]')].map(l => [l.dataset.font, l.href]);
+    const cls = ['has-bg-image', 'no-motion'].filter(k => root.classList.contains(k)), css = document.getElementById('user-css')?.textContent || '';
+    localStorage.setItem('dl-boot-look', JSON.stringify({ v: 1, theme: root.dataset.theme, tone: root.dataset.tone, pattern: root.dataset.pattern, style, cls, fonts, css: css.length > 400000 ? '' : css, color }));
+  } catch { /* 저장 칸이 가득 차도 앱은 그대로 */ }
 }
 
 // ── 다른 프로그램의 테마 가져오기 ──
