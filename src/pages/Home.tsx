@@ -7,13 +7,15 @@ import { moonPhase } from '../lib/moon';
 import { go } from '../lib/router';
 import { S, fmtTime, newChar, on, uid } from '../lib/core';
 import { startMenu } from '../chat/start';
-import { charEditor, charSheet, importDialog } from '../editors';
 import { locale, t, tn } from '../i18n';
-import { chatsOnlyOf, deleteChars, exportChars } from '../lib/bulk';
 import { openModal, toast } from '../ui';
 import { daysTogether, firstMet } from '../lib/together';
 import { Desk } from '../desk/Desk';
 import { ArchEmpty, FolderNone, SearchNone } from '../desk/art';
+// 편집기 · 카드 가져오기 · 일괄 작업은 누를 때 코드를 받는다 (켤 때 싣지 않게)
+const editors = () => import('../editors'), bulk = () => import('../lib/bulk');
+const charSheet = (c: Char) => void editors().then(m => m.charSheet(c)), charEditor = (c: Char) => void editors().then(m => m.charEditor(c));
+const importDialog = () => editors().then(m => m.importDialog());
 
 /** 통계: 캐릭터마다 대화방 · 메시지 수 · 처음 만난 날 · 함께한 날 · 마지막 대화 (저장된 숫자만 쓴다 — 메시지를 다시 읽지 않는다) */
 function showStats() {
@@ -228,13 +230,13 @@ function Home() {
           { label: t('common.import'), ic: 'import', onclick: () => void importDialog() },
           { label: t('reach.shop.menu'), ic: 'book', onclick: () => go('shop') },
           { label: t('home.stats.title'), ic: 'sparkle', onclick: showStats },
-          { label: t('home.bulk.export'), ic: 'import', onclick: () => charPicker({ title: t('home.bulk.export'), selected: [], onDone: async ids => { if (!ids.length) return; const n = await exportChars(ids); toast(t('home.bulk.exported', { count: n }), 'ok'); } }) },
+          { label: t('home.bulk.export'), ic: 'import', onclick: () => charPicker({ title: t('home.bulk.export'), selected: [], onDone: async ids => { if (!ids.length) return; const n = await (await bulk()).exportChars(ids); toast(t('home.bulk.exported', { count: n }), 'ok'); } }) },
           { label: t('home.bulk.delete'), ic: 'trash', danger: true, onclick: () => charPicker({ title: t('home.bulk.delete'), selected: [], onDone: async ids => {
-            if (!ids.length) return; const rooms = chatsOnlyOf(ids).length;
+            if (!ids.length) return; const B = await bulk(), rooms = B.chatsOnlyOf(ids).length;
             let withChats = false;
             if (rooms) { const pick = await choiceBox(t('home.bulk.deleteAsk', { count: ids.length }), <p className="del-ask">{t('home.bulk.deleteRooms', { rooms })}</p>, [{ key: 'char', label: t('editors.sheet.del.charOnly') }, { key: 'all', label: t('editors.sheet.del.withChats'), cls: 'danger' }]); if (!pick) return; withChats = pick === 'all'; }
             else if (!(await confirmBox(t('home.bulk.deleteAsk', { count: ids.length }), t('common.delete'), true))) return;
-            const r = await deleteChars(ids, { withChats }); toast(r.chats ? t('home.bulk.deletedWith', { count: r.chars, rooms: r.chats }) : t('home.bulk.deleted', { count: r.chars }), 'ok'); redraw();
+            const r = await B.deleteChars(ids, { withChats }); toast(r.chats ? t('home.bulk.deletedWith', { count: r.chars, rooms: r.chats }) : t('home.bulk.deleted', { count: r.chars }), 'ok'); redraw();
           } }) },
         ])} />;
 

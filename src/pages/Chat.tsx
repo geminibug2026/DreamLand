@@ -11,14 +11,19 @@ import { Dossier, Top } from '../chat/Top';
 import { Hud } from '../chat/Hud';
 import { Messages } from '../chat/Messages';
 import { Composer } from '../chat/Composer';
-import { Drawer } from '../chat/Drawer';
+import { lazyComp } from '../lib/lazy';
 import { go, route } from '../lib/router';
 import { tint } from '../lib/tone';
 import { S, emit, on } from '../lib/core';
 import { toast } from '../ui';
 import { Assets } from '../lib/assets';
-import { Memory } from '../lib/memory';
+import { Memory } from '../lib/memlite';
 import { t } from '../i18n';
+
+// 오른쪽 서랍은 처음 열 때 코드를 받는다 (켤 때 싣지 않게). 한 번 열면 그 뒤로는 늘 그려 둔다 (닫혀도 안의 상태가 남게)
+const Drawer = lazyComp(() => import('../chat/Drawer').then(m => m.Drawer));
+let drawerSeen = false;
+function DrawerSlot() { useCh('drawer'); useCh('layout'); if (cur.drawer) drawerSeen = true; return drawerSeen ? <Drawer /> : null; }
 
 export const page = { name: 'chat', Component: ChatPage };
 // 긴 대화의 조각 일부를 아직 찾지 못했다 (자료 폴더에서 받아 오는 중): 있는 만큼 보여 주고 알린다
@@ -85,6 +90,6 @@ function ChatPage({ arg }: { arg?: unknown }) {
     <aside className="chat-side" ref={sideRef}><Side /></aside>
     <aside className="dossier">{st === 'ready' ? <Dossier /> : null}</aside>
     {st === 'ready' ? <Main /> : <div className="chat-main">{st === 'none' ? <div className="empty big"><Icon name="moon" size={46} /><p>{t('chat.page.empty')}</p><Btn label={t('chat.page.toChars')} ic="home" cls="primary" onClick={() => go('home')} /></div> : null}</div>}
-    <aside className="drawer"><Drawer /></aside>
+    <aside className="drawer"><DrawerSlot /></aside>
   </section>;
 }

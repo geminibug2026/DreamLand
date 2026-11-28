@@ -2,10 +2,8 @@
 import { Fragment, useEffect, useReducer, useRef, useState } from 'react';
 import { Avatar, Btn, Icon, IconBtn } from '../kit';
 import { Form, confirmBox, openModal, toast, type FieldDef, type ModalAction, type ModalHandle } from '../ui';
-import {
-  FONTS, INKS, MEMO_DEF, fontLabel, monthLabel, Promises, TYPE, charOf, clearFont, fontOf, fontStyle, groupsOf, loadChat, loadFont, makeBook, md, memoByCall, memoDrop, memoHave, memoLines, memoLoaded, memoPut,
-  moodDef, namesOf, pickFontByCall, promptDefs, roomLine, roomOf, sampleOf, save, changed, saveFont, syncChat, tellErr, who, type BookOpt, type Group,
-} from './logic';
+import { fontLabel, monthLabel, Promises, TYPE, charOf, loadChat, namesOf, roomOf, save, changed, syncChat, tellErr, who } from './logic';
+import { FONTS, INKS, MEMO_DEF, clearFont, fontOf, fontStyle, groupsOf, loadFont, makeBook, md, memoByCall, memoDrop, memoHave, memoLines, memoLoaded, memoPut, moodDef, pickFontByCall, promptDefs, roomLine, sampleOf, saveFont, type BookOpt, type Group } from './calls';
 import { BusyBtn, MoonMini, Paras } from './parts';
 import type { DChar, DChat, FontPref, Letter, Page, PromiseRec } from './types';
 import { S } from '../lib/core';

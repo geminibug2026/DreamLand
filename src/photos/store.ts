@@ -3,7 +3,7 @@
 import { S, emit, msgText, now, uid } from '../lib/core';
 import { Illust, type AssetRec, type IChat, type IMsg } from '../lib/illust';
 import { TALK_SELFIE_LINE, quickCall, type TalkCmd } from '../lib/engine';
-import { parseLoose } from '../lib/memory';
+import { parseLoose } from '../memoria/loose';
 import type { PromptInfo, PromptPiece } from '../lib/hooks';
 import type { Chat, IllustItem, Msg, Swipe } from '../lib/types';
 import { chatApi, redraw } from '../chat/actions';

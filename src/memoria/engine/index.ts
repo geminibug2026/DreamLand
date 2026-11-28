@@ -2,5 +2,5 @@
 export * from './base';
 export { Memory } from './memory';
 export type { MemoryApi } from './api';
-import './events';
-export { Auditor } from './audit';
+export { catchUpOpen } from './events';
+export { Auditor, catchUpOwed } from './audit';

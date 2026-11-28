@@ -4,10 +4,8 @@ import { Avatar, Btn, Icon, IconBtn, Moon } from '../kit';
 import { Form, confirmBox, menu, toast, type FieldDef } from '../ui';
 import { openDiary } from './Book';
 import { editPrompts, pickChat, promiseDialog, showLetter } from './dialogs';
-import {
-  A, BY, DIARY_DEF, Promises, changed, charOf, defaultChat, dreamOf, errMsg, extractByCall, groupsOf, jumpTo, lastTs, levelOf, loadChat, moodDef, namesOf, pageCount, photoSrc, promptDefs, PROMPTS,
-  monthLabel, roomLine, roomOf, save, syncChat, view, who, writeLetter,
-} from './logic';
+import { A, Promises, changed, charOf, errMsg, lastTs, loadChat, namesOf, pageCount, photoSrc, PROMPTS, monthLabel, roomOf, save, syncChat, who } from './logic';
+import { BY, DIARY_DEF, defaultChat, dreamOf, extractByCall, groupsOf, jumpTo, levelOf, moodDef, promptDefs, roomLine, view, writeLetter } from './calls';
 import { BusyBtn, Glyph, MoonDial, MoonMini, Polaroid, Ticket, useAlive } from './parts';
 import type { DChat, DayRec, Days, GridCell, Msg, PromiseRec, PromiseState } from './types';
 import { Illust } from '../lib/illust';

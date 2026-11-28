@@ -13,7 +13,7 @@ import { go } from '../lib/router';
 import { clockLabel } from '../lib/clock';
 import { STATUS } from '../lib/f-schedule';
 import { startMenu } from './start';
-import { Memory } from '../lib/memory';
+import { Memory } from '../lib/memlite';
 import { Live } from '../lib/live';
 import { AboutLine } from '../threads/ui';
 import { t } from '../i18n';

@@ -383,6 +383,8 @@ on('settings', () => { try { const m = S.settings.memory as Cfg | undefined; if 
 on('generate:start', tell);
 on('generate:end', () => { tell(); if (owed.length) drainSoon(1500); });   // 방을 나가 있는 동안 끝난 답변은 대화 화면이 기록을 부르지 않는다 — 여기서 잇는다
 on('chat:open', () => { if (owed.length) drainSoon(2500); });
+/** 엔진을 늦게 받았을 때: 밀린 기록을 이어서 적는다 (지나간 대화 열기 대신) */
+export const catchUpOwed = () => { if (owed.length) drainSoon(2500); };
 on<string>('chat:deleted', id => { if (owed.some(o => o.chatId === id)) { owed = owed.filter(o => o.chatId !== id); saveOwed(); } });
 if (owed.length) drainSoon(8000);   // 지난번에 창을 닫아 끊긴 기록
 try { globalThis.addEventListener?.('online', () => { if (owed.length) drainSoon(2000); }); } catch { /* 창이 없는 곳 */ }

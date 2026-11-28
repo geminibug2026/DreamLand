@@ -15,7 +15,7 @@ import { Live, cdHours, inQuietHours, mo, newLater, quietLeft } from '../lib/liv
 import { MOTIVE_ORDER, STATUS, cooldownLeft, pickMotive, planAuto, replyDelay, scheduleOf, wakeIn } from '../lib/f-schedule';
 import { X, runFilters, stripMarks, takeMarks } from '../lib/hooks';
 import { Assets } from '../lib/assets';
-import { Memory, Auditor } from '../lib/memory';
+import { Memory, Auditor } from '../lib/memlite';
 import { Illust, translateText } from '../lib/illust';
 import { Clock } from '../lib/clock';
 import { render, renderKept } from '../lib/format';

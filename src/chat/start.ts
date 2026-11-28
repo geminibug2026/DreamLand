@@ -5,7 +5,6 @@ import { menu } from '../ui';
 import { go } from '../lib/router';
 import type { Chat } from '../lib/types';
 import { t } from '../i18n';
-import { askSetup } from './setup';
 
 /** 새 대화: 어떤 모드로 시작할지 고르기 */
 export function startMenu(anchor: Element, charIds: string[]) {
@@ -22,7 +21,7 @@ export async function startChat(charIds: string[], { open = true, mode, temp = f
   const chars = charIds.map(id => S.get('chars', id)).filter(c => !!c);
   if (!chars.length) return null;
   const chat = newChat({ charIds: chars.map(c => c.id), mode: mode || S.settings.defaultMode || 'rp', ...(temp ? { temp: true, name: t('chat.start.temp') } : {}) });
-  if (setup && !(await askSetup(chat))) return null;   // 고르는 창을 닫으면 방을 만들지 않는다 (첫 인사말도 고른 값으로 풀리게 먼저 묻는다)
+  if (setup && !(await (await import('./setup')).askSetup(chat))) return null;   // 고르는 창 코드는 이때 받는다 (켤 때 싣지 않게)   // 고르는 창을 닫으면 방을 만들지 않는다 (첫 인사말도 고른 값으로 풀리게 먼저 묻는다)
   const msgs = [];
   const persona = S.persona(chat);
   const first = chars[0];

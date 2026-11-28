@@ -9,14 +9,16 @@ import { go } from '../lib/router';
 import { qrActive, qrInline, qrSave, qrStore, qrTrayClose, qrTransfer, type QrItem, type QrSet } from '../lib/qr-data';
 import type { Chat } from '../lib/types';
 import { t } from '../i18n';
-import { qrContextMenu, runItem } from './host';
+// 스크립트 실행기(STscript 명령 전부 — 수백 KB)는 처음 누를 때 받는다 (줄을 그리는 데는 필요 없다)
+const host = () => import('./host');
 
 const visible = (s: QrSet) => s.items.filter(i => !i.hidden);
 let lastMenu = 0;
 
 /** 버튼 메뉴 (줄 · 서랍 · 관리 화면 공용) */
-export function qrItemMenu(el: Element, it: QrItem, set: QrSet, run?: (fn: () => Promise<unknown>) => void) {
+export async function qrItemMenu(el: Element, it: QrItem, set: QrSet, run?: (fn: () => Promise<unknown>) => void) {
   if (Date.now() - lastMenu < 600) return; lastMenu = Date.now();
+  const { qrContextMenu } = await host();
   const others = qrStore().sets.filter(s => s !== set);
   const pickSet = (copy: boolean) => menu(el, others.length ? others.map(s => ({ label: s.name, ic: 'folder', hint: String(s.items.length), onclick: () => { qrTransfer([it], s, copy); } })) : [{ label: t('qr.ux.noOtherSet'), onclick: () => { } }]);
   const items: MenuItem[] = [
@@ -47,7 +49,7 @@ export function QrBar({ chat }: { chat: Chat }) {
   const btn = (i: QrItem, s: QrSet, cls: string, after?: () => void): ReactNode => <button key={i.id} type="button"
     className={cls + (busy === i.id ? ' busy' : '') + (hasCtx(i) ? ' has-ctx' : '') + (i.pinned ? ' pinned' : '')} title={i.title || i.text.slice(0, 200)}
     disabled={!!busy && busy !== i.id}
-    onClick={() => { if (hold.current.fired) { hold.current.fired = false; return; } void press(i.id, () => runItem(i, { set: s })); after?.(); }}
+    onClick={() => { if (hold.current.fired) { hold.current.fired = false; return; } void press(i.id, () => host().then(h => h.runItem(i, { set: s }))); after?.(); }}
     onContextMenu={(e: MouseEvent<HTMLButtonElement>) => { e.preventDefault(); qrItemMenu(e.currentTarget, i, s, fn => void press(i.id, fn)); }}
     onPointerDown={(e: PointerEvent<HTMLButtonElement>) => { hold.current.fired = false; if (e.pointerType !== 'touch') return; const el = e.currentTarget; clearTimeout(hold.current.timer); hold.current.timer = window.setTimeout(() => { hold.current.fired = true; qrItemMenu(el, i, s, fn => void press(i.id, fn)); }, 500); }}
     onPointerUp={() => clearTimeout(hold.current.timer)} onPointerLeave={() => clearTimeout(hold.current.timer)} onPointerCancel={() => clearTimeout(hold.current.timer)}

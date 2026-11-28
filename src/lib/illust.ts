@@ -3,7 +3,7 @@
 import { S, DB, uid, now, msgText, emit, on, bytesToDataURL, shrinkImage } from './core';
 import { quickCall, streamChat, splitThink, PROVIDERS } from './engine';
 import { unzip } from './assets';
-import { parseLoose } from './memory';
+import { parseLoose } from '../memoria/loose';
 import * as SB from '../scenebook/prompts';
 import { orientation, sizeFor, LOOKS, withLook, parsePlanText, cameraIssue, cameraClashes, isCountTag, splitTags, tagKey, tidyTags } from '../scenebook/framing';
 import { compilePage, cutMode, pageFormat, pageRules, pageSize, placementOf, readPage, sceneLimit, type Page } from '../scenebook/comic';

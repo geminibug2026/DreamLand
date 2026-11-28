@@ -20,7 +20,11 @@ on<{ msg?: Msg } | undefined>('message:sent', x => {
   catch (e) { console.warn('[장기기억]', e); }
 });
 // 대화를 열면 저장된 턴 기록을 그 대화의 메시지와 맞춘다 (옛 해시 옮기기 · 요약 복구 · 이름 접기 포함). 설정 세트는 화면 쪽(memoria-settings)이 같은 이벤트에서 갈아 끼운다
-on<ChatM | null | undefined>('chat:open', async chat => {
+// 엔진을 늦게 받으면(켤 때 싣지 않는다 — src/features/memoria.tsx) 이미 지나간 첫 대화 열기를 받은 뒤에 한 번 따라 한다 (catchUpOpen)
+let openSeen: ChatM | null = null;
+export const catchUpOpen = (chat: ChatM | null | undefined) => { if (chat && chat !== openSeen) void syncOpen(chat); };
+on<ChatM | null | undefined>('chat:open', chat => { openSeen = chat || null; void syncOpen(chat); });
+async function syncOpen(chat: ChatM | null | undefined) {
   try {
     for (const t of updateTimers.values()) clearTimeout(t); updateTimers.clear(); G.lastQuietPrompt = null;
     if (!chat?.id) return;
@@ -32,7 +36,7 @@ on<ChatM | null | undefined>('chat:open', async chat => {
     // 이 대화의 설정 세트로 갈아 끼우면 아래 'settings' 에서 한 번 더 맞춘다
     if (Memory.syncHidden(chat, msgs)) { await S.saveMsgs(chat, msgs); emit('memory:msgs', chat); }
   } catch (e: any) { console.warn('[장기기억]', e); Memory.logActivity('error', tr('memoria.engine.log.eventError', { why: e?.message || e })); }
-});
+}
 // 장기기억 · 자동 숨김을 켜고 끄거나 숨김 단계를 바꾸면 지금 대화에 바로 맞춘다 (끄면 숨겨 둔 원문을 되돌린다 — 끈 뒤에도 숨은 채면 모델이 이야기를 잃는다)
 let openChat = '', hideSig = '';
 const hideSigOf = () => { const c = Memory.cfg(); return [c.enabled, c.autoHide, c.preserveRecent, c.keepTurns, c.hideUnit].join('|'); };

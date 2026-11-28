@@ -6,11 +6,13 @@ import { dayKey } from '../../lib/f-keepsake';
 import { daysTogether } from '../../lib/together';
 import { go } from '../../lib/router';
 import { startMenu } from '../../chat/start';
-import { charSheet } from '../../editors';
 import { t } from '../../i18n';
 import { ArchEmpty } from '../art';
 import { DAY, hash, lastUse, seeded } from '../data';
 import { None, Port } from '../parts';
+
+// 캐릭터 시트는 누를 때 코드를 받는다 (편집기 묶음을 켤 때 싣지 않게)
+const charSheet = (c: Char) => void import('../../editors').then(m => m.charSheet(c));
 
 /** 오늘의 한 명과, 마지막으로 만난 지 며칠인지 (만난 적 없으면 -1) */
 export function pickBond(now = Date.now()): { c: Char; gap: number } | null {

@@ -3,8 +3,6 @@
 import { useEffect, useReducer } from 'react';
 import { Btn, mountInto } from '../kit';
 import { toast } from '../ui';
-import { openDiary } from '../diary/Book';
-import { bindDialog, promiseDialog } from '../diary/dialogs';
 import { A, Promises, afterReply, cleanText, onChatOpen, promptPieces, seed, syncChat, syncLive } from '../diary/logic';
 import { Glyph, MoonMini } from '../diary/parts';
 import type { DChat, Msg } from '../diary/types';
@@ -15,6 +13,12 @@ import * as core from '../lib/core';
 import * as K from '../lib/f-keepsake';
 import { t as tr, tn, getLang, fmtDate } from '../i18n';
 import { cssHref } from '../lib/cssv';
+
+// 책 · 창(약속 · 한 권으로 묶기)은 처음 열 때 코드를 받는다 (켤 때 싣지 않게). 대화 화면에 꽂는 약속 · 기념품 처리는 위에서 그대로 싣는다
+type Dlg = typeof import('../diary/dialogs');
+const openDiary = (...a: Parameters<typeof import('../diary/Book').openDiary>) => import('../diary/Book').then(m => m.openDiary(...a));
+const promiseDialog = (...a: Parameters<Dlg['promiseDialog']>) => import('../diary/dialogs').then(m => m.promiseDialog(...a));
+const bindDialog = (...a: Parameters<Dlg['bindDialog']>) => import('../diary/dialogs').then(m => m.bindDialog(...a));
 
 const OWNER = 'almanac';
 const now = () => core.now();
