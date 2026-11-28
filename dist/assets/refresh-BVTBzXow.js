@@ -1,0 +1,1 @@
+import{Yb as e,qb as t,tS as n}from"./boot-DwKJEn_L.js";var r=e=>e instanceof Error?e.message:String(e),i=()=>{e.page===`home`?n(`chars`,null):t()};export{i as n,r as t};

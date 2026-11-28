@@ -62,7 +62,7 @@ function Settings({ first, chat, close }: { first: Tab; chat?: Room; close: () =
         fold(t('chat.live.auto.cdFold'), [...cdDefs, { el: <small className="hint">{t('chat.live.auto.cdHint')}</small> }]),
         { section: t('chat.live.auto.secLater') }, { k: 'modes.later', label: t('chat.live.auto.later'), type: 'check' }, { k: 'modes.laterMax', label: t('chat.live.auto.laterMax'), type: 'num', min: 1, max: 10, half: true },
         { k: 'modes.away', label: t('chat.live.auto.away'), type: 'check' }, { k: 'modes.awayHours', label: t('chat.live.auto.awayHours'), type: 'num', min: 1, half: true },
-        { section: t('chat.live.auto.secCost') }, { k: 'modes.autoConn', label: t('chat.live.auto.conn'), type: 'select', opts: conns, half: true, hint: t('chat.live.auto.connHint') }, { k: 'modes.autoTokens', label: t('chat.live.auto.tokens'), type: 'num', min: 0, half: true, hint: t('chat.live.auto.tokensHint') },
+        { section: t('chat.live.auto.secCost') }, { k: 'modes.autoConn', label: t('chat.live.auto.conn'), type: 'select', opts: conns, half: true, hint: t('chat.live.auto.connHint') },
         { k: 'modes.notify', label: t('chat.live.auto.notify'), type: 'check' },
         fold(t('chat.live.editPrompts'), prompts('auto'))])}</>,
     sched: () => <><p className="hint">{t('chat.live.sched.hint')}</p>

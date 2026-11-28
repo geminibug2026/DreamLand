@@ -1,1 +1,0 @@
-export{t as applyChange,n as current,r as getPath,i as keepUndo,a as linkUp,o as setPath,s as targetOf,c as touchedSince,l as undoChange,u as undoList}from"./changes-DU7V5jJR.js";

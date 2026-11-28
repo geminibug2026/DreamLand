@@ -146,7 +146,7 @@ const SETTINGS: Record<string, 'b' | 's' | [number, number] | string[]> = {
   'illust.auto': 'b', 'illust.mode': ['plan', 'call'], 'illust.every': [1, 20], 'illust.maxScenes': [1, 6], 'illust.pageFormat': ['single', 'cuts', 'manga', 'comic', 'webtoon'], 'illust.panelCount': [0, 4], 'illust.cutLayout': ['story', 'stack'], 'illust.speechBubbles': 'b', 'illust.imageTools': ['tap', 'always'],
   'mvu.mode': ['inline', 'extra'],
   ...MEM_SETTINGS,
-  'modes.choices': 'b', 'modes.choiceCount': [2, 5], 'modes.stagger': 'b', 'modes.together': 'b', 'modes.scenes': 'b', 'modes.presenceDelay': 'b', 'modes.talkTokens': [100, 4000],
+  'modes.choices': 'b', 'modes.choiceCount': [2, 5], 'modes.stagger': 'b', 'modes.together': 'b', 'modes.scenes': 'b', 'modes.presenceDelay': 'b',
 };
 /** 정규식의 바꿀 글(replace)에 든 HTML 을 살핀다: 화면(```html 로 감싼 한 장의 문서)의 스크립트 문법, 인라인 HTML 에서 지워지는 것, 테마를 따르는지.
  *  errors 가 있으면 제안을 거절한다 (모델이 읽고 고친다). notes 는 결과에 함께 돌려준다 */

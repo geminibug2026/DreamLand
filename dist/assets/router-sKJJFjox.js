@@ -1,0 +1,1 @@
+export{Ub as backFirst,Wb as beforeGo,Gb as go,Kb as pageNames,qb as refresh,Jb as registerPage,Yb as route}from"./boot-DwKJEn_L.js";

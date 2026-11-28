@@ -182,9 +182,9 @@ export interface Conn {
 // ── 설정 ── (defaultSettings 의 꼴. 하위 묶음은 기능이 칸을 더하니 열어 둔다)
 /** 대화 모드 설정 (settings.modes) */
 export interface Modes {
-  auto?: boolean; autoConn?: string; autoDaily?: number; autoStreak?: number; autoMinutes?: number; autoBackoff?: number; autoHidden?: boolean; autoTokens?: number;
+  auto?: boolean; autoConn?: string; autoDaily?: number; autoStreak?: number; autoMinutes?: number; autoBackoff?: number; autoHidden?: boolean;
   quietFrom?: string; quietTo?: string; later?: boolean; laterMax?: number; away?: boolean; awayHours?: number; readReact?: boolean;
-  stagger?: boolean; talkTokens?: number; scenes?: boolean; sceneStart?: boolean; userActivity?: string; sched?: boolean; schedPrompt?: string;
+  stagger?: boolean; scenes?: boolean; sceneStart?: boolean; userActivity?: string; sched?: boolean; schedPrompt?: string;
   [k: string]: unknown;
 }
 type Open = Record<string, unknown>;

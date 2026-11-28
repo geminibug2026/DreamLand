@@ -894,8 +894,9 @@ export async function generate(type: GenType = 'normal', opt: GenOpt = {}): Prom
   }
   const t0 = now(), impersonateBase = ui.input?.value || ''; let cutWhy = '';   // 답변이 끝까지 오지 못한 까닭: 'error' 연결이 끊김 · 'stop' 멈춤 · 'length' 출력 한도 ('' = 다 왔다)
   try {
-    const talk = modeOf(chat) === 'talk' && !inScene && type !== 'impersonate';   // 대화 모드는 짧게 주고받는다
-    const res = await streamReply(conn, { ...preset.params, ...(talk ? { maxTokens: Math.min(preset.params.maxTokens || 4096, (opt.proactive && +(S.settings.modes.autoTokens || 0)) || S.settings.modes.talkTokens || 400) } : {}), stop: [...(preset.params.stop || []), ...(S.settings.format?.stopStrings || [])], names: { char: speaker.name, user: persona.name, others: chars.filter(c => c.id !== speaker.id).map(c => c.name) } }, built.messages, {
+    const talk = modeOf(chat) === 'talk' && !inScene && type !== 'impersonate';   // 대화 모드(장면 밖): 길이에 걸려 끊겨도 '잘림' 표시를 달지 않는다
+    // 대화 모드도 프리셋의 최대 길이를 그대로 쓴다: 따로 작게(400) 묶었더니 생각하는 모델이 생각만 하다 끊겨 답이 비었다
+    const res = await streamReply(conn, { ...preset.params, stop: [...(preset.params.stop || []), ...(S.settings.format?.stopStrings || [])], names: { char: speaker.name, user: persona.name, others: chars.filter(c => c.id !== speaker.id).map(c => c.name) } }, built.messages, {
       signal: abort.signal, label: `${type === 'normal' ? (opt.proactive ? 'reply (proactive)' : opt.chime ? 'reply (chime)' : 'reply') : type} · ${speaker.name}`,
       onText: d => { acc += d; if (target && sw) { const sp = E.splitThink(base + acc); sw.text = sp.text; if (sp.think && !apiThink) sw.reasoning = sp.think; schedule(); } else if (ui.input && shown()) { ui.input.value = impersonateBase + acc; ui.input.dispatchEvent(new Event('input')); } },
       onThink: d => { if (target && sw) { apiThink = true; sw.reasoning = (sw.reasoning || '') + d; schedule(); } },
@@ -924,7 +925,7 @@ export async function generate(type: GenType = 'normal', opt: GenOpt = {}): Prom
       const talked = built.talk ? E.parseTalk(plan.text) : null;
       const final = E.postFormat(E.applyRegex(talked ? talked.text : plan.text, { who: 'ai', target: 'store', charId: target.charId, ctx: built.ctx }));
       if (final && plan.scenes.length && S.settings.illust.auto && !noScene(chat, target)) for (const sc of plan.scenes) drawScene(target, sc, { chat, msgs });
-      if (!final && !sw.reasoning) {
+      if (!final && (!sw.reasoning || cutWhy === 'error')) {   // 글이 없으면 걷는다 (생각만 하다 오류로 끝난 것도 — 빈 답이 기록에 남아 다음 답을 흐리지 않게)
         if (type === 'normal') { const i = msgs.indexOf(target); if (i >= 0) msgs.splice(i, 1); }
         else if (type === 'regen') { target.swipes.pop(); target.sw = Math.max(0, target.swipes.length - 1); if (cur.chat === chat) rewindState(); else Live.rewind(chat, msgs); }
         if (cur.chat === chat) drawMsgs({ keep: true });

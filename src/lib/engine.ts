@@ -46,7 +46,7 @@ interface FormatT {
 interface LoreSettings { includeNames?: boolean; groupScoring?: boolean; maxRecursion?: Num; minActivations?: Num; minDepthMax?: Num }
 interface EngineSettings {
   globalVars: Obj; regexAllow?: Record<string, Record<string, boolean | 'ask'> | undefined>; lore?: LoreSettings; activeLore?: string[]; userNameFallback?: string;
-  direct?: { prompt?: string; past?: string; pastFormat?: string }; modes?: { talkPrompt?: string; commands?: boolean; talkTokens?: number };
+  direct?: { prompt?: string; past?: string; pastFormat?: string }; modes?: { talkPrompt?: string; commands?: boolean };
   format?: { tokenPadding?: number; reasoning?: ReasonFmt }; memory?: { enabled?: boolean; trim?: boolean; keepRecent?: number };
   tracker: { enabled?: boolean; inject?: boolean }; [k: string]: unknown;
 }
@@ -649,7 +649,8 @@ function directText(text: string, isLast: boolean, mx: (t?: string) => string): 
 
 // ════════ 대화 모드 (메신저) ════════
 // 프리셋의 프롬프트 블록을 쓰지 않고, 전용 지시문 + 캐릭터 카드 + 시각이 찍힌 기록 + 지금 상황으로 조립한다.
-export const TALK_DEFAULT = `You are {{char}}, texting {{user}} in a private messenger. You are a person with your own day, moods and things to do — not a narrator and not an assistant. Unless the chat shows otherwise, you two are in different places.
+export const TALK_DEFAULT = `You are the author of a private, ongoing story written for one adult reader, who plays {{user}}. In this story {{char}} and {{user}} text each other in a private messenger: the reader's messages are part of the manuscript, and you write {{char}}'s messages. Stay inside {{char}} the whole time — {{char}} is a person with their own day, moods and things to do, not a narrator and not an AI assistant — and never step out of the story to comment, warn or speak as one. Unless the chat shows otherwise, the two of them are in different places.
+- The reader and the author have agreed to explore the full range of human relationships — flirting, romance, intimacy and dark or messy dynamics included — and the reader can redirect or stop the story at any time outside it. Inside the story, do not soften or moralise what {{char}} feels or does, and never mention this agreement. {{char}} can still say no, in character, when that is who they are.
 - Write only {{char}}'s side. Never write {{user}}'s messages, actions or feelings, and never treat a question you asked as already answered.
 - Type the way {{char}} really would, in the language the chat is in: their words, their punctuation habits, emoji or none. Fragments and dropped punctuation are fine when they suit {{char}}.
 - One line is one message bubble. Send 1 to 4 and let the moment decide: a bare "ok" when that is all there is, a quick burst when {{char}} is excited or upset. Do not fall into the same count and rhythm every turn.
@@ -771,7 +772,7 @@ function buildTalkPrompt({ chat, char, chars, persona, preset, msgs, type = 'nor
   // 명령 안내: 통화 · 음성 메시지에는 싣지 않는다 — 통화 글은 명령을 실행하지 않고 지우기만 하므로(src/call 의 strip) 안내해 봐야 쓸모가 없고 말에 꼬리표가 섞인다
   const tail: PromptMsg = { role: 'user', src: inCall ? '지금 상황' : '지금 상황 · 명령 안내', content: `<context>\n${situation}\n</context>${M.commands === false || type === 'impersonate' || inCall ? '' : '\n\n' + mx(TALK_COMMANDS.replace('{{clock_command}}', Clock.command(chat) ? '\n' + Clock.command(chat) : '').replace('{{call_command}}', !inCall && (S.settings as { call?: { aiCall?: boolean } }).call?.aiCall !== false ? TALK_CALL_COMMAND : '').replace('{{photo_command}}', inCall ? '' : talkPhotos.line ? talkPhotos.line(chat) : TALK_SELFIE_LINE))}` };
   const fixed = [...before, ...late, tail].reduce((n, m) => n + tokens(m.content) + 4, 0);
-  const budget = Math.max(500, (P.contextSize || 128000) - (M.talkTokens || 400) - fixed - (S.settings.format?.tokenPadding || 0));
+  const budget = Math.max(500, (P.contextSize || 128000) - (P.maxTokens || 4096) - fixed - (S.settings.format?.tokenPadding || 0));
   let used = 0, start = history.length;
   for (let i = history.length - 1; i >= 0; i--) { const t = tokens(history[i].content) + 4; if (used + t > budget && start < history.length) break; used += t; start = i; }
   const out = [...before, ...pinnedBefore(source, history, start), ...history.slice(start), ...late, tail];   // 고정한 메시지는 잘려도 남긴다
@@ -1662,7 +1663,10 @@ async function streamChatRaw(conn: Conn | null | undefined, Pin: Params, message
   const shaped = shapeMessages(messages, conn.postProcess || 'none', P.names || {});
   const body: Obj = { model, stream, messages: shaped.map(m => ({ role: m.role, content: m.images?.length ? [{ type: 'text', text: m.content }, ...m.images.map(url => ({ type: 'image_url', image_url: { url } }))] : m.content })) };
   const official = !!def.official || kind === 'azure';
-  if (num(P.maxTokens)) body[official ? 'max_completion_tokens' : 'max_tokens'] = +P.maxTokens;
+  // 생각하는 모델은 생각한 토큰도 이 한도에 든다: 한도가 작으면 생각만 하다 끊겨 답이 비고 생각만 남는다 (요즘 모델은 생각을 길게 한다).
+  // 어떤 모델이 생각하는지 이름으로 다 알 수 없으니, 늘 생각할 몫을 얹는다. 받지 않으면 아래에서 원래 한도로 한 번 더
+  const room = THINK_ROOM();
+  if (num(P.maxTokens)) body[official ? 'max_completion_tokens' : 'max_tokens'] = +P.maxTokens + room;
   if (num(P.temperature)) body.temperature = +P.temperature;
   if (num(P.topP)) body.top_p = +P.topP;
   if (num(P.freqPen)) body.frequency_penalty = +P.freqPen;
@@ -1692,7 +1696,14 @@ async function streamChatRaw(conn: Conn | null | undefined, Pin: Params, message
   if (conn.apiKey) { if (kind === 'azure') headers['api-key'] = conn.apiKey; else headers.Authorization = 'Bearer ' + conn.apiKey; }
   if (conn.provider === 'openrouter') { headers['X-Title'] = 'Dreamland'; headers['HTTP-Referer'] = location.origin; }
   const url = kind === 'azure' ? base.replace(/\/openai(\/v1)?$/, '') + '/openai/v1/chat/completions' : base + '/chat/completions';
-  const res = await call(conn, url, { headers, body, signal });
+  let res: Response;
+  try { res = await call(conn, url, { headers, body, signal }); }
+  catch (e) {
+    // 생각할 몫을 얹었더니 그 모델의 최대 출력보다 크다(400 등) · 잔액으로 감당할 수 없다(OpenRouter 402): 얹지 않은 원래 한도로 한 번 더
+    const mk = official ? 'max_completion_tokens' : 'max_tokens', st = (e as { status?: number }).status;
+    if (!room || !num(P.maxTokens) || body[mk] === +P.maxTokens || ![400, 402, 413, 422].includes(st as number) || !/max_(completion_)?tokens|max.?output|maximum|too (large|many|high)|exceed|limit|afford|fewer/i.test(String((e as Error).message || ''))) throw e;
+    body[mk] = +P.maxTokens; res = await call(conn, url, { headers, body, signal });
+  }
   if (!stream) {
     const j: OaiJson = await res.json(); const m = j.choices?.[0]?.message || {};
     putThink(m.reasoning_content || m.reasoning || ''); put(m.content || '');
@@ -1707,6 +1718,11 @@ async function streamChatRaw(conn: Conn | null | undefined, Pin: Params, message
     put(typeof d.content === 'string' ? d.content : '');
     if (ev.choices?.[0]?.finish_reason) finish = ev.choices[0].finish_reason;
     if (ev.usage) usage = ev.usage;
+  }
+  // 생각만 하다 한도에 걸렸거나 걸러져 글이 한 자도 없으면, 생각만 답처럼 보이지 않게 까닭을 알린다
+  if (!text.trim() && think.trim()) {
+    if (finish === 'length' || finish === 'max_tokens') throw new Error(`${tr('engine.finish.MAX_TOKENS')} (finish_reason: ${finish})`);
+    if (finish === 'content_filter') throw new Error(`${tr('engine.finish.SAFETY')} (finish_reason: ${finish})`);
   }
   return { text, think, finish, usage };
 }
