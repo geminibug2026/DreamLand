@@ -335,7 +335,7 @@ const promptFn = ({ chat, char, chars = [], ctx, type, msgs = [], call = false }
   const M = SS().settings.modes || {}, T = SS().settings.tracker || {}, out: Piece[] = [];
   const mx = (t: string) => String(t).replace(/\{\{char\}\}/g, ctx?.char || 'the character').replace(/\{\{user\}\}/g, ctx?.user || 'the user');
   // 장면 안내는 대화 모드에서 연 장면에만 (RP 로 바꿔 보는 동안에는 싣지 않는다). 통화 중에는 장면을 열어 두었어도 싣지 않는다 — 통화는 말만 하는 자리다
-  const talk = chat.mode === 'talk', scene = chat.scene?.on && (talk || chat.sceneLive) && !call;
+  const talk = chat.mode === 'talk', sceneOn = !!chat.scene?.on && (talk || !!chat.sceneLive), scene = sceneOn && !call;
   if (type === 'impersonate') return out;
   if (scene) {
     // 장면(만나서 함께 있는 동안)은 소설처럼 쓰므로 RP 기본 프리셋과 같은 전개 · 정사 완급 · 성인 · 비순화 지침을 함께 싣는다 (src/lib/default-prompts.ts)
@@ -344,7 +344,7 @@ const promptFn = ({ chat, char, chars = [], ctx, type, msgs = [], call = false }
     const lastSaid = [...msgs].reverse().find(m => !m.hidden && (m.role === 'user' || m.role === 'assistant'));
     if (type === 'normal' && lastSaid?.role === 'assistant') out.push({ where: 'end', src: '장면 잇기', content: mx(SCENE_GO_ON) });
   }
-  else if (talk) {
+  else if (talk && !sceneOn) {   // 장면이 열린 채 건 통화: 일정 · 상태 대신 장면이 지금이다 (통화 쪽 조각이 장면을 알려 준다 — src/call)
     // 오늘 일정과 서로의 상태
     const lines: string[] = [], sched = scheduleOf(char), date = Clock.now(chat);
     if (sched) {

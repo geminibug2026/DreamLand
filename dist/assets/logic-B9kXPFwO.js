@@ -1,0 +1,1 @@
+export{E as cfg,N as translate}from"./boot-Hv7GcC2z.js";

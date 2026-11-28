@@ -1,1 +1,0 @@
-export{Ds as openInsights}from"./boot-D5lk4g1C.js";

@@ -82,9 +82,11 @@ function begin(chat: Chat, dir: Dir, reason = '', who?: Char[]): Session | null 
   const chars = (who?.length ? who : [charOf(chat)]).filter((c): c is Char => !!c).slice(0, MAX_PARTY), ch = chars[0]; if (!ch) { toast(tt('call.err.noChar'), 'err'); return null; }
   if (!callConn(chat)) { toast(tt('call.err.noConn'), 'err'); return null; }
   const p = Live.presence(chat, ch);
-  S0 = { chat, msgs: cur.chat === chat ? cur.msgs : [], char: ch, chars, absent: [], dir, phase: dir === 'in' ? 'ringing' : 'dialing', ringAt: now(), startedAt: 0, endedAt: 0, lines: [], status: p.status, activity: p.activity,
+  // 그 방을 열어 두지 않았어도 기록을 싣는다 (비어 있으면 맥락 없이 엉뚱한 말을 한다): 들고 있는 것이 없으면 받는 동안 읽어 온다
+  S0 = { chat, msgs: cur.chat === chat ? cur.msgs : (S.msgsCached(chat.id) || []), char: ch, chars, absent: [], dir, phase: dir === 'in' ? 'ringing' : 'dialing', ringAt: now(), startedAt: 0, endedAt: 0, lines: [], status: p.status, activity: p.activity,
     reason, rec: cfg().rec, muted: false, speaker: TTS.enabled(), hold: false, keypad: false, talking: false, calls: 0, amb: '' };
   ambKind = '';
+  if (!S0.msgs.length) { const s = S0; void S.msgs(chat.id).then(l => { if (S0 === s && !s.msgs.length) s.msgs = l; }).catch(() => { }); }
   return S0;
 }
 
@@ -202,9 +204,15 @@ export const inCall = (chat?: unknown) => !!active && (!chat || active.chat === 
 export function promptPieces(chat: Chat): PromptPiece[] {
   const c = chat as CallChat;
   if (active && active.chat === chat && S0) {
-    const s = S0, fill = (t: string) => t.replace(/\{\{status\}\}/g, s.activity ? `${s.status}, ${s.activity}` : s.status).replace(/\{\{reason\}\}/g, s.reason || 'you just wanted to hear their voice');
+    // 장면(만나서 함께 있는 동안)이 열려 있으면 지금 상황은 일정 · 상태가 아니라 그 장면이다
+    const sc = (chat as { scene?: { on?: boolean; title?: string; place?: string } }).scene, scOn = !!sc?.on;
+    const s = S0, fill = (t: string) => t.replace(/\{\{status\}\}/g, scOn ? `still in the scene "${sc!.title || 'untitled'}"${sc!.place ? ' at ' + sc!.place : ''} — as the prose above shows` : s.activity ? `${s.status}, ${s.activity}` : s.status).replace(/\{\{reason\}\}/g, s.reason || 'you just wanted to hear their voice');
     // 통화를 여는 말에는 지난 통화에서 남은 일(거절 · 부재중 · 끊김)도 함께 알려 준다
     const parts = [active.kind === 'voicemail' ? '' : prompt('style'), active.kind === 'open' ? prompt(s.dir === 'in' ? 'incoming' : 'pickup') : active.kind === 'voicemail' ? prompt('voicemail') : '', active.kind === 'open' && c.callPending ? pendText(c.callPending) : ''].filter(Boolean).map(fill);
+    // 장면과 이어지게: 열린 장면 · 방금 끝난 장면은 일정보다 새로운 일이다 (통화가 앞 장면을 모르는 듯 엉뚱한 말을 하지 않게)
+    const lastCurtain = [...s.msgs].reverse().find(m => m.curtain)?.curtain;
+    if (scOn) parts.push(`A scene was going on when this call started: "${sc!.title || 'untitled'}"${sc!.place ? ' at ' + sc!.place : ''}. The prose after "Scene begins" above is what has just happened between you and {{user}}, in person. This call happens now, right after it: keep where you are, what you were doing, what was said and how things were left exactly consistent with that scene, not with any schedule.`);
+    else if (lastCurtain?.kind === 'close') parts.push('The scene you two spent together in person (between "Scene begins" and "Scene ends" above) is your most recent shared past — more recent than any schedule. Remember what happened in it and how it ended, and talk from there.');
     // 단체 통화 · 중간에 들어온 사람 (프롬프트 설정과 별개로 덧붙인다)
     const me = active.ch, others = s.chars.filter(c => c !== me).map(c => c.name);
     if (others.length) parts.push(`This is a group call. On the line right now: ${[me.name, ...others].join(', ')} and {{user}}. You are ${me.name}: say only ${me.name}'s own next spoken turn, keep it short, react to what the others just said, and never speak for anyone else.`);

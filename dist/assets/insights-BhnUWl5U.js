@@ -1,0 +1,1 @@
+export{Ds as openInsights}from"./boot-Hv7GcC2z.js";
