@@ -1,1 +1,0 @@
-export{E as cfg,N as translate}from"./boot-CJUJkz1m.js";

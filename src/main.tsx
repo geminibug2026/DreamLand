@@ -59,7 +59,7 @@ await start({
   palette: openPalette,
   pages: async () => {
     for (const f of feats) try { void Promise.resolve(f.prefetch?.()).catch(() => { }); } catch { /* setup 에서 다시 읽는다 */ }
-    for (const f of feats) try { await f.setup(); } catch (e) { console.error('[기능]', f.name, e); toast(t('shell.featureFail', { name: f.name }), 'err'); }
+    for (const f of feats) try { const t0 = performance.now(); await f.setup(); const ms = performance.now() - t0; if (ms > 2) performance.measure('dl:f:' + f.name, { start: t0, duration: ms }); } catch (e) { console.error('[기능]', f.name, e); toast(t('shell.featureFail', { name: f.name }), 'err'); }
     for (const { name, Component } of eager) registerPage(name, (root, arg) => mount(root, arg, Component));
     for (const [file, load] of Object.entries(lazyPages)) {
       const name = pageName(file); let got: ComponentType<{ arg?: unknown }> | null = null;

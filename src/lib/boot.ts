@@ -1,6 +1,7 @@
 // ── Dreamland boot: 시작 절차 · 내비게이션 목록 · 빠른 이동 단축키 ── (옛 js/boot.js 의 화면 밖 부분)
 // start(shell) 로 시작한다. 옆 내비 · 빠른 이동 · 화면 등록은 React 판(src/Shell.tsx · src/main.tsx)이 shell 로 건넨다
 // 기능은 src/features/*.tsx 가 shell.pages 안에서 등록한다
+import { watchBootSnap } from './bootsnap';
 import { S, h, on, Vault, Secrets, debounce, isNetFail, hasStoredSettings } from './core';
 import { PROVIDERS } from './engine';
 import { go, route } from './router';
@@ -42,11 +43,12 @@ addEventListener('unhandledrejection', e => {
   toast(msg, isNetFail(r) ? '' : 'err');
 });
 
+const pm = (n: string) => { try { performance.mark('dl:' + n); } catch { /* 없는 곳 */ } };   // 켜는 단계마다 시각 (개발자 도구 · 시험에서 어디가 느린지 본다)
 export async function start(opts: Shell = {}) {
   shell = opts;
   try {
-    await shell.before?.();   // 비어 있는 브라우저면 서버 자료 폴더의 자료를 먼저 가져온다 (src/datafolder/hydrate.ts)
-    await S.load();
+    pm('start'); await shell.before?.(); pm('before');   // 비어 있는 브라우저면 서버 자료 폴더의 자료를 먼저 가져온다 (src/datafolder/hydrate.ts)
+    await S.load(); pm('load');
     shell.loaded?.();
     // 프리셋의 옛 '요약 메모리' 칸은 이제 장기기억이 들어가는 자리다
     for (const p of S.presets || []) { let ch = false; for (const b of p.blocks || []) if (b.kind === 'summary' && (b.name === '요약 메모리' || b.content === '[Story so far]\n{{slot}}')) { b.name = '장기기억 자리'; if (b.content === '[Story so far]\n{{slot}}') b.content = '{{slot}}'; ch = true; } if (ch) await S.save('presets', p, true); }
@@ -54,13 +56,13 @@ export async function start(opts: Shell = {}) {
     if (!S.settings.migr?.rpNovel) { const patch = { rpBubbles: false, migr: { ...(S.settings.migr || {}), rpNovel: 1 } }; if (hasStoredSettings()) S.set(patch); else Object.assign(S.settings, patch); }   // 비운 브라우저는 저장하지 않는다 (서버의 설정을 덮지 않게)
     applyTheme(); initFx();
     on<Record<string, unknown>>('settings', p => { if ('motion' in p || 'theme' in p) { applyTheme(); buildRail(); } });
-    buildRail();
+    buildRail(); pm('rail');
     on('ext:changed', buildRail);
     onLang(() => { buildRail(); go(route.page, route.arg, true); });   // 언어를 바꾸면 틀과 지금 화면을 새 글자로 다시 그린다
     on('route', page => document.querySelectorAll<HTMLElement>('#rail [data-page]').forEach(b => b.classList.toggle('on', b.dataset.page === page)));
-    await shell.pages?.();
+    await shell.pages?.(); pm('pages');
     const last = S.settings.lastPage;
-    go(S.chars.length && last && !String(last).startsWith('ext-') ? last : 'home', last === 'chat' ? S.settings.lastChat : undefined);
+    go(S.chars.length && last && !String(last).startsWith('ext-') ? last : 'home', last === 'chat' ? S.settings.lastChat : undefined); pm('go'); watchBootSnap();
     // 키 보호: 서버가 있으면 키를 서버 파일로 옮기고 브라우저에는 꼬리표만 남긴다
     const baseOf = (c: { provider: string }) => (PROVIDERS as Record<string, { base?: string } | undefined>)[c.provider]?.base || '';
     const sweep = debounce(async () => { try { const n = await Secrets.sweep(baseOf); if (n) { toast(tn('boot.sweep', n), 'ok'); if (['conns', 'settings', 'studio'].includes(route.page)) go(route.page, route.arg); } } catch (e) { console.warn('키 보관', e); } }, 600);

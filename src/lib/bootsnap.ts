@@ -1,0 +1,73 @@
+// 새로고침 · 다시 켤 때 첫 화면을 바로: 떠날 때(pagehide · 화면 숨김) 지금 보이는 화면을 글로 적어 두고(localStorage 'dl-boot-snap'),
+// 다음에 켤 때 vendor/boot-snap.js 가 앱 코드보다 먼저 그 모양을 덮어 보여 준다. 진짜 화면이 다 그려지면 걷어 낸다 (같은 모양이라 바뀌는 게 보이지 않는다).
+// 보이는 칸 근처만 남긴다 (긴 대화 · 목록도 작게). 그림(blob:) · 상태창(iframe) 같은 건 자리만 둔다.
+import { route } from './router';
+
+const KEEP_ID = new Set(['app', 'rail', 'page']), BAND = 240, MAX = 900_000;
+function snap(): { html: string; ready: { sel: string; n: number } } | null {
+  const app = document.getElementById('app'), page = route.page;
+  if (!app || !page || document.documentElement.classList.contains('dl-snapping')) return null;
+  const clone = app.cloneNode(true) as HTMLElement;
+  const live = new Map<Element, Element>(), back = new Map<Element, Element>();
+  const lw = document.createTreeWalker(app, NodeFilter.SHOW_ELEMENT), cw = document.createTreeWalker(clone, NodeFilter.SHOW_ELEMENT);
+  for (let l: Node | null = app, c: Node | null = clone; l && c; l = lw.nextNode(), c = cw.nextNode()) { live.set(l as Element, c as Element); back.set(c as Element, l as Element); }
+  // 스크롤 칸: 대화 칸은 맨 아래에, 다른 칸은 맨 위에 있을 때만 (켤 때 그 자리로 열리므로 — 다른 데를 보고 있었으면 적지 않는다)
+  for (const [l, c] of live) {
+    if (!(l instanceof HTMLElement) || l.clientHeight <= 0 || l.scrollHeight <= l.clientHeight + 2) continue;
+    const oy = getComputedStyle(l).overflowY; if (oy !== 'auto' && oy !== 'scroll') continue;
+    const chat = !!l.querySelector('.msgs');
+    if (chat ? l.scrollHeight - l.scrollTop - l.clientHeight > 40 : l.scrollTop > 8) return null;
+    const r = l.getBoundingClientRect(), top = r.top - BAND, bot = r.bottom + BAND;   // 보이는 칸 위아래로 조금 더
+    const prune = (le: Element) => {
+      for (const ch of Array.from(le.children)) {
+        const cc = live.get(ch); if (!cc) continue;
+        const cr = ch.getBoundingClientRect(); if (!cr.width && !cr.height) continue;
+        if (cr.bottom < top || cr.top > bot) { cc.remove(); continue; }
+        if (cr.height > (bot - top) * 1.5 && ch.children.length > 3) prune(ch);
+      }
+    };
+    prune(l); if (chat) c.setAttribute('data-snap-end', '');   // 대화 칸: 덮개에서는 아래에 붙여 그린다 (스크롤 자리를 재느라 켜기를 늦추지 않게 — css/app.css)
+  }
+  for (const el of clone.querySelectorAll('script, noscript, template')) el.remove();
+  // 다시 켜면 쓸 수 없는 것: 상태창 · 그림판 · 영상은 같은 크기의 빈자리로, blob 그림 · 큰 data 그림은 자리만
+  for (const el of clone.querySelectorAll('iframe, canvas, video, audio, object, embed')) {
+    const r = back.get(el)?.getBoundingClientRect(), d = document.createElement('div');
+    d.className = (el.getAttribute('class') || '') + ' dl-snap-hole'; d.style.cssText = `display:block;width:${Math.round(r?.width || 0)}px;height:${Math.round(r?.height || 0)}px`; el.replaceWith(d);
+  }
+  for (const img of clone.querySelectorAll('img')) {
+    const s = img.getAttribute('src') || '';
+    if (s.startsWith('blob:') || (s.startsWith('data:') && s.length > 4096)) {
+      const r = back.get(img)?.getBoundingClientRect(); img.removeAttribute('src'); img.removeAttribute('srcset'); img.setAttribute('data-snap-img', '');
+      if (r) { img.style.width = Math.round(r.width) + 'px'; img.style.height = Math.round(r.height) + 'px'; }
+    }
+  }
+  for (const el of clone.querySelectorAll<HTMLElement>('[style*="blob:"]')) { el.style.backgroundImage = ''; if (/blob:/.test(el.getAttribute('style') || '')) el.removeAttribute('style'); }
+  // 같은 이름(id)이 둘이 되지 않게: 앱 틀(#app · #rail · #page) 말고는 뗀다 (확장 · 앱이 id 로 찾는 것이 덮개를 잡지 않게)
+  for (const el of clone.querySelectorAll('[id]')) if (!KEEP_ID.has(el.id)) el.removeAttribute('id');
+  for (const el of clone.querySelectorAll('[autofocus]')) el.removeAttribute('autofocus');
+  const html = clone.outerHTML; if (html.length > MAX) return null;
+  // 진짜 화면이 다 그려졌다고 볼 때: 대화는 메시지가 하나라도 뜨면, 다른 화면은 보이던 요소의 절반 넘게 생기면
+  const ready = page === 'chat' && clone.querySelector('.msgs > article.msg') ? { sel: '.msgs > article.msg', n: 1 } : { sel: '#page *', n: Math.max(1, Math.round(clone.querySelectorAll('#page *').length * 0.5)) };
+  return { html, ready };
+}
+
+/** 지금 화면을 적어 둔다 (떠날 때) */
+export function saveBootSnap() {
+  try {
+    const s = snap();
+    if (!s) { localStorage.removeItem('dl-boot-snap'); return; }
+    localStorage.setItem('dl-boot-snap', JSON.stringify({ v: 1, page: route.page, w: innerWidth, h: innerHeight, ts: Date.now(), html: s.html, ready: s.ready }));
+  } catch { try { localStorage.removeItem('dl-boot-snap'); } catch { /* 없음 */ } }
+}
+
+/** 덮어 둔 첫 화면을 걷는다 (다른 화면으로 갔을 때 등) */
+export const snapDone = () => { (window as unknown as { __dlSnap?: { done(): void } | null }).__dlSnap?.done(); };
+/** 덮어 둔 화면이 이 화면의 것인지 */
+export const snapPage = () => (window as unknown as { __dlSnap?: { page: string } | null }).__dlSnap?.page;
+
+let hooked = false;
+export function watchBootSnap() {
+  if (hooked) return; hooked = true;
+  addEventListener('pagehide', saveBootSnap);
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') saveBootSnap(); });
+}

@@ -1,4 +1,5 @@
 // ── 페이지 라우터 ── (옛 js/ui.js 의 route · registerPage · go · refresh · popstate 처리 그대로)
+import { snapDone, snapPage } from './bootsnap';
 import { S, emit } from './core';
 
 export type PageRender = (root: HTMLElement, arg?: unknown) => unknown;
@@ -15,6 +16,8 @@ export function go(page: string, arg?: unknown, fromHistory?: boolean) {
   } catch { }
   if (route.page && route.page !== page) route.from = route.page;   // 바로 앞 화면 (같은 화면을 다시 그릴 때는 그대로)
   route.page = page; route.arg = arg;
+  if (snapPage() && snapPage() !== page) snapDone();   // 덮어 둔 첫 화면이 다른 화면의 것이면 바로 걷는다
+  else if (snapPage()) setTimeout(snapDone, 2500);   // 같은 화면이어도 그사이 모양이 달라졌으면(지운 대화 등) 오래 덮어 두지 않는다
   const root = document.getElementById('page') as HTMLElement;
   root.className = 'page-' + page; root.replaceChildren();
   document.querySelectorAll<HTMLElement>('#rail [data-page]').forEach(b => b.classList.toggle('on', b.dataset.page === page));
