@@ -9,6 +9,7 @@ import * as TH from '../lib/thscripts';
 import type { Char } from '../lib/types';
 import { menu, toast } from '../ui';
 import { MvuSettings } from '../mvu/Ui';
+import { StExts } from '../stext/Manager';
 
 interface ExtItem { id: string; name: string; version?: string; author?: string; description?: string; source: 'folder' | 'installed' }
 
@@ -44,6 +45,7 @@ function Exts() {
           actions={item.source === 'installed' ? <button type="button" className="xr-act danger" onClick={() => void remove(item)}><Icon name="trash" size={15} />{t('common.delete')}</button> : null} />;
       }) : <p className="xr-empty">{t('exts.empty')}</p>}</div>
       <p className="hint">{t('exts.folderHint')}</p></div>
+    <StExts />
     <ThScripts />
     <MvuSettings />
     <div className="card"><h3 className="form-sec">{t('exts.make.title')}</h3>

@@ -70,6 +70,7 @@ const MIME = {
   '.json': 'application/json; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg',
   '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.gif': 'image/gif', '.ico': 'image/x-icon', '.woff2': 'font/woff2',
   '.ogg': 'audio/ogg', '.mp3': 'audio/mpeg', '.wav': 'audio/wav',
+  '.mjs': 'text/javascript; charset=utf-8', '.woff': 'font/woff', '.ttf': 'font/ttf', '.txt': 'text/plain; charset=utf-8', '.md': 'text/plain; charset=utf-8', '.mp4': 'video/mp4', '.webm': 'video/webm',
 };
 
 // 접속 보호: 허용한 호스트 이름만 받고(DNS 리바인딩 차단), LAN 모드에서는 접속 키를 요구한다
@@ -635,6 +636,7 @@ async function api(req, res, url) {
     const out = {}; for (const [id, fields] of Object.entries(loadSecrets())) out[id] = Object.fromEntries(Object.entries(fields).map(([f, r]) => [f, { tail: r.tail || '', hosts: r.hosts || [], note: r.note || '', at: r.at || 0 }]));
     return send(res, 200, out);
   }
+  if (url.pathname.startsWith('/api/stext/')) return stxApi(req, res, url);
   if (url.pathname === '/api/detect') return send(res, 200, await detect());
   if (url.pathname === '/api/extensions') {
     const dir = path.join(ROOT, 'extensions'); const out = [];
@@ -787,6 +789,7 @@ const server = http.createServer(async (req, res) => {
     }
     if (url.pathname.startsWith('/api/')) return await api(req, res, url);
     let rel = decodeURIComponent(url.pathname);
+    if (rel === '/script.js' || rel === '/lib.js' || rel.startsWith('/scripts/')) return await stxStatic(req, res, rel);   // 실리태번 확장과 그 대역 모듈
     if (rel === '/' || rel === '/index.html') {   // 앱은 빌드된 dist/ 에 있다 (저장소에 함께 들어 있다)
       if (!(await exists(path.join(ROOT, 'dist', 'index.html')))) return send(res, 503, '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Dreamland</title><body style="font-family:sans-serif;display:grid;place-items:center;height:90vh;margin:0"><div style="text-align:center;line-height:1.7"><b>dist 폴더가 없어요</b><br>드림랜드 폴더를 다시 받거나, 개발 중이라면 <code>npm install</code> 뒤 <code>npm run build</code> 를 실행해 주세요.</div>', 'text/html; charset=utf-8');
       rel = '/dist/index.html';
@@ -804,6 +807,109 @@ const server = http.createServer(async (req, res) => {
     else res.end();
   }
 });
+
+// ── 실리태번 확장 (third-party) ──
+// 실리태번과 같은 주소로 내보낸다: /scripts/extensions/third-party/<이름>/… (확장이 제 파일을 그 주소로 찾는다).
+// 확장이 import 하는 실리태번 본체 파일(/script.js · /lib.js · /scripts/…)에는 vendor/st 의 대역 모듈을 준다 (scripts/st-shims.mjs 가 만든다)
+const STX_DIR = path.join(DATA_DIR, 'st-extensions');
+const stxName = s => typeof s === 'string' && /^[\w.\- ]{1,100}$/.test(s) && !/^\.+$/.test(s.trim());
+const within = (dir, file) => { const r = path.relative(dir, file); return !!r && !r.startsWith('..') && !path.isAbsolute(r); };
+async function stxStatic(req, res, rel) {
+  if (rel.startsWith('/scripts/extensions/third-party/')) {
+    const rest = rel.slice('/scripts/extensions/third-party/'.length), name = rest.split('/')[0];
+    const file = path.resolve(STX_DIR, rest);
+    if (!stxName(name) || !within(STX_DIR, file) || /(^|[\\/])\.git([\\/]|$)/.test(rest)) return send(res, 403, 'forbidden', 'text/plain');
+    if (!(await exists(file)) || (await isDir(file))) return send(res, 404, 'not found', 'text/plain');
+    return sendStatic(req, res, file);
+  }
+  const shims = path.join(ROOT, 'vendor', 'st'), file = path.resolve(shims, '.' + rel);
+  if (!within(shims, file) || !(await exists(file)) || (await isDir(file))) return send(res, 404, 'not found', 'text/plain');
+  return sendStatic(req, res, file);
+}
+async function stxList() {
+  const out = [];
+  for (const d of await fsp.readdir(STX_DIR, { withFileTypes: true }).catch(() => [])) {
+    if (!d.isDirectory() || !stxName(d.name)) continue;
+    const dir = path.join(STX_DIR, d.name); let manifest = null;
+    try { manifest = JSON.parse(await fsp.readFile(path.join(dir, 'manifest.json'), 'utf8')); } catch { }
+    const source = await fsp.readFile(path.join(dir, '.dl-source'), 'utf8').catch(() => '');
+    out.push({ name: d.name, manifest, git: await exists(path.join(dir, '.git')), source: source.trim() });
+  }
+  return out;
+}
+/** zip 풀기 (저장 · deflate). [{ name, data }] */
+function unzip(buf) {
+  let eocd = -1; for (let i = buf.length - 22; i >= Math.max(0, buf.length - 70000); i--) if (buf.readUInt32LE(i) === 0x06054b50) { eocd = i; break; }
+  if (eocd < 0) throw new Error('zip 파일이 아닙니다');
+  const count = buf.readUInt16LE(eocd + 10); let p = buf.readUInt32LE(eocd + 16); const out = []; let total = 0;
+  for (let n = 0; n < count; n++) {
+    if (buf.readUInt32LE(p) !== 0x02014b50) throw new Error('zip 목록이 깨졌습니다');
+    const method = buf.readUInt16LE(p + 10), csize = buf.readUInt32LE(p + 20), nlen = buf.readUInt16LE(p + 28), elen = buf.readUInt16LE(p + 30), clen = buf.readUInt16LE(p + 32), off = buf.readUInt32LE(p + 42);
+    const name = buf.slice(p + 46, p + 46 + nlen).toString('utf8'); p += 46 + nlen + elen + clen;
+    if (name.endsWith('/')) continue;
+    const lnlen = buf.readUInt16LE(off + 26), lelen = buf.readUInt16LE(off + 28), raw = buf.slice(off + 30 + lnlen + lelen, off + 30 + lnlen + lelen + csize);
+    const data = method === 0 ? raw : method === 8 ? zlib.inflateRawSync(raw) : null; if (!data) throw new Error('지원하지 않는 압축 방식: ' + name);
+    total += data.length; if (total > 200 * 1024 * 1024) throw new Error('zip 이 너무 큽니다');
+    out.push({ name, data });
+  }
+  return out;
+}
+/** zip 의 파일들을 확장 폴더로. manifest.json 이 든 폴더를 확장의 맨 위로 본다 */
+async function stxFromZip(buf, hint) {
+  const files = unzip(buf).filter(f => !/(^|\/)(__MACOSX|\.git)\//.test(f.name));
+  const man = files.map(f => f.name).filter(n => /(^|\/)manifest\.json$/.test(n)).sort((a, b) => a.split('/').length - b.split('/').length)[0];
+  if (!man) throw new Error('manifest.json 이 없습니다 — 실리태번 확장 폴더를 묶은 zip 인지 확인해 주세요');
+  const top = man.slice(0, -'manifest.json'.length);
+  let name = (top.replace(/\/$/, '').split('/').pop() || hint || '').replace(/-(main|master|release|staging)$/, '').trim();
+  if (!stxName(name)) name = String(hint || 'extension').replace(/[^\w.\- ]+/g, '-').slice(0, 60) || 'extension';
+  const dir = path.join(STX_DIR, name); await fsp.rm(dir, { recursive: true, force: true }); await fsp.mkdir(dir, { recursive: true });
+  for (const f of files) {
+    if (!f.name.startsWith(top)) continue;
+    const target = path.resolve(dir, f.name.slice(top.length)); if (!within(dir, target)) continue;
+    await fsp.mkdir(path.dirname(target), { recursive: true }); await fsp.writeFile(target, f.data);
+  }
+  return name;
+}
+const run = (cmd, args, opts = {}) => new Promise((ok, no) => { const p = require('child_process').spawn(cmd, args, { ...opts, stdio: ['ignore', 'pipe', 'pipe'] }); let err = ''; p.stderr.on('data', d => { err += d; }); const t = setTimeout(() => { p.kill(); no(new Error('시간이 너무 오래 걸립니다')); }, 180000); p.on('error', e => { clearTimeout(t); no(e); }); p.on('close', c => { clearTimeout(t); c === 0 ? ok() : no(new Error(err.trim().split('\n').pop() || 'git 실패')); }); });
+let gitOk = null; const hasGit = async () => gitOk ??= await run('git', ['--version']).then(() => true, () => false);
+/** 실리태번처럼 Git 주소로 받는다 (git 이 없으면 GitHub 의 zip 으로) */
+async function stxInstall(url, branch) {
+  url = String(url || '').trim().replace(/\/+$/, '').replace(/\.git$/, '');
+  if (!/^https:\/\/[\w.-]+\/[\w.\-~/]+$/.test(url)) throw new Error('https:// 로 시작하는 저장소 주소를 넣어 주세요');
+  const name = url.split('/').pop(); if (!stxName(name)) throw new Error('저장소 이름을 읽지 못했습니다');
+  const dir = path.join(STX_DIR, name); await fsp.mkdir(STX_DIR, { recursive: true });
+  if (await exists(dir)) throw new Error(`이미 있는 확장입니다: ${name} (업데이트를 눌러 주세요)`);
+  if (await hasGit()) {
+    try { await run('git', ['clone', '--depth', '1', ...(branch ? ['--branch', String(branch)] : []), '--', url + '.git', dir]); }
+    catch (e) { await fsp.rm(dir, { recursive: true, force: true }); throw e; }
+  } else {
+    const m = url.match(/^https:\/\/github\.com\/([\w.-]+)\/([\w.-]+)$/); if (!m) throw new Error('git 이 없어 GitHub 주소만 받을 수 있습니다');
+    const r = await fetch(`https://codeload.github.com/${m[1]}/${m[2]}/zip/${branch ? 'refs/heads/' + branch : 'HEAD'}`); if (!r.ok) throw new Error('받지 못했습니다: ' + r.status);
+    const got = await stxFromZip(Buffer.from(await r.arrayBuffer()), name); if (got !== name) await fsp.rename(path.join(STX_DIR, got), dir).catch(() => { });
+  }
+  await fsp.writeFile(path.join(dir, '.dl-source'), url + (branch ? '#' + branch : ''));
+  return name;
+}
+async function stxUpdate(name) {
+  const dir = path.join(STX_DIR, name); if (!stxName(name) || !(await exists(dir))) throw new Error('없는 확장입니다');
+  if (await exists(path.join(dir, '.git'))) { await run('git', ['-C', dir, 'pull', '--ff-only']); return; }
+  const src = (await fsp.readFile(path.join(dir, '.dl-source'), 'utf8').catch(() => '')).trim(); if (!src) throw new Error('받아 온 곳을 모르는 확장입니다 (zip 으로 다시 올려 주세요)');
+  const [url, branch] = src.split('#'); const keep = dir + '.old'; await fsp.rm(keep, { recursive: true, force: true }); await fsp.rename(dir, keep);
+  try { await stxInstall(url, branch); await fsp.rm(keep, { recursive: true, force: true }); } catch (e) { await fsp.rm(dir, { recursive: true, force: true }); await fsp.rename(keep, dir); throw e; }
+}
+async function stxApi(req, res, url) {
+  const op = url.pathname.slice('/api/stext/'.length);
+  if (op === 'list') return send(res, 200, await stxList());
+  if (req.method !== 'POST') return send(res, 405, { error: 'method' });
+  const body = await readBody(req, 120 * 1024 * 1024);
+  try {
+    if (op === 'install') return send(res, 200, { name: await stxInstall(body.url, body.branch) });
+    if (op === 'upload') { await fsp.mkdir(STX_DIR, { recursive: true }); return send(res, 200, { name: await stxFromZip(Buffer.from(String(body.zip || ''), 'base64'), String(body.name || '').replace(/\.zip$/i, '')) }); }
+    if (op === 'update') { await stxUpdate(String(body.name)); return send(res, 200, { ok: true }); }
+    if (op === 'delete') { const name = String(body.name); if (!stxName(name)) return send(res, 400, { error: '잘못된 이름' }); await fsp.rm(path.join(STX_DIR, name), { recursive: true, force: true }); return send(res, 200, { ok: true }); }
+  } catch (e) { return send(res, 400, { error: e.message || String(e) }); }
+  return send(res, 404, { error: 'unknown' });
+}
 
 // ── 앱 파일 보내기 ──
 // 빌드된 dist/assets/ 의 파일은 이름에 내용의 지문이 들어 있어 바뀌지 않는다: 오래 들고 있게 한다.

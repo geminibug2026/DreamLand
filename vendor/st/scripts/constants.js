@@ -1,0 +1,19 @@
+// 드림랜드가 만든 실리태번 대역 모듈 — scripts/st-shims.mjs 가 만든다 (손으로 고치지 말 것). 실제 동작은 src/stext 에 있다
+const R = globalThis.__dlST, K = "scripts/constants";
+export let COMETAPI_IGNORE_PATTERNS = R.get(K, 'COMETAPI_IGNORE_PATTERNS'),
+  GENERATION_TYPE_TRIGGERS = R.get(K, 'GENERATION_TYPE_TRIGGERS'),
+  IGNORE_SYMBOL = R.get(K, 'IGNORE_SYMBOL'),
+  IMAGE_OVERSWIPE = R.get(K, 'IMAGE_OVERSWIPE'),
+  MEDIA_DISPLAY = R.get(K, 'MEDIA_DISPLAY'),
+  MEDIA_REQUEST_TYPE = R.get(K, 'MEDIA_REQUEST_TYPE'),
+  MEDIA_SOURCE = R.get(K, 'MEDIA_SOURCE'),
+  MEDIA_TYPE = R.get(K, 'MEDIA_TYPE'),
+  OVERSWIPE_BEHAVIOR = R.get(K, 'OVERSWIPE_BEHAVIOR'),
+  SCROLL_BEHAVIOR = R.get(K, 'SCROLL_BEHAVIOR'),
+  SWIPE_DIRECTION = R.get(K, 'SWIPE_DIRECTION'),
+  SWIPE_SOURCE = R.get(K, 'SWIPE_SOURCE'),
+  SWIPE_STATE = R.get(K, 'SWIPE_STATE'),
+  VIDEO_EXTENSIONS = R.get(K, 'VIDEO_EXTENSIONS'),
+  debounce_timeout = R.get(K, 'debounce_timeout'),
+  inject_ids = R.get(K, 'inject_ids');
+R.live(K, () => { COMETAPI_IGNORE_PATTERNS = R.get(K, 'COMETAPI_IGNORE_PATTERNS'); GENERATION_TYPE_TRIGGERS = R.get(K, 'GENERATION_TYPE_TRIGGERS'); IGNORE_SYMBOL = R.get(K, 'IGNORE_SYMBOL'); IMAGE_OVERSWIPE = R.get(K, 'IMAGE_OVERSWIPE'); MEDIA_DISPLAY = R.get(K, 'MEDIA_DISPLAY'); MEDIA_REQUEST_TYPE = R.get(K, 'MEDIA_REQUEST_TYPE'); MEDIA_SOURCE = R.get(K, 'MEDIA_SOURCE'); MEDIA_TYPE = R.get(K, 'MEDIA_TYPE'); OVERSWIPE_BEHAVIOR = R.get(K, 'OVERSWIPE_BEHAVIOR'); SCROLL_BEHAVIOR = R.get(K, 'SCROLL_BEHAVIOR'); SWIPE_DIRECTION = R.get(K, 'SWIPE_DIRECTION'); SWIPE_SOURCE = R.get(K, 'SWIPE_SOURCE'); SWIPE_STATE = R.get(K, 'SWIPE_STATE'); VIDEO_EXTENSIONS = R.get(K, 'VIDEO_EXTENSIONS'); debounce_timeout = R.get(K, 'debounce_timeout'); inject_ids = R.get(K, 'inject_ids'); });

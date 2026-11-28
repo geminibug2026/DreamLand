@@ -1,0 +1,47 @@
+/* 실리태번 확장이 쓰는 화면 이름 · 색을 앱의 것으로 (실리태번 확장을 켰을 때만 실린다 — src/stext/runtime.ts) */
+:root {
+  --SmartThemeBodyColor: var(--text); --SmartThemeEmColor: var(--dim); --SmartThemeUnderlineColor: var(--accent); --SmartThemeQuoteColor: var(--accent);
+  --SmartThemeBlurTintColor: var(--surface); --SmartThemeChatTintColor: var(--surface); --SmartThemeUserMesBlurTintColor: var(--surface2); --SmartThemeBotMesBlurTintColor: var(--surface);
+  --SmartThemeShadowColor: rgb(0 0 0 / .15); --SmartThemeBorderColor: var(--line); --SmartThemeCheckboxBgColor: var(--surface2); --SmartThemeBlurStrength: 0px;
+  --mainFontSize: var(--fs, 16px); --mainFontFamily: var(--font); --monoFontFamily: ui-monospace, monospace; --animation-duration: 125ms; --animation-duration-2x: 250ms;
+  --black30a: rgb(0 0 0 / .3); --black50a: rgb(0 0 0 / .5); --black70a: rgb(0 0 0 / .7); --white30a: rgb(255 255 255 / .3); --white50a: rgb(255 255 255 / .5); --grey50: #888; --grey70: #aaa;
+  --sheldWidth: 100%; --topBarBlockSize: 0px; --fullscreen-height: 100dvh;
+}
+#dl-st-park { display: none !important; }
+.st-ext-settings { display: flex; flex-direction: column; gap: 8px; }
+.st-ext-settings:empty::before { content: ""; }
+.st-ext-settings .extension_container { display: flex; flex-direction: column; gap: 8px; }
+/* 설정 서랍 */
+.inline-drawer { border: 1px solid var(--line); border-radius: var(--r-xs, 10px); background: var(--surface); overflow: hidden; }
+.inline-drawer-toggle, .inline-drawer-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 44px; padding: 8px 12px; cursor: pointer; user-select: none; }
+.inline-drawer-toggle b { font-weight: 700; }
+.inline-drawer-content { display: none; padding: 10px 12px 14px; border-top: 1px solid var(--line); }
+.inline-drawer-icon { opacity: .6; transition: transform .2s; } .inline-drawer-icon.up { transform: rotate(180deg); }
+/* 단추 · 입력 */
+.menu_button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 36px; padding: 6px 12px; border: 1px solid var(--line); border-radius: var(--r-xs, 10px); background: var(--surface2); color: var(--text); cursor: pointer; font-size: .92em; }
+.menu_button:hover { border-color: var(--accent); } .menu_button.disabled, .menu_button:disabled { opacity: .5; pointer-events: none; }
+.menu_button_icon { min-width: 36px; padding: 6px; }
+.text_pole { width: 100%; min-height: 36px; padding: 6px 10px; border: 1px solid var(--line); border-radius: var(--r-xs, 10px); background: var(--surface); color: var(--text); font: inherit; }
+textarea.text_pole { min-height: 80px; resize: vertical; }
+.checkbox_label { display: flex; align-items: center; gap: 8px; min-height: 32px; cursor: pointer; }
+.checkbox_label input { width: auto; }
+/* 늘어놓기 */
+.flex-container { display: flex; flex-wrap: wrap; gap: 5px; } .flexGap5 { gap: 5px; } .flexGap10 { gap: 10px; } .flexFlowColumn { flex-direction: column; } .flexnowrap, .flexNoWrap { flex-wrap: nowrap; }
+.flex1 { flex: 1; min-width: 0; } .flex2 { flex: 2; } .wide100p { width: 100%; } .wide50p { width: 50%; } .widthFitContent { width: fit-content; } .height100p { height: 100%; }
+.justifySpaceBetween { justify-content: space-between; } .justifyCenter { justify-content: center; } .justifyLeft { justify-content: flex-start; } .justifyRight { justify-content: flex-end; }
+.alignItemsCenter, .alignitemscenter { align-items: center; } .alignItemsStart { align-items: flex-start; } .alignSelfCenter { align-self: center; }
+.marginTop5 { margin-top: 5px; } .marginTop10 { margin-top: 10px; } .marginBot5 { margin-bottom: 5px; } .marginBot10 { margin-bottom: 10px; } .margin0 { margin: 0; } .margin5 { margin: 5px; } .padding5 { padding: 5px; } .padding10 { padding: 10px; }
+.opacity50p { opacity: .5; } .displayNone { display: none !important; } .textAlignCenter { text-align: center; } .monospace { font-family: var(--monoFontFamily); } .fontsize80p { font-size: .8em; } .fontsize90p { font-size: .9em; }
+.range-block { display: flex; flex-direction: column; gap: 4px; } .range-block-title { font-weight: 600; } .range-block-range { width: 100%; }
+small.notes, .notes { color: var(--dim); }
+/* 마법봉 메뉴 (입력창 + 메뉴의 「실리 확장 메뉴」) */
+#extensionsMenu.dl-st-wand { display: flex; flex-direction: column; gap: 2px; }
+#extensionsMenu .list-group-item, #extensionsMenu > div { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 8px 12px; border-radius: var(--r-xs, 10px); cursor: pointer; }
+#extensionsMenu .list-group-item:hover, #extensionsMenu > div:hover { background: var(--surface2); }
+#extensionsMenu .extensionsMenuExtension, #extensionsMenu .fa-solid { width: 20px; text-align: center; color: var(--accent-ink, var(--accent)); }
+/* 메시지 단추 (#message_template 의 .extraMesButtons 를 메시지마다 옮겨 놓은 것) */
+.msg-tools > .extraMesButtons { display: inline-flex; align-items: center; gap: 2px; }
+.extraMesButtons > * { display: inline-flex; align-items: center; justify-content: center; min-width: 32px; height: 32px; cursor: pointer; opacity: .7; }
+.extraMesButtons > *:hover { opacity: 1; }
+/* 확장의 창 */
+.dl-st-dlg { display: flex; flex-direction: column; gap: 10px; } .dl-st-popup { max-width: 100%; overflow: auto; } .dl-st-popup img { max-width: 100%; height: auto; }

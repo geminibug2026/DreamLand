@@ -1,1 +1,0 @@
-import{Wa as e}from"./boot-Hv7GcC2z.js";var t={name:`atlas`,Component:e};export{t as page};

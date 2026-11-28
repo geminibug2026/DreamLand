@@ -327,6 +327,10 @@ export async function delMsg(m: Msg) {
   if (cur.msgs.indexOf(m) < 0 || (ux().confirmDelete && !(await confirmBox(t('chat.msg.confirmDelete'), t('common.delete'), true)))) return;
   const i = cur.msgs.indexOf(m); if (i < 0) return; if (cur.cut > i) cur.cut--; emit('message:trashed', { chat: cur.chat, gone: cur.msgs.splice(i, 1), at: i, after: cur.msgs[i - 1]?.id || '' }); await afterDelete();   // 지운 것은 보관함(src/extras/trash)이 받아 둔다
 }
+/** 묻지 않고 지운다 (실리태번 확장의 deleteMessage · deleteLastMessage — 확장이 이미 사용자에게 물었다). 지운 것은 보관함이 받아 둔다 */
+export async function deleteAt(i: number) {
+  if (i < 0 || i >= cur.msgs.length) return; if (cur.cut > i) cur.cut--; emit('message:trashed', { chat: cur.chat, gone: cur.msgs.splice(i, 1), at: i, after: cur.msgs[i - 1]?.id || '' }); await afterDelete();
+}
 export async function delFrom(m: Msg) {
   if (!(await confirmBox(t('chat.msg.confirmDeleteFrom'), t('common.delete'), true))) return;
   const i = cur.msgs.indexOf(m); if (i < 0) return; emit('message:trashed', { chat: cur.chat, gone: cur.msgs.splice(i), at: i, after: cur.msgs[i - 1]?.id || '' }); await afterDelete();

@@ -25,7 +25,7 @@ function uidsOf(b: Lore): number[] {
 }
 const wrapKey = (k: string, cs: boolean) => !k || RX.test(k) ? k : `/${k}/${cs ? '' : 'i'}`;
 /** 책 → 실리태번 원래 항목들 (uid · 보이는 차례가 붙은 것) */
-function rawsOf(b: Lore): Obj[] {
+export function rawsOf(b: Lore): Obj[] {
   const w = loreToWorld(b as unknown as LoreBook).entries as Record<number, Obj>, uids = uidsOf(b);
   return b.entries.map((e, i) => {
     const r: Obj = { ...w[i], uid: uids[i], displayIndex: i };
@@ -51,7 +51,7 @@ function rawToEntry(raw: Obj, old?: LoreEntry): LoreEntry {
   return e;
 }
 /** 원래 항목들로 책을 통째로 바꿔 저장한다 (고치기 전 사본은 되돌리기 장부에) */
-async function writeRaws(b: Lore, raws: Obj[]) {
+export async function writeRaws(b: Lore, raws: Obj[]) {
   const before = structuredClone(b), uids = uidsOf(b), old = new Map(uids.map((u, i) => [u, b.entries[i]]));
   const sorted = [...raws].sort((x, y) => (Number(x.displayIndex) || 0) - (Number(y.displayIndex) || 0));
   b.entries = sorted.map(r => rawToEntry(r, old.get(Number(r.uid))));
