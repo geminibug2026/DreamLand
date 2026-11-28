@@ -12117,5 +12117,8 @@
   "stext.loadError": "불러오지 못했어요: {error}",
   "stext.settings": "확장 설정",
   "stext.wand": "실리 확장 메뉴",
-  "stext.wandEmpty": "메뉴에 항목을 넣은 실리태번 확장이 없어요"
+  "stext.wandEmpty": "메뉴에 항목을 넣은 실리태번 확장이 없어요",
+  "stext.restartServer": "서버를 한 번 껐다 켜 주세요 — 실리태번 확장 받기는 새로 받은 서버에 들어 있어요",
+  "stext.routed": "실리태번 확장 주소라서 아래 「실리태번 확장」 칸으로 받았어요: {name}. 거기서 켜 주세요",
+  "ext.notJs": "JavaScript 파일 주소가 아니에요 (웹페이지가 왔어요). 실리태번 확장 저장소라면 아래 「실리태번 확장」의 설치로 넣어 주세요"
 }

@@ -12117,5 +12117,8 @@
   "stext.loadError": "无法加载：{error}",
   "stext.settings": "扩展设置",
   "stext.wand": "SillyTavern 扩展菜单",
-  "stext.wandEmpty": "没有扩展向此菜单添加项目"
+  "stext.wandEmpty": "没有扩展向此菜单添加项目",
+  "stext.restartServer": "请重启一次服务器——下载 SillyTavern 扩展需要更新后的服务器",
+  "stext.routed": "这是 SillyTavern 扩展仓库地址，已安装到下方“SillyTavern 扩展”：{name}。请在那里开启",
+  "ext.notJs": "这不是 JavaScript 文件地址（返回的是网页）。如果是 SillyTavern 扩展仓库，请使用下方“SillyTavern 扩展”的安装"
 }

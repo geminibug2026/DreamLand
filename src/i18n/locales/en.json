@@ -12227,5 +12227,8 @@
   "stext.loadError": "Could not load: {error}",
   "stext.settings": "Extension settings",
   "stext.wand": "SillyTavern extension menu",
-  "stext.wandEmpty": "No SillyTavern extension added items to this menu"
+  "stext.wandEmpty": "No SillyTavern extension added items to this menu",
+  "stext.restartServer": "Restart the server once — downloading SillyTavern extensions needs the updated server",
+  "stext.routed": "That is a SillyTavern extension repository, so it was installed under \"SillyTavern extensions\" below: {name}. Turn it on there",
+  "ext.notJs": "That is not a JavaScript file address (a web page came back). For a SillyTavern extension repository, use Install in \"SillyTavern extensions\" below"
 }

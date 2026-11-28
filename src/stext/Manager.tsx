@@ -1,28 +1,30 @@
 // 확장 · 플러그인 화면의 「실리태번 확장」 칸: 받기(Git 주소 · zip) · 켜고 끄기 · 업데이트 · 지우기, 그리고 확장들이 그린 설정(#extensions_settings)
 import { Fragment, useEffect, useRef, useState } from 'react';
-import { Btn, Icon, useEvents } from '../kit';
-import { S, emit, pickFiles, readDataURL } from '../lib/core';
+import { Btn, Icon } from '../kit';
+import { S, emit, on as listen, pickFiles, readDataURL } from '../lib/core';
 import { Server } from '../lib/server';
 import { confirmBox, menu, promptBox, toast } from '../ui';
 import { t } from '../i18n';
 import type { StExt } from './runtime';
+import { installStRepo } from './install';
 
 const rt = () => import('./runtime');
 const enabled = () => ((S.settings as unknown as { stExts?: Record<string, boolean> }).stExts || {});
 const setEnabled = (name: string, on: boolean) => S.set({ stExts: { ...enabled(), [name]: on } });
-const post = async (op: string, body: object) => { const r = await Server.post('stext/' + op, body); const j = await r.json().catch(() => ({})) as { error?: string; name?: string }; if (!r.ok) throw new Error(j.error || String(r.status)); return j; };
+const post = async (op: string, body: object) => { const r = await Server.post('stext/' + op, body); const j = await r.json().catch(() => ({})) as { error?: string; name?: string }; if (!r.ok) throw new Error(r.status === 404 || j.error === 'unknown api' ? t('stext.restartServer') : j.error || String(r.status)); return j; };
 
 export function StExts() {
-  const redraw = useEvents('stext:changed');
   const [items, setItems] = useState<StExt[] | null>(null), [busy, setBusy] = useState(''), [loadedNow, setLoadedNow] = useState(new Set<string>()), [status, setStatus] = useState(new Map<string, { ok: boolean; error?: string }>());
   const refresh = async () => { const r = await rt(); setItems(await r.list(true)); setStatus(new Map(r.status)); setLoadedNow(new Set((await r.list()).filter(x => r.isLoaded(x.name)).map(x => x.name))); };
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => { void refresh(); }, []);
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  useEffect(() => { void rt().then(r => { setStatus(new Map(r.status)); setLoadedNow(new Set((items || []).filter(x => r.isLoaded(x.name)).map(x => x.name))); }); }, [redraw]);
+  // 받았거나(위쪽 칸에서 넣은 주소 포함) 불러온 뒤에 목록을 새로 읽는다
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => listen('stext:changed', () => void refresh()), []);
   const job = async (label: string, fn: () => Promise<unknown>) => { setBusy(label); try { await fn(); } catch (e) { toast((e as Error).message || String(e), 'err'); } finally { setBusy(''); await refresh(); } };
   const install = (at: HTMLElement) => menu(at, [
-    { label: t('stext.installGit'), ic: 'plug', onclick: async () => { const u = await promptBox(t('stext.gitPrompt'), '', { placeholder: 'https://github.com/…/…' }); if (u?.trim()) await job(t('stext.installing'), async () => { const j = await post('install', { url: u.trim() }); toast(t('stext.installed', { name: j.name || '' }), 'ok'); }); } },
+    { label: t('stext.installGit'), ic: 'plug', onclick: async () => { const u = await promptBox(t('stext.gitPrompt'), '', { placeholder: 'https://github.com/…/…' }); if (u?.trim()) await job(t('stext.installing'), () => installStRepo(u.trim())); } },
     { label: t('stext.installZip'), ic: 'import', onclick: async () => { const [f] = await pickFiles({ accept: '.zip' }); if (!f) return; await job(t('stext.installing'), async () => { const b64 = String(await readDataURL(f)).replace(/^data:[^,]*,/, ''); const j = await post('upload', { name: f.name, zip: b64 }); toast(t('stext.installed', { name: j.name || '' }), 'ok'); }); } },
   ]);
   const toggle = async (it: StExt, on: boolean) => {

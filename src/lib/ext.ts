@@ -118,10 +118,14 @@ export async function install(code: string, hint = '', { ask = true }: { ask?: b
   return item;
 }
 export async function installFromUrl(url: string) {
+  // 실리태번 확장 저장소 주소면 실리태번 확장으로 받는다 (이 칸은 .js 파일 하나짜리 드림랜드 확장용)
+  const st = await import('../stext/install');
+  if (st.isRepoUrl(url)) { const name = await st.installStRepo(url, { quiet: true }); if (name) toast(t('stext.routed', { name }), 'ok'); return; }
   url = url.trim().replace(/^https:\/\/github\.com\/([^/]+\/[^/]+)\/blob\//, 'https://raw.githubusercontent.com/$1/');
   let text: string;
   try { const r = await fetch(url); if (!r.ok) throw new Error(String(r.status)); text = await r.text(); }
   catch { const r = await Server.proxy({ url, method: 'GET' }).catch(() => null); if (!r?.ok) return toast(t('ext.fetchFail'), 'err'); text = await r.text(); }
+  if (/^\s*</.test(text)) return toast(t('ext.notJs'), 'err');   // 웹페이지가 왔다 (파일 주소가 아니다)
   await install(text, url.split('/').pop() as string);
 }
 

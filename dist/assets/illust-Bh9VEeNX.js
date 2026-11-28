@@ -1,0 +1,1 @@
+export{Wh as assetsArrived}from"./boot-CoVt0wjL.js";

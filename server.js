@@ -789,7 +789,7 @@ const server = http.createServer(async (req, res) => {
     }
     if (url.pathname.startsWith('/api/')) return await api(req, res, url);
     let rel = decodeURIComponent(url.pathname);
-    if (rel === '/script.js' || rel === '/lib.js' || rel.startsWith('/scripts/')) return await stxStatic(req, res, rel);   // 실리태번 확장과 그 대역 모듈
+    if (rel === '/script.js' || rel === '/lib.js' || rel.startsWith('/scripts/') || rel.startsWith('/lib/')) return await stxStatic(req, res, rel);   // 실리태번 확장과 그 대역 모듈
     if (rel === '/' || rel === '/index.html') {   // 앱은 빌드된 dist/ 에 있다 (저장소에 함께 들어 있다)
       if (!(await exists(path.join(ROOT, 'dist', 'index.html')))) return send(res, 503, '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Dreamland</title><body style="font-family:sans-serif;display:grid;place-items:center;height:90vh;margin:0"><div style="text-align:center;line-height:1.7"><b>dist 폴더가 없어요</b><br>드림랜드 폴더를 다시 받거나, 개발 중이라면 <code>npm install</code> 뒤 <code>npm run build</code> 를 실행해 주세요.</div>', 'text/html; charset=utf-8');
       rel = '/dist/index.html';
