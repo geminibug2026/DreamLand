@@ -7,14 +7,15 @@ import { toast } from '../ui';
 import { t } from '../i18n';
 import { bump, cur } from './store';
 import { chatApi } from './actions';
-import { appHost, runQrScript } from '../stscript/host';
+// 스크립트 실행기(STscript 명령 전부)는 상태창 · 화면이 처음 부를 때 받는다 (켤 때 싣지 않게)
+const host = () => import('../stscript/host');
 import { appCalls, hasListeners, onFrameMessage, relayEmit } from './frameEvents';
 import { setVarsOf, swipesVars, varsOf } from './msgVars';
 import { isDuringExtra, pending as mvuPending } from '../mvu/app';
 import { regexAllowed } from '../lib/engine';
 
 type Obj = Record<string, unknown>;
-const hostGen = (p: string, o: { raw?: boolean }) => (appHost() as unknown as { gen: (p: string, o: { raw?: boolean }) => Promise<string> }).gen(p, o);
+const hostGen = async (p: string, o: { raw?: boolean }) => ((await host()).appHost() as unknown as { gen: (p: string, o: { raw?: boolean }) => Promise<string> }).gen(p, o);
 
 // 화면 안의 localStorage 를 대신 보관한다 (모든 화면이 함께 쓴다)
 let ls: Record<string, string> = {};
@@ -140,7 +141,7 @@ frameHooks.call = async (f, fn, args) => {
     case 'lsDel': delete ls[String(args[0])]; lsSave(); return null;
     case 'lsClear': ls = {}; lsSave(); return null;
     case 'toast': { const [kind, m, title] = args as string[]; toast([title, m].filter(Boolean).join(' — '), (kind || '') as 'ok'); return null; }
-    case 'slash': return await runQrScript(String(args[0] || ''));
+    case 'slash': return await (await host()).runQrScript(String(args[0] || ''));
     case 'emit': return await relayEmit(f, String(args[0] ?? ''), Array.isArray(args[1]) ? args[1] as unknown[] : []);   // 다른 화면 · 앱에도 알리고, 고쳐진 인자를 돌려준다
     case 'state': return { ...fullState(), lastId: cur.msgs.length - 1 };   // 화면이 받은 판이 어긋났다: 통째로 다시
     case 'th': return await (await thMod()).fromFrame(f, String(args[0] ?? ''), Array.isArray(args[1]) ? args[1] as unknown[] : []);   // 그 밖의 Tavern Helper 함수 (src/th)

@@ -7,7 +7,6 @@ import { useCss } from '../addons/parts';
 import { qrActive, qrStore, type QrAuto, type QrItem } from '../lib/qr-data';
 import { chatApi } from '../chat/actions';
 import type { Chat } from '../lib/types';
-import { runItem } from '../stscript/host';
 
 const OWNER = 'qr';
 let running = 0;
@@ -17,7 +16,7 @@ async function fire(when: keyof QrAuto, chat?: Chat | null) {
   const items: QrItem[] = (chat ? qrActive(chat) : qrStore().sets.filter(s => s.on !== false && s.scope === 'global')).flatMap(s => s.items.filter(i => i.auto?.[when]));
   if (!items.length) return;
   running++;
-  try { for (const it of items) await runItem(it, { auto: true }); }
+  try { const { runItem } = await import('../stscript/host'); for (const it of items) await runItem(it, { auto: true }); }   // 실행기는 이때 받는다 (켤 때 싣지 않게)
   finally { running--; }
 }
 

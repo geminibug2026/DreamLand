@@ -1,0 +1,1 @@
+export{$_ as assetsArrived}from"./boot-CCc3DA_i.js";

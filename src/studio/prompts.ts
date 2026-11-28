@@ -2,7 +2,7 @@
 import { S } from '../lib/core';
 import { X } from '../lib/hooks';
 import { macro } from '../lib/engine';
-import { Memory } from '../memoria/engine';
+import { Memory } from '../lib/memlite';   // 엔진을 켤 때 싣지 않게 — 받기 전에는 0 (기억이 아직 없다)
 import { Illust } from '../lib/illust';
 import { inCall } from '../call/logic';
 import type { PromptPiece } from '../lib/hooks';
