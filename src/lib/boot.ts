@@ -63,7 +63,10 @@ export async function start(opts: Shell = {}) {
     onLang(() => { buildRail(); go(route.page, route.arg, true); });   // 언어를 바꾸면 틀과 지금 화면을 새 글자로 다시 그린다
     on('route', page => document.querySelectorAll<HTMLElement>('#rail [data-page]').forEach(b => b.classList.toggle('on', b.dataset.page === page)));
     await shell.pages?.(); pm('pages');
-    await Promise.race([thumbsWarm, new Promise(r => setTimeout(r, 250))]); pm('thumbs');   // 최근 초상을 미리 꺼내 둔 뒤에 첫 화면을 그린다 (빈 동그라미가 보였다 채워지지 않게 — 늦으면 기다리지 않는다)
+    // 대화 화면으로 켜면: 그 방의 메시지와 끝쪽 삽화도 먼저 꺼내 둔다 (첫 화면에 그림 칸이 빈 채로 그려졌다가 채워지지 않게). 늦으면 기다리지 않는다
+    const lastC = S.settings.lastPage === 'chat' ? S.get('chats', S.settings.lastChat) : undefined;
+    const illWarm = lastC ? S.msgsFast(lastC.id).then(async list => (await import('./illust')).Illust.warm((await import('./illust')).Illust.tailIds(list))).catch(() => { }) : Promise.resolve();
+    await Promise.race([Promise.all([thumbsWarm, illWarm]), new Promise(r => setTimeout(r, 300))]); pm('thumbs');   // 최근 초상을 미리 꺼내 둔 뒤에 첫 화면을 그린다 (빈 동그라미가 보였다 채워지지 않게 — 늦으면 기다리지 않는다)
     const last = S.settings.lastPage;
     go(S.chars.length && last && !String(last).startsWith('ext-') ? last : 'home', last === 'chat' ? S.settings.lastChat : undefined); pm('go'); watchBootSnap(); wireNotify();
     // 키 보호: 서버가 있으면 키를 서버 파일로 옮기고 브라우저에는 꼬리표만 남긴다

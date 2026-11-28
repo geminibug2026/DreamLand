@@ -4,6 +4,7 @@ import { S, DB, uid, now, msgText, emit, on, bytesToDataURL, shrinkImage } from 
 import { quickCall, streamChat, splitThink, PROVIDERS } from './engine';
 import { unzip } from './assets';
 import { parseLoose } from '../memoria/loose';
+import { quickFor } from './blobUrl';
 import * as SB from '../scenebook/prompts';
 import { orientation, sizeFor, LOOKS, withLook, parsePlanText, cameraIssue, cameraClashes, isCountTag, splitTags, tagKey, tidyTags } from '../scenebook/framing';
 import { compilePage, cutMode, pageFormat, pageRules, pageSize, placementOf, readPage, sceneLimit, type Page } from '../scenebook/comic';
@@ -267,7 +268,7 @@ async function keepNext() {
 }
 function show(id: string, b: Blob | null, data: string, save: boolean) {
   if (urls.has(id)) return;
-  if (b) { urls.set(id, URL.createObjectURL(b)); if (save) keep(id, b); } else if (data) urls.set(id, data);
+  if (b) { const u = URL.createObjectURL(b); urls.set(id, u); quickFor(u, b, 480); if (save) keep(id, b); } else if (data) urls.set(id, data);
 }
 /** 지운 그림의 사본을 치운다: 앱을 연 뒤 한 번, 한가할 때 (열쇠만 읽으므로 가볍다) */
 let tidied = false;
@@ -389,6 +390,19 @@ export const Illust = {
     const u = urls.get(id); if (u) return u;
     const d = cache.get(id); if (d) { show(id, dataToBlob(d), d, true); return urls.get(id) || ''; }
     want(id); return '';
+  },
+  /** 이미 꺼내 둔 그림인가 (꺼내러 가지 않는다) */
+  shown: (id: string) => urls.has(id),
+  /** 이 대화 끝쪽(보이는 자리) 메시지들의 삽화 그림 id */
+  tailIds(list: { sw: number; swipes: { illust?: unknown[] }[] }[], n = 4): string[] { const ids: string[] = []; for (const m of list.slice(-n)) for (const it of (m.swipes?.[m.sw]?.illust || []) as { id: string; sel?: number; versions?: { id: string }[] }[]) { const id = it.versions?.[it.sel ?? 0]?.id || it.id; if (id) ids.push(id); } return ids; },
+  /** 이 그림들을 먼저 꺼내 풀어 둔다 (대화방을 열기 전 · 켤 때 — 그림 칸이 빈 채로 그려졌다가 그림이 뒤늦게 들어오지 않게) */
+  async warm(ids: string[]): Promise<void> {
+    const need = [...new Set(ids.filter(id => id && !urls.has(id) && !gone.has(id)))]; if (!need.length) return;
+    const kept = await picGet(need), miss: string[] = [];
+    need.forEach((id, i) => { const b = kept[i]; if (b instanceof Blob && b.size) show(id, b, '', false); else miss.push(id); });
+    if (miss.length) { try { const rows = await (DB as unknown as { many(s: string, ids: string[]): Promise<(AssetRec | undefined)[]> }).many('assets', miss); miss.forEach((id, i) => { const r = rows[i]; if (r?.data) { cache.set(id, r.data); show(id, dataToBlob(r.data), r.data, true); } }); } catch { /* 그려질 때 다시 찾는다 */ } }
+    await Promise.all(need.map(id => { const u = urls.get(id); if (!u) return null; const im = new Image(); im.src = u; return im.decode().catch(() => { }); }));
+    tell();
   },
   /** 목록용 작은 그림 주소. 아직 없으면 만들러 가고 '' (되면 onPic 으로 알린다) */
   thumb(id: string): string { if (!id) return ''; const u = thumbs.get(id); if (u) return u; wantThumb(id); return ''; },

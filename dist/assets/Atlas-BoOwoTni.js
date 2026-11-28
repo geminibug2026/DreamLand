@@ -1,0 +1,1 @@
+import{t as e}from"./ui-BemTxWU0.js";var t={name:`atlas`,Component:e};export{t as page};

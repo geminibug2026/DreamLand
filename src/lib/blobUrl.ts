@@ -143,8 +143,23 @@ async function quickPut(k: string, b: Blob) {
     if (url.length <= QBYTES) m.set(k, url);
   } catch { /* 못 만들면 덮개에 그 초상만 빠진다 */ }
 }
-/** blob 초상 주소의 바로 쓰는 그림 (켤 때 덮개용 — 없으면 undefined) */
-export const quickOfBlob = (u: string) => { const k = blobKey.get(u); return k ? quickMap().get(k) : undefined; };
+/** blob 그림 주소의 아주 작은 사본 (켤 때 덮개용 — 없으면 undefined) */
+export const quickOfBlob = (u: string) => { const k = blobKey.get(u); return (k ? quickMap().get(k) : undefined) || byUrl.get(u); };
+// 초상이 아닌 그림(삽화 등)도 덮개에 넣을 작은 사본을 한가할 때 만들어 둔다 (이번 실행 동안만, 최근 12장)
+const byUrl = new Map<string, string>();
+export function quickFor(u: string, b: Blob, px = 480) {
+  setTimeout(async () => {
+    if (byUrl.has(u) || typeof OffscreenCanvas === 'undefined' || typeof createImageBitmap === 'undefined') return;
+    try {
+      const bmp = await createImageBitmap(b), k = Math.min(1, px / bmp.width), w = Math.max(1, Math.round(bmp.width * k)), h = Math.max(1, Math.round(bmp.height * k));
+      const c = new OffscreenCanvas(w, h); c.getContext('2d')!.drawImage(bmp, 0, 0, w, h); bmp.close();
+      const out = await c.convertToBlob({ type: 'image/webp', quality: 0.7 });
+      const url = await new Promise<string>((res, rej) => { const f = new FileReader(); f.onload = () => res(String(f.result)); f.onerror = rej; f.readAsDataURL(out); });
+      if (url.length > 90000) return;
+      byUrl.set(u, url); while (byUrl.size > 12) byUrl.delete(byUrl.keys().next().value as string);
+    } catch { /* 덮개에 그 그림만 빠진다 */ }
+  }, 1500);
+}
 async function make(k: string, src: string) {
   const r = await avJob({ src, px: THUMB_PX });
   if (r.blob) { await keep(k, r.blob); if (!r.orig) void tput(k, r.blob); }   // 줄이지 못한 것(원본 그대로)은 이번에만 쓴다

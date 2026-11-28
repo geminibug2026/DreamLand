@@ -1,1 +1,0 @@
-import{Kb as e,Qx as t,Wb as n}from"./boot-CwPAdrtr.js";var r=e=>e instanceof Error?e.message:String(e),i=()=>{e.page===`home`?t(`chars`,null):n()};export{i as n,r as t};

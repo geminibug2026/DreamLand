@@ -1,1 +1,0 @@
-import{t as e}from"./ui-Tx3d-pbo.js";var t={name:`atlas`,Component:e};export{t as page};
