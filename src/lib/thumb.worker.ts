@@ -67,7 +67,8 @@ self.onmessage = async (e: MessageEvent<Job>) => {
       const bmp = await createImageBitmap(j.tiny), k = Math.min(1, (j.px || 224) / bmp.width), w = Math.max(1, Math.round(bmp.width * k)), h = Math.max(1, Math.round(bmp.height * k));
       const c = new OffscreenCanvas(w, h), g = c.getContext('2d'); if (!g) { bmp.close(); return postMessage({ n, skip: true }); }
       g.drawImage(bmp, 0, 0, w, h); bmp.close();
-      const out = await c.convertToBlob({ type: 'image/webp', quality: j.q ?? 0.75 });
+      let out = await c.convertToBlob({ type: 'image/webp', quality: j.q ?? 0.75 });
+      if (out.type !== 'image/webp') out = await c.convertToBlob({ type: 'image/jpeg', quality: j.q ?? 0.78 });   // 사파리는 webp 를 못 만들어 png(무겁다)로 준다
       const FRS = (self as unknown as { FileReaderSync?: new () => { readAsDataURL(b: Blob): string } }).FileReaderSync;
       const url = FRS ? new FRS().readAsDataURL(out) : await new Promise<string>((res, rej) => { const f = new FileReader(); f.onload = () => res(String(f.result)); f.onerror = rej; f.readAsDataURL(out); });
       return postMessage({ n, url });

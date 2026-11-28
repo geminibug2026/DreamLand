@@ -534,10 +534,17 @@ export interface Store {
 }
 // 설정 저장: 잇달아 바꾸면 0.2초 모아 한 번에 쓴다. 창을 내리거나 닫을 때는 기다리지 않고 바로 쓴다 (바꾸자마자 앱을 닫아도 남게)
 let setTimer: ReturnType<typeof setTimeout> | undefined, setDirty = false;
-const writeSettings = async () => { setDirty = false; clearTimeout(setTimer); await DB.put('kv', await Vault.packSettings()); };
-export const flushSettings = () => { if (setDirty) void writeSettings(); };
+// 한 줄로 차례대로 쓴다: 금고를 켜면 묶기(암호화)가 비동기라, 겹쳐 돌면 먼저 시작한 옛 설정이 뒤늦게 새 설정을 덮을 수 있다. 차례가 오면 그때의 설정을 묶는다
+let setChain: Promise<void> = Promise.resolve();
+const writeSettings = (): Promise<void> => { setDirty = false; clearTimeout(setTimer); const job = setChain.then(async () => { await DB.put('kv', await Vault.packSettings()); }); setChain = job.catch(() => { }); return job; };
+/** 밀린 설정 저장을 지금 쓴다 (다 쓸 때까지 기다릴 수 있다) */
+export const flushSettings = (): Promise<void> => setDirty ? writeSettings() : setChain;
 if (typeof document !== 'undefined') { document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') flushSettings(); }); addEventListener('pagehide', flushSettings); }
 const ixOf: Record<string, { arr: unknown; len: number; last?: string } | undefined> = {};
+/** 지운 방 (이번 실행 동안): 지우기 전에 걸어 둔 저장(보내기 · 답 끝)이 뒤늦게 돌아도 방을 되살리지 않게 */
+const chatGone = new Set<string>();
+/** 모음마다 저장 · 지울 때 오르는 판 번호 (목록을 그 자리에서 고쳐 배열이 그대로여도 바뀐 줄 알게 — 정규식 목록 기억 등) */
+export const collVer: Record<string, number> = {};
 export const S: Store = {
   chars: [], chats: [], personas: [], lore: [], presets: [], conns: [], regex: [], settings: defaultSettings(),
   async load() {
@@ -600,7 +607,7 @@ export const S: Store = {
     const list = (this as unknown as Record<string, Colls[K][]>)[coll];
     const i = list.findIndex(x => x.id === obj.id);
     if (i >= 0) list[i] = obj; else list.push(obj);
-    if (this._ix) delete this._ix[coll]; delete ixOf[coll];   // 찾기 색인은 다음 get 때 새로 (목록을 다른 곳에서 고쳐도 낡은 색인을 믿지 않게)
+    if (this._ix) delete this._ix[coll]; delete ixOf[coll]; collVer[coll] = (collVer[coll] || 0) + 1;   // 찾기 색인은 다음 get 때 새로 (목록을 다른 곳에서 고쳐도 낡은 색인을 믿지 않게)
     if (coll === 'conns') { const packed = await Vault.packConn(obj as Conn); if (packed.sec) (obj as Conn).sec = packed.sec; await DB.put(coll, packed); }
     else if (coll === 'chars') { const before = (obj as Char).avatar; await DB.put(coll, obj); Av.settle(obj as Char, before); }
     else await DB.put(coll, obj);
@@ -611,10 +618,10 @@ export const S: Store = {
   async remove(coll, id) {
     const self = this as unknown as Record<string, { id: string }[]>;
     self[coll] = self[coll].filter(x => x.id !== id);
-    if (this._ix) delete this._ix[coll]; delete ixOf[coll];
+    if (this._ix) delete this._ix[coll]; delete ixOf[coll]; collVer[coll] = (collVer[coll] || 0) + 1;
     await DB.del(coll, id);
     if (coll === 'conns') await Secrets.del(id);
-    if (coll === 'chats') { await lazy?.one('msgs', id); await MS.remove(msgIo, id); await DB.del('mem', id); await DB.del('kv', 'vec:' + id).catch(() => { }); await DB.del('kv', 'memcp:' + id).catch(() => { }); emit('chat:deleted', id); }
+    if (coll === 'chats') { chatGone.add(id); await lazy?.one('msgs', id); await MS.remove(msgIo, id); await DB.del('mem', id); await DB.del('kv', 'vec:' + id).catch(() => { }); await DB.del('kv', 'memcp:' + id).catch(() => { }); emit('chat:deleted', id); }
     emit(coll, null);
   },
   saveSettings: () => { setDirty = true; clearTimeout(setTimer); setTimer = setTimeout(() => void writeSettings(), 200); },
@@ -640,9 +647,12 @@ export const S: Store = {
     const tail = list[list.length - 1];
     chat.updatedAt = tail ? Math.max(tail.ts || 0, tail.swipes?.[tail.sw]?.ts || 0) || now() : now();
     chat.preview = last ? msgText(last).replace(/\s+/g, ' ').slice(0, 90) : '';
+    if (chatGone.has(chat.id)) return;
     await lazy?.one('msgs', chat.id);
+    if (chatGone.has(chat.id)) return;
     const e = extVer.get(chat.id) || 0; await MS.write(msgIo, chat.id, snap || list);
     if (e === (extVer.get(chat.id) || 0)) msgKeep(chat.id, list);   // 그사이 다른 곳에서 이 방을 썼으면 다음에 다시 읽는다
+    if (chatGone.has(chat.id)) return;   // 쓰는 사이에 방이 지워졌다: 방 줄을 다시 만들지 않는다
     await this.save('chats', chat, true);
   },
   async putMsgs(chatId, list) { await lazy?.one('msgs', chatId); if (msgCache.get(chatId) !== list) msgCache.delete(chatId); await MS.write(msgIo, chatId, list); },
@@ -703,7 +713,7 @@ export const S: Store = {
     }
     await this.load();
     // 합쳐 넣을 때도 백업 설정 안의 "서로 이어 주는 것"은 들인다 (지금 것이 먼저): 캐릭터 · 프리셋 정규식 허락, 정규식 묶음, 연결 프로필, 폴더, 게시판의 캐릭터별 페르소나, 삽화의 캐릭터 생김새, 캐릭터 에셋 설정, 템플릿, 빠른 답장 세트, 전역 변수
-    if (!replace) { const inc = (data.kv as Plain[] | undefined)?.find(r => r && r.id === 'settings'); if (inc) { mergeLinks(this.settings as unknown as Plain, inc); this.saveSettings(); } }
+    if (!replace) { const inc = (data.kv as Plain[] | undefined)?.find(r => r && r.id === 'settings'); if (inc) { mergeLinks(this.settings as unknown as Plain, inc); this.saveSettings(); await flushSettings(); } }
     if (Vault.key) { for (const c of this.conns) if (c.sec) { try { Object.assign(c, JSON.parse(await Vault.dec(c.sec))); } catch { } } if (this.settings.illustSec) { try { this.settings.illust.naiKey = await Vault.dec(this.settings.illustSec); } catch { } } }
     emit('data:imported');
   },

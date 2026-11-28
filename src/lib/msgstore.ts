@@ -220,13 +220,17 @@ function sweepSoon(io: Io, chatId: string) {
   sweepT = window.setTimeout(() => idle(d => { lastSweep = Date.now(); void sweep(io, d); }), Math.max(1500, lastSweep + 20000 - Date.now()));
 }
 /** 조각마다 지금 메모리의 내용과 저장한 내용(h)을 견준다. 다르면 그 조각만 새로 쓴다. now 면 쉬지 않고 끝까지 */
+// 한 번에 하나만: 새로 시작하면(창을 내릴 때 sweepNow) 쉬며 돌던 것은 다음 쉼에서 그만둔다 (같은 조각을 두 번 견주지 않게)
+let sweepGen = 0, sweepingNow = false;
 async function sweep(io: Io, d: { timeRemaining(): number } | null) {
+  const g = ++sweepGen;
   for (const chatId of [...pending]) {
+    if (g !== sweepGen) return;
     const L = layouts.get(chatId); if (!L) { pending.delete(chatId); continue; }
     const parts = L.parts.filter(p => p.refs);
     const changed: LPart[] = [];
     for (const p of parts) {
-      if (d && d.timeRemaining() < 4) { await new Promise<void>(r => idle(n => { d = n; r(); })); if (layouts.get(chatId) !== L) break; }
+      if (d && d.timeRemaining() < 4) { await new Promise<void>(r => idle(n => { d = n; r(); })); if (g !== sweepGen) return; if (layouts.get(chatId) !== L) break; }
       if (p.refs!.some(m => dirty.has(m)) || hashOf(p.refs!) !== p.h) changed.push(p);
     }
     if (layouts.get(chatId) !== L) continue;   // 그사이 다시 저장했다: 그 저장 뒤에 다시 확인한다
@@ -257,7 +261,7 @@ async function rewrite(io: Io, chatId: string, L: Layout, changed: LPart[]) {
   if (ok) { for (const p of changed) for (const m of p.refs!) dirty.delete(m); L.checked = true; }
 }
 /** 확인을 기다리지 않고 지금 끝낸다 (창을 숨기거나 닫을 때) */
-export function sweepNow() { if (!ioRef || !pending.size) return; clearTimeout(sweepT); void sweep(ioRef, null); }
+export function sweepNow() { if (!ioRef || !pending.size || sweepingNow) return; clearTimeout(sweepT); sweepingNow = true; void sweep(ioRef, null).finally(() => { sweepingNow = false; }); }   // pagehide · 숨김이 잇달아 와도 한 번
 if (typeof document !== 'undefined') {
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') sweepNow(); });
   addEventListener('pagehide', sweepNow);

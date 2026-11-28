@@ -310,7 +310,7 @@ function mergeAt(el: Element, at: number, html: string, rest: boolean): number {
 /** 받는 중인 본문 맞추기: 앞쪽(head)이 지난번 것 뒤로 늘기만 했으면 늘어난 조각과 끝쪽만 읽어 맞춘다 (긴 답이라도 매 화면 끝부분만큼만 든다) */
 export interface StreamDom { el: Element | null; head: string; n: number }
 export function patchStream(el: Element, head: string, tail: string, d: StreamDom) {
-  if (d.el !== el || !head.startsWith(d.head)) {   // 처음 · React 가 다시 그린 뒤 · 앞쪽이 새로 짜였다: 통째로 맞추고 앞쪽 노드 수를 센다
+  if (d.el !== el || !head.startsWith(d.head) || el.childNodes.length < d.n) {   // 다른 것(확장 · 번역기)이 본문 자식을 건드렸어도 통째로 다시 맞춘다   // 처음 · React 가 다시 그린 뒤 · 앞쪽이 새로 짜였다: 통째로 맞추고 앞쪽 노드 수를 센다
     mergeAt(el, 0, head + tail, true);
     const box = (parseDoc ||= document.implementation.createHTMLDocument('')).body; box.innerHTML = head; d.n = box.childNodes.length; box.textContent = '';
     d.el = el; d.head = head; return;
@@ -354,15 +354,19 @@ async function afterDelete() {
   else { const back = holdView(); if (cur.cut >= cur.msgs.length) cur.cut = 0; cur.from = Math.max(0, cur.msgs.length - cur.shown); cur.head = Math.max(cur.from, Math.min(cur.head, cur.msgs.length)); flush('msgs'); back(); }
   drawSide(); await save(); emit('message:deleted', { chat: cur.chat, msgs: cur.msgs });
 }
+/** 받는 중인 답이 지울 범위에 들면 막는다 (지우면 답이 말없이 사라지고, 답 뒤 처리가 목록에 없는 메시지에 돈다) */
+const streamingIn = (list: Msg[]) => { if (!cur.busy || !list.some(x => cur.paint.has(x.id))) return false; toast(t('chat.msg.busyNoDelete'), 'err'); return true; };
 export async function delMsg(m: Msg) {
+  if (streamingIn([m])) return;
   if (cur.msgs.indexOf(m) < 0 || (ux().confirmDelete && !(await confirmBox(t('chat.msg.confirmDelete'), t('common.delete'), true)))) return;
   const i = cur.msgs.indexOf(m); if (i < 0) return; if (cur.cut > i) cur.cut--; emit('message:trashed', { chat: cur.chat, gone: cur.msgs.splice(i, 1), at: i, after: cur.msgs[i - 1]?.id || '' }); await afterDelete();   // 지운 것은 보관함(src/extras/trash)이 받아 둔다
 }
 /** 묻지 않고 지운다 (실리태번 확장의 deleteMessage · deleteLastMessage — 확장이 이미 사용자에게 물었다). 지운 것은 보관함이 받아 둔다 */
 export async function deleteAt(i: number) {
-  if (i < 0 || i >= cur.msgs.length) return; if (cur.cut > i) cur.cut--; emit('message:trashed', { chat: cur.chat, gone: cur.msgs.splice(i, 1), at: i, after: cur.msgs[i - 1]?.id || '' }); await afterDelete();
+  if (i < 0 || i >= cur.msgs.length || streamingIn([cur.msgs[i]])) return; if (cur.cut > i) cur.cut--; emit('message:trashed', { chat: cur.chat, gone: cur.msgs.splice(i, 1), at: i, after: cur.msgs[i - 1]?.id || '' }); await afterDelete();
 }
 export async function delFrom(m: Msg) {
+  const at = cur.msgs.indexOf(m); if (at >= 0 && streamingIn(cur.msgs.slice(at))) return;
   if (!(await confirmBox(t('chat.msg.confirmDeleteFrom'), t('common.delete'), true))) return;
   const i = cur.msgs.indexOf(m); if (i < 0) return; emit('message:trashed', { chat: cur.chat, gone: cur.msgs.splice(i), at: i, after: cur.msgs[i - 1]?.id || '' }); await afterDelete();
 }
@@ -467,13 +471,20 @@ export function speak(text: string, charId?: string, key = '') {   // 읽어 주
 
 // ════════ 보내기 · 명령 ════════
 /** 지금 바꾼 화면이 한 번 그려질 때까지 (창이 숨어 있어 그리지 않으면 0.1초 뒤) */
-const painted = () => new Promise<void>(r => { let done = false; const go = () => { if (!done) { done = true; r(); } }; requestAnimationFrame(() => setTimeout(go, 0)); setTimeout(go, 100); });
+const painted = () => new Promise<void>(r => { let done = false; const tm = setTimeout(() => go(), 100), go = () => { if (!done) { done = true; clearTimeout(tm); r(); } }; requestAnimationFrame(() => setTimeout(go, 0)); });
+/** 보내는 중인 방: 번역 · 저장 · 그려지기를 기다리는 사이에 Enter 를 또 눌러도 두 번 가지 않게 (답 받기가 시작되면 busy 가 막는다) */
+const sending = new Set<string>();
 export async function send() {
-  const inp = ui.input; if (cur.busy || !inp || !cur.chat) return;
+  const inp = ui.input; if (cur.busy || !inp || !cur.chat || sending.has(cur.chat.id)) return;
+  const room = cur.chat.id; sending.add(room);
+  try { await sendNow(inp); } finally { sending.delete(room); }
+}
+async function sendNow(inp: HTMLTextAreaElement) {
+  if (!cur.chat) return;
   const raw = inp.value.trim();
   liveTail();   // 먼 옛 메시지를 보던 중이면 끝으로 돌아와서 보낸다 (내 말과 답이 보이게)
   if (raw.startsWith('/')) {   // 명령은 STscript 로 돈다 (| 로 잇기 · 변수 · /if 따위). 틀리면 입력창에 되돌려 고칠 수 있게
-    inp.value = ''; inp.style.height = 'auto';
+    inp.value = ''; inp.style.height = 'auto'; inp.dispatchEvent(new Event('input', { bubbles: true }));   // 비웠다고 알린다 (명령 목록이 열린 채 남지 않게)
     const { runQrScript } = await import('../stscript/host');
     await runQrScript(raw, { onError: () => { if (ui.input && !ui.input.value) { ui.input.value = raw; ui.input.dispatchEvent(new Event('input')); } } });
     return;
@@ -519,9 +530,9 @@ export function stopGroupAuto() { clearTimeout(groupAutoTimer); groupAutoRun = 0
 
 // [명령, 인자 키, 설명 키] — 인자 이름 · 설명은 그릴 때 t() 로
 const HELP_KEYS: [string, string, string][] = [['/roll', '', 'roll'], ['/sys', 'text', 'sys'], ['/continue', '', 'continue'], ['/regen', '', 'regen'], ['/imp', '', 'imp'],
-  ['/note', 'text', 'note'], ['/setvar', 'nameValue', 'setvar'], ['/getvar', 'name', 'getvar'], ['/bg', 'url', 'bg']];
+  ['/note', 'text', 'note'], ['/setvar', 'nameValue', 'setvar'], ['/getvar', 'name', 'getvar'], ['/bg', 'url', 'bg'], ['/top', '', 'top'], ['/bottom', '', 'bottom']];
 const HELP = (): [string, string][] => HELP_KEYS.map(([c, a, d]) => [c === '/roll' ? '/roll 2d6+1' : a ? c + ' ' + t('chat.cmd.arg.' + a) : c, t('chat.cmd.help.' + d)]);
-const ALIAS: Record<string, string[]> = { '/roll': ['/r', '/dice'], '/sys': ['/narrate'], '/continue': ['/cont'], '/imp': ['/impersonate'], '/help': ['/?'] };
+const ALIAS: Record<string, string[]> = { '/roll': ['/r', '/dice'], '/sys': ['/narrate'], '/continue': ['/cont'], '/imp': ['/impersonate'], '/help': ['/?'], '/top': ['/맨위', '/처음'], '/bottom': ['/맨아래', '/끝'] };
 /** 입력창의 명령어 목록: 기본 명령어 + 기능 · 확장이 등록한 명령어 */
 export function commandList(): CmdItem[] {
   const base: CmdItem[] = [...HELP(), ['/help', t('chat.cmd.help.help')] as [string, string]].map(([c, d]) => { const [cmd, ...a] = c.split(' '); return { cmd, args: a.join(' '), help: d, alias: ALIAS[cmd] }; });
@@ -558,6 +569,13 @@ export async function command(line: string): Promise<unknown> {
     case '/setvar': (chat.vars ||= {})[rest[0]] = rest.slice(1).join(' '); await S.save('chats', chat, true); toast(`${rest[0]} = ${rest.slice(1).join(' ')}`); if (cur.drawer) drawDrawer(); return;
     case '/getvar': return toast(`${rest[0]} = ${chat.vars?.[rest[0]] ?? t('chat.cmd.noValue')}`);
     case '/bg': chat.bg = arg; await S.save('chats', chat, true); return drawMain();
+    // 맨 위: 첫 메시지까지 펼쳐 그린 뒤 맨 위로 (긴 방은 앞부분을 그리지 않고 두었다) · 맨 아래: 옛 메시지를 보던 중이면 최신으로 돌아와 맨 아래로
+    case '/top': case '/맨위': case '/처음': {
+      if (!cur.msgs.length) return; unpin(); showAt(0, true);
+      const sc = ui.scroll; if (!sc) return;
+      selfScroll(sc, 0); requestAnimationFrame(() => { selfScroll(sc, 0); atBottom = false; }); return;
+    }
+    case '/bottom': case '/맨아래': case '/끝': { liveTail(); const sc = ui.scroll; if (sc) { selfScroll(sc, sc.scrollHeight); requestAnimationFrame(() => selfScroll(sc, sc.scrollHeight)); } atBottom = true; return; }
     case '/help': case '/?': return openModal({ title: t('chat.cmd.title'), body: <div className="help">{[...HELP(), ...[...X.commands].map(([k, v]): [string, string] => [k, v.help || t('chat.cmd.extension')])].map(([c, d], i) => <div className="help-row" key={i}><code>{c}</code><span>{d}</span></div>)}</div> });
     default: {
       const ext = X.commands.get(cmd.toLowerCase());
@@ -802,7 +820,7 @@ export async function generate(type: GenType = 'normal', opt: GenOpt = {}): Prom
   let speaker = opt.speaker || (type === 'normal' || type === 'impersonate' ? pickSpeaker(chat, msgs, chars) : (S.get('chars', last.charId) || chars[0]));
   const preset = S.presetFor(chat), persona = S.persona(chat);
   const inScene = modeOf(chat) === 'talk' && !!chat.scene?.on, talkNow = modeOf(chat) === 'talk' && !inScene;
-  if (!opt.chime) { cur.chimeRun = opt.proactive ? 0 : cur.chimeRun || 0; clearTimeout(chimeTimer); }
+  if (!opt.chime && shown()) { cur.chimeRun = opt.proactive ? 0 : cur.chimeRun || 0; clearTimeout(chimeTimer); }   // 다른 방(뒤에서 받는 답)은 지금 방의 끼어들기를 건드리지 않는다
   // 오프라인인 캐릭터는 답하지 않는다. 그룹이면 깨어 있는 다른 캐릭터가 받고, 아무도 없으면 깨어난 뒤에 답한다
   if (talkNow && mo('presenceDelay') && type === 'normal' && !opt.proactive && !opt.chime && presenceOf(chat, speaker).status === 'offline') {
     const up = opt.speaker ? [] : awakeChars(chat).filter(c => presenceOf(chat, c).status !== 'offline');
@@ -865,9 +883,10 @@ export async function generate(type: GenType = 'normal', opt: GenOpt = {}): Prom
   const paint = () => {   // 이 메시지 하나만 고친다
     raf = 0; if (!target) return;
     const began = paintAt = performance.now(); requestAnimationFrame(() => { paintMs = performance.now() - began; });   // 다음 화면이 시작될 때까지 = 꾸미기 + 배치 + 그리기
+    // 다른 방을 보고 있다: 꾸미지 않는다 (지금 보는 방의 모드 · 정규식으로 잘못 꾸미고 힘만 든다). 돌아오면 '입력 중'을 보이다가 다음 조각에서 제대로 그린다
+    if (!shown()) { cur.paint.set(target.id, TYPING); return; }
     const part = talkStagger ? { head: '', tail: '' } : streamBody(target, stream), head = part.head, tail = head || part.tail ? part.tail : TYPING, html = head + tail;
     cur.paint.set(target.id, html);
-    if (!shown()) return;   // 다른 방을 보고 있다: 이 방으로 돌아오면 목록이 cur.paint 에서 받는 중인 글을 그린다
     // 본문만 바뀌었으면 React 를 거치지 않고 그 자리의 글만 바꾼다 (생각 글이 늘었거나 아직 그리지 않았으면 메시지를 다시 그린다)
     const rl = (sw?.reasoning || '').length;
     if (bodyEl?.isConnected && rl === reasonLen) patchStream(bodyEl, head, tail, streamDom);

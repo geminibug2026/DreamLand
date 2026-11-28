@@ -139,7 +139,8 @@ async function tinyOf(b: Blob, px: number, q: number): Promise<string | null> {
   if (typeof OffscreenCanvas === 'undefined' || typeof createImageBitmap === 'undefined') return null;
   const bmp = await createImageBitmap(b), k = Math.min(1, px / bmp.width), w = Math.max(1, Math.round(bmp.width * k)), h = Math.max(1, Math.round(bmp.height * k));
   const c = new OffscreenCanvas(w, h); c.getContext('2d')!.drawImage(bmp, 0, 0, w, h); bmp.close();
-  const out = await c.convertToBlob({ type: 'image/webp', quality: q });
+  let out = await c.convertToBlob({ type: 'image/webp', quality: q });
+  if (out.type !== 'image/webp') out = await c.convertToBlob({ type: 'image/jpeg', quality: q });   // 사파리: webp 대신 png 가 오면 너무 커서 덮개에서 빠진다
   return new Promise<string>((res, rej) => { const f = new FileReader(); f.onload = () => res(String(f.result)); f.onerror = rej; f.readAsDataURL(out); });
 }
 async function quickPut(k: string, b: Blob) {

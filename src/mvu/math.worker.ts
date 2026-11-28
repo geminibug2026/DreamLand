@@ -4,5 +4,6 @@ import { evalMath } from './mathEval';
 self.onmessage = (e: MessageEvent<{ id: number; list: string[] }>) => {
   const { id, list } = e.data;
   const out = list.map(s => { try { const r = evalMath(s); return r ? { v: r.v as unknown } : null; } catch { return null; } });
-  (self as unknown as Worker).postMessage({ id, out });
+  try { (self as unknown as Worker).postMessage({ id, out }); }
+  catch { (self as unknown as Worker).postMessage({ id, out: out.map(o => (o && (typeof o.v === 'number' || typeof o.v === 'string') ? o : null)) }); }   // 넘길 수 없는 값이 섞였으면 그것만 빼고 (일꾼이 죽지 않게)
 };

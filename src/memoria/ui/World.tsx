@@ -1,5 +1,5 @@
 // 장기기억 — 세계 탭: 인물 도감 · 관계선 · 아이템 도감 · 서약 · 캐논 · 상태 보드 · 자료실 (옛 memoria-views.js 의 vWorld)
-import { Children, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
+import { Fragment, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
 import { Btn } from '../../kit';
 import { confirmBox, openModal, type FormDefs, toast } from '../../ui';
 import { bondMapSvg } from '../story';
@@ -115,8 +115,13 @@ function claimLabel(c: RecordClaim): string {
   if (c.src === 'cast') return t('memoria.world.conflict.src.cast', { name: c.name, field: ({ age: t('memoria.world.cast.f.age'), appearance: t('memoria.world.cast.f.appearance'), occupation: t('memoria.world.cast.f.occupation') } as Record<string, string>)[c.field] || c.field });
   return t('memoria.world.conflict.src.memory', { kind: c.field === 'preference' ? t('memoria.kindName.preference') : t('memoria.kindName.fact') });
 }
-const pline = (ic: ReactNode, title: string, ...body: ReactNode[]) => <p className="mm-pline" title={title}>{ic}<span>{Children.toArray(body)}</span></p>;
-const row = (key: string, cls: string, text: ReactNode, ...tools: ReactNode[]) => <div key={key} className={`mm-row${cls ? ' ' + cls : ''}`}><div className="mm-row-text">{text}</div>{Children.toArray(tools)}</div>;
+// 여러 조각을 열쇠 붙여 늘어놓는다 (Children.toArray 는 React 19 개발 모드에서 "열쇠 없음" 경고를 냈다)
+const keyed = (xs: ReactNode[]) => xs.map((x, i) => <Fragment key={i}>{x}</Fragment>);
+const pline = (ic: ReactNode, title: string, ...body: ReactNode[]) => <p className="mm-pline" title={title}>{ic}<span>{keyed(body)}</span></p>;
+/** 목록 한 줄 — 윗줄은 꼬리표 · 이름과 단추, 그 아래 본문은 폭 전체를 쓴다.
+ *  (글 옆에 단추를 세워 두니 글이 좁게 꺾여 읽기 답답했고, 단추 자리도 글 길이에 따라 줄마다 달랐다) */
+const row = (key: string, cls: string, head: ReactNode, body: ReactNode, ...tools: ReactNode[]) => <div key={key} className={`mm-row mm-entry${cls ? ' ' + cls : ''}`}>
+  <div className="mm-entry-head">{head}</div><div className="mm-entry-tools">{keyed(tools)}</div>{body ? <div className="mm-entry-body">{body}</div> : null}</div>;
 
 export function World({ st }: { st: StOpen }) {
   const { LOCKS, SCOPES, DOSSIER_MAX, chunkDossier } = memMod, { uid, now, pickFiles } = core, M = Mx();
@@ -167,7 +172,8 @@ export function World({ st }: { st: StOpen }) {
   // ── 아이템 도감
   const addItem = () => editItemBox(st);
   const itemSec = <Sec title={t('memoria.world.item.title')} desc={t('memoria.world.item.desc')} tools={<Btn label={t('common.add')} ic="plus" cls="ghost" title={t('memoria.world.item.add')} onClick={() => void addItem()} />}>
-    <div className="mm-rows">{[...mem.items].sort((a, b) => (b.updated ?? b.turn ?? 0) - (a.updated ?? a.turn ?? 0)).map((it: Item) => row(it.id, it.disabled ? 'off' : it.dormant != null ? 'mm-dormant' : '', <>{it.dormant != null ? <><Revive title={t('memoria.world.item.reviveTitle')} onClick={async () => { delete it.dormant; await M.save(mem); st.draw(); }} />{' '}</> : null}<b>{it.name}</b>{it.holder ? <small>{` (${it.holder})`}</small> : null}{it.meaning ? ` — ${it.meaning}` : null}{it.status ? <small>{` [${it.status}]`}</small> : null}</>, tog(it, 'disabled', t('memoria.world.excludeInj'), t('memoria.world.include')), <Del st={st} arr="items" x={it} what={t('memoria.world.item.what')} />))}
+    <div className="mm-rows">{[...mem.items].sort((a, b) => (b.updated ?? b.turn ?? 0) - (a.updated ?? a.turn ?? 0)).map((it: Item) => row(it.id, it.disabled ? 'off' : it.dormant != null ? 'mm-dormant' : '', <>{it.dormant != null ? <Revive title={t('memoria.world.item.reviveTitle')} onClick={async () => { delete it.dormant; await M.save(mem); st.draw(); }} /> : null}<b>{it.name}</b>{it.holder ? <small>{it.holder}</small> : null}</>,
+      it.meaning || it.status ? <>{it.meaning ? <p className="mm-entry-text">{it.meaning}</p> : null}{it.status ? <small>{it.status}</small> : null}</> : null, tog(it, 'disabled', t('memoria.world.excludeInj'), t('memoria.world.include')), <Del st={st} arr="items" x={it} what={t('memoria.world.item.what')} />))}
       {!mem.items.length ? <None text={cfg.items ? t('memoria.world.item.empty') : t('memoria.world.item.emptyOff')} /> : null}</div>
   </Sec>;
 
@@ -199,17 +205,21 @@ export function World({ st }: { st: StOpen }) {
     catch (e) { toast(t('memoria.world.pledge.veilFail', { error: (e as Error).message }), 'err'); }
   };
   const pledgeSec = <Sec title={t('memoria.world.pledge.title')} desc={t('memoria.world.pledge.desc')} tools={<>{bare ? <Btn label={t('memoria.world.pledge.veilBtn', { n: bare })} ic="sparkle" cls="ghost" title={t('memoria.world.pledge.veilBtnTitle')} onClick={() => void makeVeils()} /> : null}{mem.pledges.some(p => p.status === 'active' && p.kind !== 'author_plan') ? <Btn label={t('memoria.world.pledge.sweepBtn')} ic="search" cls="ghost" title={t('memoria.world.pledge.sweepBtnTitle')} onClick={() => void sweep()} /> : null}<Btn label={t('common.add')} ic="plus" cls="ghost" title={t('memoria.world.pledge.add')} onClick={() => void editPledge()} /></>}>
-    <div className="mm-rows">{[...mem.pledges].sort((a, b) => rank(a) - rank(b) || (a.priority || 2) - (b.priority || 2)).slice(0, pledgeN).map(p => row(p.id, p.status === 'resolved' ? 'done' : p.status === 'dormant' || pledgeHeldBack(p) ? 'mm-dormant' : '', <><em className={`mm-lock l-${safe(p.kind)}`}>{LOCK_KO[p.kind] || p.kind}</em>
-      {p.status === 'dormant' ? <em className="mm-tag dash" title={t('memoria.world.pledge.dormantTitle')}>{t('memoria.world.pledge.dormant')}</em> : null} <span className="mm-pledge-text"><Tr>{p.summary}</Tr></span><small>{` (P${p.priority || 2}${p.turn != null ? ` · t${p.turn + 1}` : ''}${p.manual ? t('memoria.world.pledge.manual') : ''})`}</small>
-      {p.status !== 'resolved' && dueText(mem, p) ? <em className="mm-tag mm-due" title={t('memoria.world.pledge.dueTitle')}>{dueText(mem, p)}</em> : null}
-      {p.kind === 'author_plan' && p.status === 'active' ? <small className="mm-lock-now" title={t('memoria.world.pledge.veilTitle')}>{` ${p.veil ? t('memoria.world.pledge.veilShown', { text: p.veil }) : t('memoria.world.pledge.veilNone')}`}</small> : null}
-      {p.kind === 'feeling' && (p.cause || p.needs) ? <small className="mm-lock-now">{` ${[p.cause, p.needs].filter(Boolean).join(' → ')}`}</small> : null}
-      {p.latest?.text && p.status !== 'resolved' ? <small className="mm-lock-now" title={t('memoria.world.pledge.nowTitle')}>{` ${t('memoria.world.pledge.now', { text: p.latest.text })}`}</small> : null}
-      {p.status === 'resolved' ? <button type="button" className={`mm-tag mm-outcome o-${p.outcome || 'none'}`} title={t('memoria.world.pledge.outcomeTitle')} onClick={() => void cycleOutcome(p)}>{t(`memoria.world.pledge.outcome.${p.outcome || 'none'}`)}</button> : null}
-      {p.resolution && p.status === 'resolved' ? <small className="mm-resolution" title={t('memoria.world.pledge.resolution')}>{` — ${p.resolution}`}</small> : null}
-      {p.suggestResolved && p.status === 'active' ? <><em className="mm-suggest" title={(p.suggestHow ? t('memoria.world.pledge.suggestHowTitle', { how: p.suggestHow }) : t('memoria.world.pledge.suggestTitle')) + (pledgeHeldBack(p) ? t('memoria.world.pledge.heldNote') : '')}><Ico name="bell" size={12} />{pledgeHeldBack(p) ? t('memoria.world.pledge.suggestHeld') : t('memoria.world.pledge.suggest')}{p.suggestOutcome ? ` · ${t(`memoria.world.pledge.outcome.${p.suggestOutcome}`)}` : ''}</em>
-        <button type="button" className="mm-tag dash mm-revive" title={t('memoria.world.pledge.stillValidTitle')} onClick={() => void uphold(p)}>{t('memoria.world.pledge.stillValid')} ↺</button></> : null}</>,
-      <Ib name={p.status === 'active' ? 'check' : 'refresh'} title={p.status === 'active' ? t('memoria.world.pledge.markResolved') : p.status === 'dormant' ? t('memoria.world.pledge.wake') : t('memoria.world.pledge.reactivate')} onClick={() => flip(p)} />, <Ib name="edit" title={t('common.edit')} onClick={() => editPledge(p)} />, <Del st={st} arr="pledges" x={p} what={t('memoria.world.pledge.what')} />))}{pledgeMore}
+    <div className="mm-rows">{[...mem.pledges].sort((a, b) => rank(a) - rank(b) || (a.priority || 2) - (b.priority || 2)).slice(0, pledgeN).map(p => { const due = p.status !== 'resolved' ? dueText(mem, p) : '';
+      return row(p.id, `mm-pledge${p.status === 'resolved' ? ' done' : p.status === 'dormant' || pledgeHeldBack(p) ? ' mm-dormant' : ''}`,
+      <><em className={`mm-lock l-${safe(p.kind)}`}>{LOCK_KO[p.kind] || p.kind}</em>
+        {p.status === 'dormant' ? <em className="mm-tag dash" title={t('memoria.world.pledge.dormantTitle')}>{t('memoria.world.pledge.dormant')}</em> : null}
+        {due ? <em className="mm-tag mm-due" title={t('memoria.world.pledge.dueTitle')}>{due}</em> : null}
+        {p.status === 'resolved' ? <button type="button" className={`mm-tag mm-outcome o-${p.outcome || 'none'}`} title={t('memoria.world.pledge.outcomeTitle')} onClick={() => void cycleOutcome(p)}>{t(`memoria.world.pledge.outcome.${p.outcome || 'none'}`)}</button> : null}
+        <small className="mm-entry-meta">{`P${p.priority || 2}${p.turn != null ? ` · t${p.turn + 1}` : ''}${p.manual ? t('memoria.world.pledge.manual') : ''}`}</small></>,
+      <><p className="mm-entry-text"><Tr>{p.summary}</Tr></p>
+        {p.resolution && p.status === 'resolved' ? <small className="mm-resolution" title={t('memoria.world.pledge.resolution')}>{p.resolution}</small> : null}
+        {p.kind === 'author_plan' && p.status === 'active' ? <small className="mm-lock-now" title={t('memoria.world.pledge.veilTitle')}>{p.veil ? t('memoria.world.pledge.veilShown', { text: p.veil }) : t('memoria.world.pledge.veilNone')}</small> : null}
+        {p.kind === 'feeling' && (p.cause || p.needs) ? <small className="mm-lock-now">{[p.cause, p.needs].filter(Boolean).join(' → ')}</small> : null}
+        {p.latest?.text && p.status !== 'resolved' ? <small className="mm-lock-now" title={t('memoria.world.pledge.nowTitle')}>{t('memoria.world.pledge.now', { text: p.latest.text })}</small> : null}
+        {p.suggestResolved && p.status === 'active' ? <div className="mm-entry-chips"><em className="mm-suggest" title={(p.suggestHow ? t('memoria.world.pledge.suggestHowTitle', { how: p.suggestHow }) : t('memoria.world.pledge.suggestTitle')) + (pledgeHeldBack(p) ? t('memoria.world.pledge.heldNote') : '')}><Ico name="bell" size={12} />{pledgeHeldBack(p) ? t('memoria.world.pledge.suggestHeld') : t('memoria.world.pledge.suggest')}{p.suggestOutcome ? ` · ${t(`memoria.world.pledge.outcome.${p.suggestOutcome}`)}` : ''}</em>
+          <button type="button" className="mm-tag dash mm-revive" title={t('memoria.world.pledge.stillValidTitle')} onClick={() => void uphold(p)}>{t('memoria.world.pledge.stillValid')} ↺</button></div> : null}</>,
+      <Ib name={p.status === 'active' ? 'check' : 'refresh'} title={p.status === 'active' ? t('memoria.world.pledge.markResolved') : p.status === 'dormant' ? t('memoria.world.pledge.wake') : t('memoria.world.pledge.reactivate')} onClick={() => flip(p)} />, <Ib name="edit" title={t('common.edit')} onClick={() => editPledge(p)} />, <Del st={st} arr="pledges" x={p} what={t('memoria.world.pledge.what')} />); })}{pledgeMore}
       {!mem.pledges.length ? <None text={t('memoria.world.pledge.empty')} /> : null}</div>
   </Sec>;
 
@@ -217,7 +227,7 @@ export function World({ st }: { st: StOpen }) {
   const canonDefs: FormDefs = [{ k: 'key', label: t('memoria.world.canon.f.key'), half: true }, { k: 'scope', label: t('memoria.world.canon.f.scope'), type: 'select', opts: SCOPES, half: true }, { k: 'value', label: t('memoria.world.content'), type: 'area', rows: 2 }];
   const editCanon = async (c?: CanonRow) => { const d = await editBox<Partial<CanonRow>>(c ? t('memoria.world.canon.edit') : t('memoria.world.canon.add'), c || { scope: 'world', key: '', value: '' }, canonDefs); if (!d?.key?.trim() || !d.value?.trim()) return; d.key = d.key.trim().toLowerCase().replace(/[\s-]+/g, '_'); if (c) Object.assign(c, d, { manual: true }); else mem.canon.push({ id: uid(), ...d, prev: null, manual: true, turn: T } as CanonRow); await M.save(mem); st.draw(); };
   const canonSec = <Sec title={t('memoria.world.canon.title')} desc={t('memoria.world.canon.desc')} tools={<Btn label={t('common.add')} ic="plus" cls="ghost" title={t('memoria.world.canon.add')} onClick={() => void editCanon()} />}>
-    <div className="mm-rows">{mem.canon.slice(0, canonN).map(c => row(c.id, '', <><b>{c.key}</b> = {c.value}<small>{` (${c.scope}${c.scopeName ? ':' + c.scopeName : ''}${c.turn != null ? ` · t${c.turn + 1}` : ''})`}</small></>, <Ib name="edit" title={t('common.edit')} onClick={() => editCanon(c)} />, <Del st={st} arr="canon" x={c} what={t('memoria.world.canon.what')} />))}{canonMore}{!mem.canon.length ? <None text={t('memoria.world.canon.empty')} /> : null}</div>
+    <div className="mm-rows">{mem.canon.slice(0, canonN).map(c => row(c.id, '', <><b className="mm-entry-key">{c.key}</b><small className="mm-entry-meta">{`${c.scope}${c.scopeName ? ':' + c.scopeName : ''}${c.turn != null ? ` · t${c.turn + 1}` : ''}`}</small></>, <p className="mm-entry-text">{c.value}</p>, <Ib name="edit" title={t('common.edit')} onClick={() => editCanon(c)} />, <Del st={st} arr="canon" x={c} what={t('memoria.world.canon.what')} />))}{canonMore}{!mem.canon.length ? <None text={t('memoria.world.canon.empty')} /> : null}</div>
   </Sec>;
 
   // ── 상태 보드
@@ -237,7 +247,7 @@ export function World({ st }: { st: StOpen }) {
   const addFile = async () => { const [f] = await pickFiles({ accept: '.txt,.md,text/plain' }); if (!f) return; const text = await f.text(); if (over(text.length)) return; await putDoc(f.name.replace(/\.[^.]+$/, ''), text); };
   const showDoc = (d: DossierDoc) => openModal({ title: d.title, wide: true, body: <div className="mm-review-list">{d.chunks.map((c, i) => <article key={i} className="mm-diff"><header><b>{t('memoria.world.doc.passage', { n: i + 1 })}</b></header><div className="mm-after">{c}</div></article>)}</div> });
   const dossierSec = <Sec title={t('memoria.world.doc.title')} desc={t('memoria.world.doc.desc')} tools={<><Btn label={t('common.add')} ic="plus" cls="ghost" title={t('memoria.world.doc.add')} onClick={() => void addDoc()} /><Btn label={t('memoria.world.doc.file')} ic="upload" cls="ghost" title={t('memoria.world.doc.fileTitle')} onClick={() => void addFile()} /></>}>
-    <div className="mm-rows">{mem.dossier.map(d => row(d.id, d.disabled ? 'off' : '', <><b>{d.title}</b><small>{t('memoria.world.doc.stats', { n: d.chunks.length, chars: d.chunks.reduce((n, c) => n + c.length, 0).toLocaleString() })}</small></>, <Ib name="note" title={t('memoria.world.doc.view')} onClick={() => showDoc(d)} />, tog(d, 'disabled', t('memoria.world.excludeInj'), t('memoria.world.include')), <Del st={st} arr="dossier" x={d} what={t('memoria.world.doc.what')} />))}
+    <div className="mm-rows">{mem.dossier.map(d => row(d.id, d.disabled ? 'off' : '', <><b>{d.title}</b><small className="mm-entry-meta">{t('memoria.world.doc.stats', { n: d.chunks.length, chars: d.chunks.reduce((n, c) => n + c.length, 0).toLocaleString() })}</small></>, null, <Ib name="note" title={t('memoria.world.doc.view')} onClick={() => showDoc(d)} />, tog(d, 'disabled', t('memoria.world.excludeInj'), t('memoria.world.include')), <Del st={st} arr="dossier" x={d} what={t('memoria.world.doc.what')} />))}
       {!mem.dossier.length ? <None text={t('memoria.world.doc.empty')} /> : null}</div>{chars ? <div className="mm-budget"><span className="mm-tok">{t('memoria.world.doc.usage', { chars: chars.toLocaleString(), max: DOSSIER_MAX.toLocaleString() })}</span><Meter v={chars} max={DOSSIER_MAX} cls="big" /></div> : null}
   </Sec>;
   // ── 서로 맞지 않는 기록 — 찾은 것이 있을 때만 맨 위에

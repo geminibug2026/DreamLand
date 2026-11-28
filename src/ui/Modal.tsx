@@ -26,7 +26,7 @@ const host = () => { const h = document.getElementById('modals')!; watchOpen(h);
 let watched: Element | null = null;
 function watchOpen(h: Element) {
   if (watched === h) return; watched = h;
-  const sync = () => document.documentElement.classList.toggle('modal-open', !!document.querySelector('.modal-wrap'));
+  const sync = () => document.documentElement.classList.toggle('modal-open', !!h.querySelector(':scope > .modal-wrap'));
   new MutationObserver(sync).observe(h, { childList: true }); sync();
 }
 if (typeof document !== 'undefined') { const h = document.getElementById('modals'); if (h) watchOpen(h); }
@@ -48,14 +48,26 @@ export function Modal({ title, wide = false, actions = [], onClose, handle, wrap
   useLayoutEffect(() => {
     const s = st.current;
     if (!wrap.isConnected) host().append(wrap);
-    // Esc 는 맨 위 창만 닫는다 (옛 코드가 띄운 창과도 같은 자리를 쓴다)
-    const key = (e: KeyboardEvent) => { if (e.key === 'Escape' && wrap === host().lastElementChild) close(); };
+    // Esc 는 맨 위 창만 닫는다 (옛 코드가 띄운 창과도 같은 자리를 쓴다). Tab 은 맨 위 창 안에서만 돈다 (뒤 화면으로 초점이 빠져나가지 않게)
+    const prev = document.activeElement as HTMLElement | null;
+    const key = (e: KeyboardEvent) => {
+      if (wrap !== host().lastElementChild) return;
+      if (e.key === 'Escape') { close(); return; }
+      if (e.key !== 'Tab') return;
+      const f = [...wrap.querySelectorAll<HTMLElement>('a[href], button:not(:disabled), input:not(:disabled), textarea:not(:disabled), select:not(:disabled), [tabindex]:not([tabindex="-1"])')].filter(el => el.offsetParent !== null);
+      if (!f.length) return;
+      const at = f.indexOf(document.activeElement as HTMLElement);
+      if (e.shiftKey ? at <= 0 : at === f.length - 1 || at < 0) { e.preventDefault(); (e.shiftKey ? f[f.length - 1] : f[0]).focus(); }
+    };
     const down = (e: MouseEvent) => { if (e.target === wrap) close(); };
     document.addEventListener('keydown', key); wrap.addEventListener('mousedown', down);
     const t = setTimeout(() => wrap.querySelector<HTMLElement>('input,textarea,select')?.focus(), 60);
     s.handle?.({ close, el: wrap });
     return () => {
       clearTimeout(t); document.removeEventListener('keydown', key); wrap.removeEventListener('mousedown', down);
+      // 닫히면 창을 열었던 자리로 초점을 돌려준다 (키보드 · 화면 읽기 프로그램이 처음부터 다시 찾지 않게). 그사이 다른 곳에 초점을 줬으면 건드리지 않는다
+      requestAnimationFrame(() => { const a = document.activeElement; const typing = !!prev && (prev.matches('input, textarea, select, [contenteditable]') && matchMedia('(pointer: coarse)').matches);   // 휴대폰: 입력칸으로 돌려주면 키보드가 튀어 올라온다
+        if (prev?.isConnected && !typing && (!a || a === document.body || wrap.contains(a))) { try { prev.focus({ preventScroll: true }); } catch { /* 초점을 못 받는 요소 */ } } });
       if (!wrap.isConnected) return;
       // 내려갈 때도 옛 것처럼 흐려지며 사라지게, 지금 모습을 본뜬 것을 잠시 남긴다
       const left = s.closedAt ? FADE - (performance.now() - s.closedAt) : FADE;

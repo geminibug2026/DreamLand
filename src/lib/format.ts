@@ -6,28 +6,32 @@ import { Server } from './server';
 const BAD_TAGS = new Set(['script', 'iframe', 'object', 'embed', 'link', 'meta', 'base', 'form', 'input', 'button', 'textarea', 'select', 'frame', 'frameset', 'applet', 'title', 'head', 'html', 'body', 'noscript', 'noembed', 'noframes', 'xmp', 'plaintext', 'template', 'math', 'portal']);
 const blockRemote = () => !!(S.settings as { security?: { blockRemoteImages?: boolean } }).security?.blockRemoteImages;
 
+// 정화는 빈 문서 하나를 돌려쓴다 (부를 때마다 DOMParser 로 새 문서를 만들면 받는 중 매 화면 그만큼 든다). 브라우징 문맥이 없는 문서라 그림을 받거나 스크립트를 돌리지 않는다
+let sanDoc: Document | null = null;
+// eslint-disable-next-line no-control-regex
+const ADDR_JUNK = /[\u0000-\u0020\u00a0\u200b-\u200f\u2028\u2029\ufeff]+/g;
+const MEDIA = new Set(['img', 'video', 'audio', 'source']);
 export function sanitize(html: string): string {
-  const doc = new DOMParser().parseFromString(`<body>${html}</body>`, 'text/html');
-  const walk = (node: Element) => {
-    for (const el of [...node.children]) {
-      const tag = el.tagName.toLowerCase();
-      if (BAD_TAGS.has(tag)) { el.remove(); continue; }
-      if (tag === 'style') { el.textContent = scopeCss(el.textContent); continue; }
-      for (const a of [...el.attributes]) {
-        // eslint-disable-next-line no-control-regex
-        const n = a.name.toLowerCase(), v = a.value.toLowerCase().replace(/[\u0000-\u0020\u00a0\u200b-\u200f\u2028\u2029\ufeff]+/g, '');   // 브라우저가 주소에서 무시하는 제어 문자까지 걷고 본다
-        if (n.startsWith('on') || n === 'srcdoc' || n === 'formaction') el.removeAttribute(a.name);
-        else if ((n === 'href' || n === 'src' || n === 'xlink:href' || n === 'action') && /^(javascript|vbscript|data:text\/html)/.test(v)) el.removeAttribute(a.name);
-        else if (n === 'style' && /expression\(|javascript:|position:fixed|@import/.test(v)) el.removeAttribute(a.name);
-      }
-      if (tag === 'a') { el.setAttribute('target', '_blank'); el.setAttribute('rel', 'noopener noreferrer'); }
-      if (blockRemote() && ['img', 'video', 'audio', 'source'].includes(tag) && /^(https?:)?\/\//i.test(el.getAttribute('src') || '')) { const a = doc.createElement('a'); a.href = el.getAttribute('src') as string; a.textContent = tr('format.remoteImage'); a.target = '_blank'; a.rel = 'noopener noreferrer'; el.replaceWith(a); continue; }
-      if (tag === 'img') el.setAttribute('referrerpolicy', 'no-referrer');
-      walk(el);
+  const doc = (sanDoc ||= document.implementation.createHTMLDocument('')), body = doc.body, remote = blockRemote();
+  body.innerHTML = html;
+  // 요소를 한 번에 훑는다 (예전처럼 자식마다 배열을 새로 만들며 내려가지 않게). 지운 요소의 자손도 목록에 남지만 이미 떨어져 나가 화면에 오지 않는다
+  for (const el of body.querySelectorAll('*')) {
+    const tag = el.localName;
+    if (BAD_TAGS.has(tag)) { el.remove(); continue; }
+    if (tag === 'style') { el.textContent = scopeCss(el.textContent); continue; }
+    const at = el.attributes;
+    for (let k = at.length - 1; k >= 0; k--) {
+      const a = at[k], n = a.name.toLowerCase();
+      if (n.startsWith('on') || n === 'srcdoc' || n === 'formaction') { el.removeAttribute(a.name); continue; }
+      if (n !== 'href' && n !== 'src' && n !== 'xlink:href' && n !== 'action' && n !== 'style') continue;
+      const v = a.value.toLowerCase().replace(ADDR_JUNK, '');   // 브라우저가 주소에서 무시하는 제어 문자까지 걷고 본다
+      if (n === 'style' ? /expression\(|javascript:|position:fixed|@import/.test(v) : /^(javascript|vbscript|data:text\/html)/.test(v)) el.removeAttribute(a.name);
     }
-  };
-  walk(doc.body);
-  return doc.body.innerHTML;
+    if (tag === 'a') { el.setAttribute('target', '_blank'); el.setAttribute('rel', 'noopener noreferrer'); }
+    if (remote && MEDIA.has(tag) && /^(https?:)?\/\//i.test(el.getAttribute('src') || '')) { const a = doc.createElement('a'); a.href = el.getAttribute('src') as string; a.textContent = tr('format.remoteImage'); a.target = '_blank'; a.rel = 'noopener noreferrer'; el.replaceWith(a); continue; }
+    if (tag === 'img') el.setAttribute('referrerpolicy', 'no-referrer');
+  }
+  const out = body.innerHTML; body.textContent = ''; return out;
 }
 // 메시지 안의 <style> 은 메시지 본문 범위로 한정
 function scopeCss(cssIn: string | null): string {
@@ -132,8 +136,17 @@ export const frameSource = (id: string) => frameSrc.get(id) || '';
 /** 열려 있는 모든 화면에 알린다 */
 export function framePost(data: unknown) { for (const f of document.querySelectorAll<HTMLIFrameElement>('iframe.dl-frame-el')) f.contentWindow?.postMessage(data, '*'); }
 const hashOf = (s: string) => { let h = 5381; for (let i = 0; i < s.length; i++) h = ((h * 33) ^ s.charCodeAt(i)) >>> 0; return h.toString(36) + s.length.toString(36); };
+// 화면 글은 최근 것 FRAME_MAX 개까지 들고 있는다 (상태창이 수백 개인 방을 오래 켜 두면 원문이 끝없이 쌓였다).
+// 지금 문서에 자리가 있는 화면 · 방금(5초 안) 등록한 화면(한꺼번에 그리는 중이라 아직 문서에 없을 수 있다)은 남긴다. 덜어 낸 화면이 든 기억된 글은 renderKept 가 다시 꾸민다
+const FRAME_MAX = 60, frameAt = new Map<string, number>();
+function framePut(id: string, code: string) {
+  frameSrc.delete(id); frameSrc.set(id, code); frameAt.set(id, Date.now());
+  if (frameSrc.size <= FRAME_MAX || typeof document === 'undefined') return;
+  const live = new Set([...document.querySelectorAll<HTMLElement>('.dl-frame[data-frame]')].map(e => e.dataset.frame || '')), old = Date.now() - 5000;
+  for (const k of [...frameSrc.keys()]) { if (frameSrc.size <= FRAME_MAX) break; if (live.has(k) || (frameAt.get(k) || 0) > old) continue; frameSrc.delete(k); frameH.delete(k); frameAt.delete(k); }
+}
 function framePlaceholder(code: string) {
-  const id = hashOf(code); frameSrc.set(id, code); watchFrames();
+  const id = hashOf(code); framePut(id, code); watchFrames();
   return `<div class="dl-frame" data-frame="${id}"></div>`;
 }
 // 화면 틀이 까는 라이브러리(jQuery · lodash · 도우미 …)의 글: 앱이 한 번만 받아 들고 있다가 틀마다 건넨다.
@@ -235,7 +248,7 @@ const fenceClose = (mark: string) => new RegExp('^\\s*' + (mark[0] === '`' ? '`'
 export function render(text: unknown, { bubbles = true, style, prose = true }: RenderOpts = {}): string {
   style ||= bubbles ? 'bubbles' : 'plain'; chatProse = prose;
   if (!text) return '';
-  const lines = String(text).replace(/\r\n?/g, '\n').split('\n');
+  const src = String(text), lines = src.replace(/\r\n?/g, '\n').split('\n');
   let html = '', i = 0;
   while (i < lines.length) {
     const line = lines[i];
@@ -279,7 +292,8 @@ export function render(text: unknown, { bubbles = true, style, prose = true }: R
     }
     html += paragraph(line, style); i++;
   }
-  return sanitize(html);
+  // 원문에 태그(<)도 링크 · 그림 표시(](…))도 없으면 위에서 만든 태그뿐이다 (글자는 모두 esc 로 바꿔 넣었다): 정화를 건너뛴다
+  return src.includes('<') || src.includes('](') ? sanitize(html) : html;
 }
 
 // ── 받는 중인 글 꾸미기: 앞쪽의 다 쓴 줄은 한 번 꾸민 것을 이어 쓰고, 끝쪽만 새로 꾸민다 ──
@@ -289,7 +303,12 @@ export function render(text: unknown, { bubbles = true, style, prose = true }: R
 const MULTI = /^\s*>\s?|^\s*([-*+]|\d+[.)])\s+|^\s*\|.*\|\s*$/;   // 다음 줄로 이어질 수 있는 블록 (인용 · 목록 · 표)
 const VOID = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'param', 'source', 'track', 'wbr']);
 const RAWTEXT = new Set(['style', 'script', 'textarea', 'title', 'xmp', 'noscript', 'noembed', 'noframes', 'iframe', 'plaintext']);
-const TAG_AT = /<(\/?)([a-zA-Z][^\s/>]*)[^>]*>/y;
+/** 속을 글자로 읽고 진짜 닫는 태그(</style 다음이 빈칸 · / · >)에서만 끝나는 것. 나머지 RAWTEXT(plaintext 는 끝이 없다 · script 는 규칙이 복잡하다)는 나오면 더 나누지 않는다 */
+const RAW_OK = new Set(['style', 'textarea', 'title']);
+// 따옴표 속의 '>' 는 태그 끝이 아니다. 따옴표 짝이 안 맞으면 맞지 않는다 → 더 나누지 않는다
+const TAG_AT = /<(\/?)([a-zA-Z][^\s/>]*)(?:"[^"]*"|'[^']*'|[^>"'])*>/y;
+/** 따옴표 짝이 맞는가 (브라우저는 닫히지 않은 따옴표 속에서 '>' 를 넘어 계속 읽는다) */
+const quotesOk = (tag: string) => { let q = ''; for (const c of tag) { if (q) { if (c === q) q = ''; } else if (c === '"' || c === "'") q = c; } return !q; };
 /** 태그 하나를 열린 태그 목록에 반영한다. 어긋나면(닫는 짝이 안 맞음) false */
 function tagStep(tag: string, close: boolean, name: string, stack: string[]): boolean {
   name = name.toLowerCase();
@@ -303,8 +322,12 @@ function trackHtml(s: string, stack: string[]): boolean {
     if (s.startsWith('<!--', i)) { const e = s.indexOf('-->', i + 4); if (e < 0) return false; i = e + 3; continue; }
     TAG_AT.lastIndex = i; const m = TAG_AT.exec(s);
     if (!m) { if (/[a-zA-Z/!?]/.test(s[i + 1] || '')) return false; i++; continue; }   // '<' 뒤가 글자가 아니면 그냥 글자
+    if (m[0].slice(0, -1).includes('>')) return false;   // 따옴표 속 '>': render 가 그 뒤를 글자로 보고 고쳐 써서 태그 모양이 달라진다
     i += m[0].length; const name = m[2].toLowerCase();
-    if (!m[1] && RAWTEXT.has(name)) { const e = s.toLowerCase().indexOf('</' + name, i), gt = e < 0 ? -1 : s.indexOf('>', e); if (gt < 0) return false; i = gt + 1; continue; }   // <style> 따위의 속은 글자
+    if (!m[1] && RAWTEXT.has(name)) {   // <style> 따위의 속은 글자
+      if (!RAW_OK.has(name)) return false;
+      const end = new RegExp(`</${name}(?=[\\s/>])`, 'i').exec(s.slice(i)), gt = end ? s.indexOf('>', i + end.index) : -1; if (gt < 0) return false; i = gt + 1; continue;
+    }
     if (!tagStep(m[0], !!m[1], name, stack)) return false;
   }
   return true;
@@ -314,6 +337,7 @@ function trackInline(line: string, stack: string[]): boolean {
   for (const m of line.replace(/`[^`\n]+`/g, '').matchAll(/<!--[\s\S]*?-->|<(\/?)([a-zA-Z][^\s/<>]*)[^<>]*>/g)) {
     if (m[0].startsWith('<!--')) continue;
     if (!m[1] && RAWTEXT.has(m[2].toLowerCase())) return false;
+    if (!quotesOk(m[0])) return false;   // inline 이 살린 태그 속 따옴표가 안 닫혔다: 브라우저가 뒤 글까지 속성으로 읽는다
     if (!tagStep(m[0], !!m[1], m[2], stack)) return false;
   }
   return true;
@@ -363,7 +387,8 @@ export function renderKept(text: unknown, opts: RenderOpts = {}): string {
   const src = String(text);
   if (src.length > 60_000) return render(src, opts);   // 그림을 통째로 품은 아주 큰 글은 기억하지 않는다 (자리만 차지한다)
   const key = `${opts.style || (opts.bubbles === false ? 'plain' : 'bubbles')}|${opts.prose === false ? 0 : 1}${blockRemote() ? 1 : 0}${noFrames() ? 1 : 0}|${getLang()}|${src}`;
-  const hit = kept.get(key);
+  let hit = kept.get(key);
+  if (hit !== undefined && hit.includes('data-frame="')) for (const m of hit.matchAll(/data-frame="([^"]+)"/g)) { const c = frameSrc.get(m[1]); if (c === undefined) { hit = undefined; break; } framePut(m[1], c); }   // 덜어 낸 화면 글이 들어 있으면 다시 꾸민다 (그때 다시 등록된다)
   if (hit !== undefined) { kept.delete(key); kept.set(key, hit); return hit; }   // 방금 쓴 것을 맨 뒤로 (오래 안 쓴 것부터 버린다)
   const html = render(src, opts);
   kept.set(key, html); keptSize += key.length + html.length;

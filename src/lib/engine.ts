@@ -391,22 +391,53 @@ export function traceRegex(textIn: string, opts: EnvOpts = {}): { out: string; s
 }
 // 프롬프트를 짤 때 · 메시지를 그릴 때는 메시지마다 applyRegex 를 부른다 (긴 방이면 수백 번). 같은 틱 안에서는 범위별 스크립트 목록과
 // 놓일 자리(who) · 적용 방식(target) · 고칠 때(edit)로 거른 목록을 한 번만 짠다 — 휴대폰에서 프롬프트 짜는 시간의 1/3 이 목록을 다시 짜는 데 들었다
-interface ScriptMemo { chat: Chat | null | undefined; charId?: string; preset?: Preset | null; its: ScriptIt[]; pass: Map<string, Regex[]> }
+interface Pass { list: Regex[]; macro: boolean; memo: Map<string, Map<string, string>> }
+interface ScriptMemo { chat: Chat | null | undefined; charId?: string; preset?: Preset | null; its: ScriptIt[]; pass: Map<string, Pass> }
 let scriptMemo: { src: unknown[]; list: ScriptMemo[] } | null = null;
 function scriptsNow(env: RegexEnv): ScriptMemo {
-  const src = [S.regex, S.regex.length, S.presets, S.settings, S.settings.regexAllow];
+  const src = [S.regex, S.regex.length, S.presets, S.settings, S.settings.regexAllow, core.collVer.regex, core.collVer.presets];   // collVer: 저장이 목록을 그 자리에서 고쳐도 알아챈다
   if (!scriptMemo || scriptMemo.src.some((x, i) => x !== src[i])) { if (!scriptMemo) queueMicrotask(() => { scriptMemo = null; }); scriptMemo = { src, list: [] }; }
   let m = scriptMemo.list.find(x => x.chat === env.chat && x.charId === env.charId && x.preset === env.preset);
   if (!m) { m = { chat: env.chat, charId: env.charId, preset: env.preset, its: regexScripts(env), pass: new Map() }; scriptMemo.list.push(m); }
   return m;
 }
+// 정규식을 돌린 결과를 기억해 둔다: 긴 방은 프롬프트를 짤 때마다 옛 메시지 수천 개에 같은 정규식을 다시 돌렸다 (휴대폰에서 프롬프트 짜는 시간의 대부분).
+// 열쇠: 같은 글 · 같은 스크립트 묶음(내용까지) · 그 깊이에서 실제로 걸리는 스크립트 조합. 매크로가 끼는 것({{ 가 든 스크립트나 글 — 캐릭터 이름 · 난수 따위로 결과가 바뀐다)은 기억하지 않는다
+// 스크립트 묶음(내용 지문) → 걸리는 조합 → 글 → 결과. 묶음 칸은 틱마다 한 번 찾아 두고, 메시지마다는 짧은 열쇠만 쓴다
+const rxMemo = new Map<string, Map<string, Map<string, string>>>(); let rxSize = 0;
+const RX_MAX = 6000;
+function rxPut(memo: Map<string, Map<string, string>>, on: string, text: string, out: string) {
+  let m = memo.get(on); if (!m) memo.set(on, m = new Map());
+  if (!m.has(text)) rxSize++; m.set(text, out);
+  if (rxSize <= RX_MAX) return;
+  for (const [sig, byOn] of rxMemo) {   // 오래된 것부터 덜어 낸다
+    for (const [o, mm] of byOn) { let n = Math.ceil(mm.size / 2); for (const t of mm.keys()) { if (n-- <= 0) break; mm.delete(t); rxSize--; } if (!mm.size) byOn.delete(o); }
+    if (!byOn.size && rxMemo.size > 20) rxMemo.delete(sig);   // 묶음 칸은 웬만하면 남긴다 (이 틱에 아직 쓰는 칸을 떼어 내지 않게)
+    if (rxSize <= RX_MAX * 0.7) break;
+  }
+}
+const hasMacro = (r: Regex) => [r.find, r.replace, ...arr(r.trim as string[])].some(x => String(x ?? '').includes('{{'));
 export function applyRegex<T>(textIn: T, opts: EnvOpts = {}): T {
   if (!textIn || typeof textIn !== 'string') return textIn;
   let text: string = textIn;
   const env = regexEnv(opts), m = scriptsNow(env), k = `${env.who}|${env.target}|${env.edit ? 1 : 0}`;
   let pass = m.pass.get(k);
-  if (!pass) { const base = { who: env.who, target: env.target, edit: env.edit }; pass = m.its.filter(it => !regexSkip(it.r, base)).map(it => it.r); m.pass.set(k, pass); }   // 깊이를 뺀 조건으로 미리 거른다 (깊이는 아래에서 메시지마다)
-  for (const r of pass) { if (regexSkip(r, env)) continue; text = runRegexScript(r, text, env.ctx); if (!text) break; }
+  if (!pass) {   // 깊이를 뺀 조건으로 미리 거른다 (깊이는 아래에서 메시지마다)
+    const base = { who: env.who, target: env.target, edit: env.edit }, list = m.its.filter(it => !regexSkip(it.r, base)).map(it => it.r);
+    const sig = k + '\u0002' + list.map(r => [r.id, r.find, r.replace ?? '', JSON.stringify(r.trim ?? []), r.subst ?? ''].join('\u0001')).join('\u0002');
+    let memo = rxMemo.get(sig); if (!memo) rxMemo.set(sig, memo = new Map());
+    pass = { list, macro: list.some(hasMacro), memo }; m.pass.set(k, pass);
+  }
+  if (!pass.list.length) return text as T;
+  // 이 깊이에서 걸리는 스크립트 (깊이 조건은 메시지마다 다르다)
+  let on = '', all = true;
+  for (let i = 0; i < pass.list.length; i++) { if (regexSkip(pass.list[i], env)) { all = false; on += '0'; } else on += '1'; }
+  if (!on.includes('1')) return text as T;
+  const keep = !pass.macro && !text.includes('{{'), onKey = all ? '*' : on;
+  if (keep) { const hit = pass.memo.get(onKey)?.get(text); if (hit !== undefined) return hit as T; }
+  const src = text;
+  for (let i = 0; i < pass.list.length; i++) { if (on[i] !== '1') continue; text = runRegexScript(pass.list[i], text, env.ctx); if (!text) break; }
+  if (keep) rxPut(pass.memo, onKey, src, text);
   return text as T;
 }
 

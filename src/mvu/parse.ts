@@ -48,13 +48,19 @@ function mathWorker(): Worker | null {
  * 셈 준비. values 를 주면 그중 셈이 필요한 값의 답을 일꾼에게 받아 둔다. 비워 부르면 일꾼만 미리 띄운다 (mathjs 를 화면 밖에서 풀어 둠).
  * 일꾼을 못 쓰는 브라우저 · 일꾼이 늦거나 죽으면 예전처럼 이 자리에서 셈 모듈을 불러 셈한다
  */
+// 난수 · 지금 시각처럼 부를 때마다 값이 바뀌는 식은 답을 기억하지 않는다 (매번 다시 셈하고, 한 번 읽으면 지운다)
+const fresh = (s: string) => /\b(random|randomInt|pickRandom|now|today|Date)\b/i.test(s);
 export async function loadMath(values: unknown[] = []): Promise<void> {
-  const list = [...new Set(values.filter(needsMath).map(v => String(v).trim()))].filter(x => !answers.has(x));
+  const list = [...new Set(values.filter(needsMath).map(v => String(v).trim()))].filter(x => !answers.has(x) || fresh(x));
   const w = mathWorker();
   if (!list.length) { if (!w && values.length) mathMod ??= await import('./mathEval'); return; }
   if (w) {
-    const out = await new Promise<({ v: unknown } | null)[]>(res => { const id = ++seq; waits.set(id, res); w.postMessage({ id, list }); setTimeout(() => { if (waits.delete(id)) res([]); }, 10000); });
-    if (out.length === list.length) { if (answers.size > 3000) answers.clear(); list.forEach((x, i) => answers.set(x, out[i])); return; }
+    const out = await new Promise<({ v: unknown } | null)[]>(res => { const id = ++seq; const tm = setTimeout(() => { if (waits.delete(id)) res([]); }, 10000); waits.set(id, o => { clearTimeout(tm); res(o); }); w.postMessage({ id, list }); });
+    if (out.length === list.length) {
+      list.forEach((x, i) => { answers.delete(x); answers.set(x, out[i]); });
+      while (answers.size > 3000) answers.delete(answers.keys().next().value as string);   // 오래된 것부터 (다른 방이 막 받아 둔 답까지 통째로 비우지 않게)
+      return;
+    }
   }
   mathMod ??= await import('./mathEval');
 }
@@ -117,6 +123,7 @@ export function parseCommandValue(valStr: unknown): any {
 
     // 셈 모듈이 아직 없으면 지금 부를 수 없다(동기 함수) — 갱신 전에 updateVariables 가 needsMath 로 보고 미리 불러 둔다
     const ans = answers.get(trimmed);
+    if (ans !== undefined && fresh(trimmed)) answers.delete(trimmed);   // 난수식은 한 번만 쓴다
     if (ans !== undefined) { if (ans) return ans.v; }   // 일꾼이 셈해 둔 답 (null 이면 식이 아니다)
     else if (mathMod) { const r = mathMod.evalMath(trimmed); if (r) return r.v; }
 

@@ -65,7 +65,10 @@ function snap(): { html: string; ready: { sel: string; n: number; pic?: number }
 }
 
 /** 지금 화면을 적어 둔다 (떠날 때) */
+let snapAt = 0;
 export function saveBootSnap() {
+  if (Date.now() - snapAt < 1500) return;   // 창을 숨길 때 · 닫을 때(pagehide)가 잇달아 오면 한 번만 찍는다 (한 번에 0.2초 남짓 든다)
+  snapAt = Date.now();
   try {
     const s = snap();
     if (!s) { localStorage.removeItem('dl-boot-snap'); return; }

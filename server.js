@@ -398,7 +398,14 @@ async function pruneBackups() {
 }
 async function countRecords(per) { let n = 0; for (const s of await storeNames()) { const c = (await fsp.readdir(path.join(STORE_DIR, s))).filter(f => f.endsWith('.json') && !f.startsWith('.')).length; n += c; if (per) per[s] = c; } return n; }
 /** 전체 스냅숏을 만든다 (serial 안에서 부른다). 자료가 없으면 만들지 않는다 */
-async function makeBackup(reason) {
+/** 기록 파일(그림 말고)을 한꺼번에 읽어 둔다. 저장 줄(serial) 안에서 부르면 그 순간의 온전한 모습이다 — 긴 방의 머리와 조각이 서로 다른 때의 것으로 섞이지 않게 */
+async function snapRecords() {
+  const recs = [];
+  for (const s of await storeNames()) for (const f of await fsp.readdir(path.join(STORE_DIR, s))) if (f.endsWith('.json') && !f.startsWith('.')) { const rec = await readRec(path.join(STORE_DIR, s, f)); if (rec) recs.push(rec); }
+  return recs;
+}
+/** snap: 미리 읽어 둔 기록 (없으면 여기서 읽는다 — 저장 줄 안에서 부르는 백업) */
+async function makeBackup(reason, snap) {
   if (!(await countRecords())) return null;
   await fsp.mkdir(BACKUP_DIR, { recursive: true });
   let name = `${stamp(clock())}-${reason}.dlbak.gz`; for (let i = 2; await exists(path.join(BACKUP_DIR, name)); i++) name = `${stamp(clock())}-${reason}-${i}.dlbak.gz`;
@@ -407,11 +414,9 @@ async function makeBackup(reason) {
   const done = new Promise((res, rej) => { ws.on('finish', res); ws.on('error', rej); gz.on('error', rej); });
   gz.pipe(ws);
   const write = s => new Promise(r => { if (gz.write(s)) r(); else gz.once('drain', r); });
-  let records = 0; const seenBins = new Set(); const recs = [];
-  for (const s of await storeNames()) for (const f of await fsp.readdir(path.join(STORE_DIR, s))) if (f.endsWith('.json') && !f.startsWith('.')) recs.push(path.join(STORE_DIR, s, f));
+  let records = 0; const seenBins = new Set(); const recs = snap || await snapRecords();
   await write(JSON.stringify({ t: 'head', app: 'dreamland-backup', v: 1, at: clock(), reason, records: recs.length }) + '\n');
-  for (const f of recs) {
-    const rec = await readRec(f); if (!rec) continue;
+  for (const rec of recs) {
     const refs = []; JSON.parse(rec.raw, (k, v) => { if (isBinRef(v)) refs.push(v.$dlbin); return v; });
     for (const sha of refs) if (!seenBins.has(sha)) { seenBins.add(sha); await write(JSON.stringify({ t: 'bin', sha, b64: (await readBin(sha)).toString('base64') }) + '\n'); }
     await write('{"t":"rec","meta":' + JSON.stringify(rec.meta) + ',"value":' + rec.raw + '}\n'); records++;
@@ -452,10 +457,12 @@ async function dailyCheck() {   // 오늘 백업이 없으면 하나 만든다 (
   const today = dayKey(clock()); if (lastDaily === today) return null;
   const has = (await listBackups()).some(b => dayKey(b.at) === today);
   if (has) { lastDaily = today; await pruneBackups(); return null; }
-  const r = await makeBackup('daily'); if (r) lastDaily = today;   // 자료가 아직 없으면 다음 저장 때 다시 본다
+  // 기록은 저장 줄 안에서 한 번에 읽어(짧다) 그 순간의 온전한 모습을 잡고, 무거운 그림 묶기 · 압축은 줄 밖에서 한다 (저장을 붙잡지 않게)
+  const snap = await serial(snapRecords);
+  const r = await makeBackup('daily', snap); if (r) lastDaily = today;   // 자료가 아직 없으면 다음 저장 때 다시 본다
   return r;
 }
-// 하루 백업: 저장 줄(serial) 밖에서 돈다. 기록 파일은 늘 통째로 바꿔 쓰고(atomicWrite) 그림은 내용 이름이라, 도는 중에 저장이 와도 백업 파일은 깨지지 않는다
+// 하루 백업: 기록은 저장 줄 안에서 한 번에 읽고, 그림(내용 이름이라 바뀌지 않는다) 묶기 · 압축은 줄 밖에서 돈다
 let dailyRun = null;
 function kickDaily() {
   if (dailyRun || lastDaily === dayKey(clock())) return;
@@ -628,8 +635,10 @@ function termPrint(b) {
 
 /** 같은 곳에서 온 요청인지: 주소의 호스트(이름:포트)가 이 서버와 같은지만 본다 — https 터널 · 역방향 프록시로 열어도 앱이 서버와 이야기할 수 있게 (다른 웹사이트는 그대로 막힌다) */
 function sameHost(req) {
-  let oh = ''; try { oh = new URL(String(req.headers.origin)).host; } catch { return false; }
-  return !!oh && (oh === req.headers.host || oh === req.headers['x-forwarded-host']);
+  // 프록시가 여럿이면 x-forwarded-host 가 "a.example.com, 127.0.0.1:4173" 처럼 이어진다 · 대소문자 · 기본 포트(:80 · :443)는 같은 호스트로 본다
+  const norm = h => String(h || '').split(',')[0].trim().toLowerCase().replace(/:(80|443)$/, '');
+  let oh = ''; try { oh = norm(new URL(String(req.headers.origin)).host); } catch { return false; }
+  return !!oh && (oh === norm(req.headers.host) || oh === norm(req.headers['x-forwarded-host']));
 }
 const UNSAFE_KEY = /^(__proto__|constructor|prototype)$/;
 async function api(req, res, url) {
