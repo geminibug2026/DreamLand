@@ -143,7 +143,7 @@
 .sb-scenes { display: flex; flex-wrap: wrap; gap: 6px; } .sb-scenes:empty { display: none; } .sb-scenes .chip { max-width: 220px; overflow: hidden; text-overflow: ellipsis; }
 .sb-ed-status { min-height: 32px; } .sb-ed-status .btn { min-height: 32px; padding: 4px 11px; font-size: .86em; }
 .sb-ed .tabs { margin-bottom: 4px; }
-.sb-ed-content { min-height: 260px; } .sb-ed-pane { gap: 14px; }
+.sb-ed-content { min-height: 260px; padding-bottom: 28px; } .sb-ed-pane { gap: 14px; }   /* 맨 아래 칸(AI 에게 고쳐 달라고 하기 등)이 아래 단추 줄에 가리지 않고 숨 쉴 틈을 두게 */
 .sb-ed-foot { position: sticky; bottom: 0; z-index: 2; display: flex; align-items: center; gap: 8px; margin: 4px -24px -22px; padding: 12px 24px 16px; border-top: 1px solid var(--text); background: var(--surface); }
 .sb-anchor { display: flex; flex-direction: column; gap: 6px; } .sb-anchor .row { justify-content: space-between; } .sb-anchor b { font-size: .9em; }
 .sb-excerpt { margin: 0; max-height: 150px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: .88em; line-height: 1.65; padding: 8px 12px; border-left: 2px solid var(--accent); background: var(--surface2); color: var(--dim); } .sb-excerpt[hidden] { display: none; }
