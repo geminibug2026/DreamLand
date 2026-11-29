@@ -327,9 +327,9 @@ export function fillLate(had: { assets: boolean; illust: boolean }, owners: stri
   for (let i = cur.head; i < cur.msgs.length; i++) {
     const m = cur.msgs[i], s = m.swipes[m.sw]; if (!s || (m.role === 'system' && (m.dice || m.curtain))) continue;
     if (!((!had.illust && s.illust?.length) || (fillAssets && /asset-(frame|miss)/.test(bodyHtml(m, true))))) continue;
-    cur.revs.set(m.id, (cur.revs.get(m.id) || 0) + 1); redone.push(m.id);
+    redone.push(m.id);   // 다시 만들지(remount) 않고 그 메시지만 다시 그린다 — 다시 만들면 이미 뜬 초상 · 삽화 <img> 가 새로 생겨 한두 장면 비었다(새로고침 뒤 깜빡임)
   }
-  flush('msgs'); seeNow(redone); drawHud(); drawDossier(); if (cur.drawer) drawDrawer();
+  if (redone.length) flush(...redone.map(id => 'm:' + id)); seeNow(redone); drawHud(); drawDossier(); if (cur.drawer) drawDrawer();
 }
 
 // ── 메시지 동작 ──

@@ -64,7 +64,8 @@ h1, h2, h3, p { margin: 0; }
 #dl-snap img[data-snap-img] { opacity: 0; }
 #dl-snap [data-snap-end] { overflow: hidden !important; display: flex !important; flex-direction: column !important; justify-content: flex-end !important; }   /* 대화 칸: 맨 아래를 보던 그대로 */
 #dl-snap [data-snap-end] > * { flex: none !important; }
-html.dl-snapping body > #app { visibility: hidden; }
+/* 덮개 아래의 진짜 화면은 숨기지 않고 아주 옅게 둔다 — visibility: hidden 이면 브라우저가 그 화면의 초상 · 삽화를 칠해 두지 않아, 덮개를 걷는 순간 그림 자리가 한두 장면 비었다(새로고침할 때마다 깜빡임) */
+html.dl-snapping body > #app { opacity: .01; }
 @media (max-width: 820px) { #rail:empty { min-height: calc(65px + var(--safe-b)); } html[data-boot-page="chat"] #page:is(:not([class]), .page-chat) { background: var(--surface); } }
 @keyframes rise { from { opacity: 0; transform: translateY(6px); } }
 
