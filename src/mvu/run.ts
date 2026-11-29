@@ -72,7 +72,7 @@ export async function handle(R: R, chat: Chat, msgs: Msg[], i: number): Promise<
     let nt = ctx.message_content !== now0 && typeof ctx.message_content === 'string' ? ctx.message_content : (sw.text || '');
     if (!nt.includes(HOLDER)) nt += '\n\n' + HOLDER;
     if (nt.includes('<status_current_variable>')) nt = nt.replace(/<(status_current_variable)>(?:(?!<\1>).)*<\/\1?>/gis, '');
-    if (nt !== sw.text) { sw.text = nt; delete sw.tr; }
+    if (nt !== sw.text) { sw.text = nt; delete sw.tr; delete sw.thDataTr; }
   }
   if (eff(chat).toChat) writeChat(chat, variables);
   writeMsg(m, variables);

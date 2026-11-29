@@ -8,3 +8,19 @@ export const cssHref = (file: string) => `css/${file}${vers.has(file) ? '?v=' + 
 export const cssLink = (file: string) =>
   document.querySelector<HTMLLinkElement>(`link[rel="stylesheet"][href$="css/${file}"], link[rel="stylesheet"][href*="css/${file}?"]`)
   || document.querySelector<HTMLLinkElement>(`link[rel="stylesheet"][data-bundled~="${file}"]`);
+/** CSS 파일을 최신 판 번호로 걸어 둔다 (스냅샷 등이 옛 판 번호를 먼저 걸어 두었으면 새 판 번호로 교체한다) */
+export function ensureCss(file: string, dataAttr?: string): HTMLLinkElement {
+  const want = new URL(cssHref(file), document.baseURI).href;
+  const byAttr = dataAttr ? document.querySelector<HTMLLinkElement>(`link[data-${dataAttr}]`) : null;
+  const hit = byAttr || cssLink(file);
+  if (hit) {
+    if (!hit.hasAttribute('data-bundled') && hit.href !== want) hit.href = want;
+    return hit;
+  }
+  const l = document.createElement('link');
+  l.rel = 'stylesheet';
+  l.href = want;
+  if (dataAttr) l.setAttribute('data-' + dataAttr, '1');
+  document.head.append(l);
+  return l;
+}

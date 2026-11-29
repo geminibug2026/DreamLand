@@ -1107,9 +1107,25 @@ server.listen(PORT, HOST, () => {
   if (LAN) console.log(`  접속 키  →  ${LAN_KEY}   (다른 기기에서 처음 열 때 한 번 입력)`);
   if (LAN) for (const list of Object.values(os.networkInterfaces())) for (const n of list || []) if (n.family === 'IPv4' && !n.internal) console.log(`  같은 공유기의 기기에서  →  http://${n.address}:${PORT}`);
   console.log('  (이 창을 닫으면 서버가 종료됩니다)\n');
-  // 첫 요청 때 CSS · vendor 파일 수십 개를 한꺼번에 읽느라 늦어지지 않게 판 번호와 묶음 CSS 를 미리 준비해 둔다
-  fsp.readdir(path.join(ROOT, 'css')).then(ns => Promise.all(ns.filter(f => f.endsWith('.css')).map(f => fileVer(path.join(ROOT, 'css', f))))).then(() => getBootCss()).catch(() => { });
+  // 첫 요청 때 CSS · vendor · 핵심 번들 파일 수십 개를 한꺼번에 읽고 압축하느라 늦어지지 않게 판 번호와 묶음 CSS · LAN 용 gzip 을 미리 준비해 둔다
+  fsp.readdir(path.join(ROOT, 'css')).then(ns => Promise.all(ns.filter(f => f.endsWith('.css')).map(f => fileVer(path.join(ROOT, 'css', f))))).then(() => getBootCss()).then(b => {
+    if (LAN && b && !b.gz) zlib.gzip(b.buf, { level: 6 }, (e, out) => { if (!e && b) b.gz = out; });
+  }).catch(() => { });
   Promise.all(['boot-guard.js', 'boot-look.js', 'boot-snap.js'].map(f => fileVer(path.join(ROOT, 'vendor', f)))).catch(() => { });
+  if (LAN) fsp.readFile(path.join(ROOT, 'dist', 'index.html'), 'utf8').then(async html => {
+    const assets = [...html.matchAll(/(?:src|href)="\/(dist\/assets\/[^"]+\.js)"/g)].map(m => path.join(ROOT, m[1]));
+    const dir = path.join(ROOT, 'dist', 'assets');
+    const ko = (await fsp.readdir(dir).catch(() => [])).find(f => /^ko-[^.]+\.js$/.test(f));
+    if (ko) assets.push(path.join(dir, ko));
+    for (const f of new Set(assets)) {
+      const st = await fsp.stat(f).catch(() => null); if (!st || !st.isFile()) continue;
+      const etag = `W/"${st.size.toString(36)}-${Math.floor(st.mtimeMs).toString(36)}"`;
+      if (gzMemo.get(f)?.etag === etag) continue;
+      const body = await fsp.readFile(f).catch(() => null); if (!body) continue;
+      const gz = await new Promise((ok, no) => zlib.gzip(body, { level: 6 }, (e, out) => e ? no(e) : ok(out))).catch(() => null);
+      if (gz) gzMemo.set(f, { etag, gz });
+    }
+  }).catch(() => { });
   staleBuild().then(w => { if (w) console.log(w); }, () => { });
   if (process.argv.includes('--open')) {
     const cmd = process.platform === 'win32' ? `start "" "${u}"` : process.platform === 'darwin' ? `open "${u}"` : process.platform === 'android' ? `termux-open-url "${u}"` : `xdg-open "${u}"`;

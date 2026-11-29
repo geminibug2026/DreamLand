@@ -2,7 +2,7 @@
 import { useReducer, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { TipBtn, openModal as uiModal, type ModalAction, type ModalHandle } from '../ui';
-import { cssHref, cssLink } from '../lib/cssv';
+import { cssHref, cssLink, ensureCss } from '../lib/cssv';
 
 /** 직접 그린 길(path)로 만든 아이콘 */
 export function PathIcon({ d, size = 18 }: { d: string; size?: number }) {
@@ -49,9 +49,11 @@ const cssWait = new Map<string, Promise<void>>();
 /** CSS 파일을 붙이고, 다 받을 때까지 기다린다 (처음 여는 창이 모양 없이 잠깐 보이지 않게). 못 받아도 넘어간다 */
 export function loadCss(file: string): Promise<void> {
   const hit = cssWait.get(file); if (hit) return hit;
-  let l = cssLink(file);
-  const p = l && l.sheet ? Promise.resolve() : new Promise<void>(res => {
-    if (!l) { l = document.createElement('link'); l.rel = 'stylesheet'; l.href = cssHref(file); document.head.append(l); }
+  const prev = cssLink(file);
+  const want = new URL(cssHref(file), document.baseURI).href;
+  const stale = !!prev && !prev.hasAttribute('data-bundled') && prev.href !== want;
+  const l = ensureCss(file);
+  const p = !stale && prev && l.sheet ? Promise.resolve() : new Promise<void>(res => {
     l.addEventListener('load', () => res(), { once: true }); l.addEventListener('error', () => res(), { once: true }); setTimeout(res, 3000);
   });
   cssWait.set(file, p); return p;

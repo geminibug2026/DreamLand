@@ -1,4 +1,4 @@
-// 장기기억 — 검사 탭: 어긋난 곳 자동 감지(설정 · 보고서 · 바로잡기 메모) · 요약 검수(번호 점검과 한 번에 고치기 · 채점 · 고쳐 달라고 보내기) · 잊은 것 찾기
+// 장기기억 — 검사 탭: 어긋난 곳 자동 감지 · 요약 손질/채점 · 잊은 것 찾기 (깔끔한 3단계 카드 UX)
 import type { MouseEvent, ReactNode } from 'react';
 import { Btn, useEvents } from '../../kit';
 import { promptBox, toast } from '../../ui';
@@ -15,7 +15,6 @@ import { onJump } from './viewsShared';
 const Jump = ({ n }: { n?: number }) => n ? <button className="mm-st-jump" type="button" data-mes={n}>{`#${n}`}</button> : null;
 const Span = ({ from, to }: { from?: number; to?: number }) => from ? <span className="mm-au-span"><Jump n={from} />{to && to > from ? <><i>–</i><Jump n={to} /></> : null}</span> : null;
 const sameDay = (a: number, b: number) => new Date(a).toDateString() === new Date(b).toDateString();
-/** "오늘 20:27" · "11. 25. 20:27" */
 const whenText = (at: number) => { const time = fmtDate(at, { hour: '2-digit', minute: '2-digit', hour12: false }); return sameDay(at, Date.now()) ? t('memoria.audit.today', { time }) : `${fmtDate(at, { month: 'numeric', day: 'numeric' })} ${time}`; };
 const num = (n: number) => Math.round(n).toLocaleString();
 const run = (fn: () => unknown) => (e: MouseEvent<HTMLButtonElement>) => void busyBtn(e.currentTarget, fn);
@@ -41,9 +40,14 @@ function Drift({ st, redraw }: { st: StOpen; redraw: () => void }) {
   const rest = report ? report.checked - new Set(live.map(f => f.msgId)).size : 0;
   const cadence = mode === 'batch' ? t('memoria.audit.drift.cadence', { n: every }) : mode === 'each' ? t('memoria.audit.drift.cadenceEach') : t('memoria.audit.drift.cadenceOff');
   return <Sec title={t('memoria.audit.drift.title')} desc={t('memoria.audit.drift.desc')}>
-    <div className="mm-au-row"><span className="mm-st-seg mm-au-seg" role="group" aria-label={t('memoria.audit.mode.label')}>{([['off', t('memoria.audit.mode.off')], ['each', t('memoria.audit.mode.each')], ['batch', t('memoria.audit.mode.batch', { n: every })]] as const).map(([id, label]) => <button key={id} type="button" className={mode === id ? 'on' : undefined} aria-pressed={mode === id} onClick={() => setMode(id)}>{label}</button>)}</span>
+    <div className="mm-au-row">
+      <div className="mm-seg3 mm-au-seg" role="group" aria-label={t('memoria.audit.mode.label')}>
+        {([['off', t('memoria.audit.mode.off')], ['each', t('memoria.audit.mode.each')], ['batch', t('memoria.audit.mode.batch', { n: every })]] as const).map(([id, label]) =>
+          <button key={id} type="button" className={mode === id ? 'on' : undefined} aria-pressed={mode === id} onClick={() => setMode(id)}>{label}</button>)}
+      </div>
       {mode === 'batch' ? <label className="mm-au-num">{t('memoria.audit.every.before')}<input className="inp" type="number" inputMode="numeric" min={2} max={30} step={1} defaultValue={every} aria-label={t('memoria.audit.every.aria')} onChange={e => { const n = Math.round(+e.target.value); if (n >= 2 && n <= 30) { Auditor.setMode('batch', n); redraw(); } }} />{t('memoria.audit.every.after')}</label> : null}
-      <button className="btn primary" type="button" disabled={!cfg.enabled} title={t('memoria.audit.drift.nowTitle', { n: every })} onClick={run(check)}>{t('memoria.audit.drift.now')}</button></div>
+      <button className="btn primary" type="button" disabled={!cfg.enabled} title={t('memoria.audit.drift.nowTitle', { n: every })} onClick={run(check)}>{t('memoria.audit.drift.now')}</button>
+    </div>
     <p className="mm-au-foot">{mode === 'batch' ? (due.anchored ? (due.need ? t('memoria.audit.drift.next', { n: due.need }) : t('memoria.audit.drift.nextNow')) : t('memoria.audit.drift.nextStart', { n: every })) : mode === 'each' ? t('memoria.audit.mode.eachHint') : t('memoria.audit.mode.offHint')}</p>
     <label className="check mm-opt"><input type="checkbox" defaultChecked={cfg.driftNote !== false} onChange={e => { ensureCfg().driftNote = e.target.checked; saveCfg(); redraw(); }} /><i /><span className="mm-opt-text"><b>{t('memoria.audit.note.label')}</b><small>{t('memoria.audit.note.hint')}</small></span></label>
     {report ? <div className="mm-au-list">
@@ -67,7 +71,7 @@ function issueText(i: SumIssue): string {
   return t('memoria.audit.issue.' + i.type, v);
 }
 
-/** 2. 요약 검수 · 채점 · 수정 */
+/** 2. 요약 손질 · 채점 · 수정 (단계별 카드 UI) */
 function Sums({ st, redraw }: { st: StOpen; redraw: () => void }) {
   const cfg = ensureCfg(), chat = st.chat, mem = st.mem, msgs = st.msgs, a = mem.audit || {};
   const { list, skipped, secs, turns } = Auditor.sumIssues(chat, mem, msgs), plan = Auditor.gradePlan(chat, mem, msgs), fixes = Auditor.repairPlan(chat, mem, msgs), grade = a.grade || null;
@@ -78,38 +82,105 @@ function Sums({ st, redraw }: { st: StOpen; redraw: () => void }) {
   const doRepair = async () => { const r = await Auditor.repair(chat, mem, msgs); toast(!r ? t('memoria.audit.repair.nothing') : t('memoria.audit.repair.done', { n: r.fixed.length, kept: r.kept.length }), r?.fixed.length ? 'ok' : ''); st.draw(); };
   const restore = (id: string) => async () => { if (await Auditor.restore(chat, mem, id)) toast(t('memoria.audit.repair.restored'), 'ok'); st.draw(); };
   const setGrade = (mode: string) => { ensureCfg().gradeMode = mode; saveCfg(); redraw(); };
-  const item = (g: GradeItem, n: number) => { const x = secOf.get(g.sum), done = grade?.fixed?.includes(g.sum);
-    return <div key={n} className={`mm-au-issue${done ? ' done' : ''}`}><p><em className="mm-tag">{t('memoria.audit.grade.kind.' + g.kind)}</em>{done ? <em className="mm-tag on">{t('memoria.audit.repair.fixedTag')}</em> : null} {g.text}</p>
-      <div className="mm-au-acts">{x ? <small>{t('memoria.audit.grade.sec')}</small> : null}{x ? <Span from={x.from} to={x.to} /> : null}{g.refs.length ? <small>{t('memoria.audit.grade.refs')}</small> : null}{g.refs.map(r => <Jump key={r} n={r} />)}</div></div>; };
-  return <Sec title={t('memoria.audit.sum.title')} desc={t('memoria.audit.sum.desc')} tools={<Btn label={t('memoria.audit.sum.recheck')} ic="refresh" cls="ghost" title={t('memoria.audit.sum.recheckTitle')} onClick={() => void st.reload()} />}>
-    {list.length ? <><h4 className="mm-au-sub">{t('memoria.audit.sum.head', { n: list.length })}</h4>
-      <div className="mm-au-issues">{list.map(i => <div key={i.key} className="mm-au-issue"><p>{issueText(i)}</p>
-        <div className="mm-au-acts">{i.type === 'dead' || i.type === 'order' ? null : <Span from={i.from} to={i.to} />}
-          {i.queued ? <em className="mm-tag dash">{t('memoria.audit.fix.queued')}</em> : i.fix ? <button className="btn" type="button" title={t('memoria.audit.fix.title.' + i.fix)} onClick={run(fix(i))}>{t('memoria.audit.fix.' + i.fix)}</button> : i.type === 'name' ? <button className="btn" type="button" onClick={() => { st.tab = 'people'; st.draw(); }}>{t('memoria.audit.fix.people')}</button> : <small>{i.type === 'date' ? t('memoria.audit.fix.byGrade') : t('memoria.audit.fix.byRepair')}</small>}
-          <button className="btn ghost" type="button" title={t('memoria.audit.fineTitle')} onClick={run(skip(i))}>{t('memoria.audit.fine')}</button></div></div>)}</div></>
-      : <p className="mm-au-foot">{secs || turns ? t('memoria.audit.sum.clean', { secs, turns }) : t('memoria.audit.sum.empty')}</p>}
-    {skipped ? <p className="mm-au-foot">{t('memoria.audit.sum.skipped', { n: skipped })} <button className="btn ghost" type="button" onClick={run(async () => { await Auditor.unskip(mem); redraw(); })}>{t('memoria.audit.sum.unskip')}</button></p> : null}
+  const gradeMode = cfg.gradeMode || 'manual';
 
-    <h4 className="mm-au-sub">{t('memoria.audit.grade.title')}</h4>
-    <div className="mm-au-row"><button className="btn primary" type="button" disabled={!cfg.enabled || !all.length} title={t('memoria.audit.grade.btnTitle')} onClick={run(doGrade(!plan.length))}>{plan.length ? t('memoria.audit.grade.btn') : t('memoria.audit.grade.again')}</button>
-      <label className="mm-au-num">{t('memoria.audit.grade.auto')}<select className="inp auto" value={cfg.gradeMode || 'manual'} onChange={e => setGrade(e.target.value)}><option value="manual">{t('memoria.audit.grade.mode.manual')}</option><option value="flagged">{t('memoria.audit.grade.mode.flagged')}</option><option value="every">{t('memoria.audit.grade.mode.every')}</option></select></label>
-      {cfg.gradeMode === 'every' ? <label className="mm-au-num">{t('memoria.audit.grade.everyBefore')}<input className="inp" type="number" inputMode="numeric" min={1} max={20} step={1} defaultValue={cfg.gradeEvery || 3} aria-label={t('memoria.audit.grade.everyAria')} onChange={e => { const n = Math.round(+e.target.value); if (n >= 1 && n <= 20) { ensureCfg().gradeEvery = n; saveCfg(); } }} />{t('memoria.audit.grade.everyAfter')}</label> : null}</div>
-    <p className="mm-au-foot">{all.length ? (plan.length ? t('memoria.audit.grade.plan', { n: plan.length }) : t('memoria.audit.grade.planNone')) : t('memoria.audit.grade.noSums')}</p>
-    {grade ? <article className="mm-card mm-au-card"><header><b>{t('memoria.audit.grade.card')}</b><span className="mm-tok">{`${whenText(grade.at)} · ${t('memoria.audit.grade.count', { n: grade.sums.length })} · ${t('memoria.audit.cost', { n: num(grade.tokIn + grade.tokOut) })}`}</span></header>
-      {grade.items.length ? <div className="mm-au-issues">{grade.items.map(item)}</div> : <p className="mm-au-foot">{t('memoria.audit.grade.clean')}</p>}
-      <p className="mm-au-foot">{t('memoria.audit.grade.hint')}</p></article> : null}
-    {fixes.length ? <div className="mm-au-row"><button className="btn primary" type="button" disabled={!cfg.enabled} title={t('memoria.audit.repair.title')} onClick={run(doRepair)}>{t('memoria.audit.repair.btn')}</button><span className="mm-au-foot">{t('memoria.audit.repair.plan', { n: fixes.length })}</span></div> : null}
-    {restorable.length ? <div className="mm-au-issues">{restorable.map(x => <div key={x.s.id} className="mm-au-issue"><p>{t('memoria.audit.repair.row', { name: whenOf(x.s) || t('memoria.audit.src.' + (x.level === 'arc' ? 'arc' : 'summary')) })}</p>
-      <div className="mm-au-acts"><Span from={x.from} to={x.to} /><button className="btn" type="button" title={t('memoria.audit.repair.restoreTitle')} onClick={run(restore(x.s.id))}>{x.s.fixedAt && (x.s.was as { at?: number }).at === x.s.fixedAt ? t('memoria.audit.repair.restore') : t('memoria.audit.repair.redo')}</button></div></div>)}</div> : null}
+  const item = (g: GradeItem, n: number) => {
+    const x = secOf.get(g.sum), done = grade?.fixed?.includes(g.sum);
+    return <div key={n} className={`mm-au-item${done ? ' done' : ''}`}>
+      <div className="mm-au-item-top">
+        <em className="mm-tag">{t('memoria.audit.grade.kind.' + g.kind)}</em>
+        {done ? <em className="mm-tag on">{t('memoria.audit.repair.fixedTag')}</em> : null}
+        <div className="mm-au-item-refs">
+          {x ? <><small>{t('memoria.audit.grade.sec')}</small><Span from={x.from} to={x.to} /></> : null}
+          {g.refs.length ? <><small>{t('memoria.audit.grade.refs')}</small>{g.refs.map(r => <Jump key={r} n={r} />)}</> : null}
+        </div>
+      </div>
+      <p className="mm-au-item-body">{g.text}</p>
+    </div>;
+  };
+
+  return <Sec title={t('memoria.audit.sum.title')} desc={t('memoria.audit.sum.desc')} tools={<Btn label={t('memoria.audit.sum.recheck')} ic="refresh" cls="ghost" title={t('memoria.audit.sum.recheckTitle')} onClick={() => void st.reload()} />}>
+    {/* 단계 1: 번호 · 구조 자동 점검 */}
+    <div className="mm-au-box">
+      <div className="mm-au-box-h">
+        <span className="mm-au-step">01</span>
+        <b>{list.length ? t('memoria.audit.sum.head', { n: list.length }) : t('memoria.audit.sum.stepCheck')}</b>
+        <span className={`mm-au-pill${list.length ? ' warn' : ' ok'}`}>
+          {list.length ? t('memoria.audit.sum.issueBadge', { n: list.length }) : t('memoria.audit.sum.okBadge')}
+        </span>
+      </div>
+      {list.length ? <div className="mm-au-cards">{list.map(i => <div key={i.key} className="mm-au-item">
+        <p className="mm-au-item-body">{issueText(i)}</p>
+        <div className="mm-au-item-foot">
+          <div className="mm-au-item-refs">{i.type === 'dead' || i.type === 'order' ? null : <Span from={i.from} to={i.to} />}</div>
+          <div className="mm-au-acts">
+            {i.queued ? <em className="mm-tag dash">{t('memoria.audit.fix.queued')}</em>
+              : i.fix ? <button className="btn primary" type="button" title={t('memoria.audit.fix.title.' + i.fix)} onClick={run(fix(i))}>{t('memoria.audit.fix.' + i.fix)}</button>
+                : i.type === 'name' ? <button className="btn" type="button" onClick={() => { st.tab = 'people'; st.draw(); }}>{t('memoria.audit.fix.people')}</button>
+                  : <small>{i.type === 'date' ? t('memoria.audit.fix.byGrade') : t('memoria.audit.fix.byRepair')}</small>}
+            <button className="btn ghost" type="button" title={t('memoria.audit.fineTitle')} onClick={run(skip(i))}>{t('memoria.audit.fine')}</button>
+          </div>
+        </div>
+      </div>)}</div>
+        : <p className="mm-au-foot">{secs || turns ? t('memoria.audit.sum.clean', { secs, turns }) : t('memoria.audit.sum.empty')}</p>}
+      {skipped ? <div className="mm-au-skipbar"><span>{t('memoria.audit.sum.skipped', { n: skipped })}</span><button className="btn ghost" type="button" onClick={run(async () => { await Auditor.unskip(mem); redraw(); })}>{t('memoria.audit.sum.unskip')}</button></div> : null}
+    </div>
+
+    {/* 단계 2: AI 요약 채점 */}
+    <div className="mm-au-box">
+      <div className="mm-au-box-h">
+        <span className="mm-au-step">02</span>
+        <b>{t('memoria.audit.grade.title')}</b>
+        {all.length ? <span className={`mm-au-pill${plan.length ? ' accent' : ''}`}>{plan.length ? t('memoria.audit.grade.todoBadge', { n: plan.length }) : t('memoria.audit.grade.doneBadge')}</span> : null}
+      </div>
+      <div className="mm-au-toolbar">
+        <div className="mm-seg3 mm-au-seg" role="group" aria-label={t('memoria.audit.grade.auto')}>
+          {([['manual', t('memoria.audit.grade.mode.manual')], ['flagged', t('memoria.audit.grade.mode.flagged')], ['every', t('memoria.audit.grade.mode.every')]] as const).map(([id, label]) =>
+            <button key={id} type="button" className={gradeMode === id ? 'on' : undefined} aria-pressed={gradeMode === id} onClick={() => setGrade(id)}>{label}</button>)}
+        </div>
+        {gradeMode === 'every' ? <label className="mm-au-num">{t('memoria.audit.grade.everyBefore')}<input className="inp" type="number" inputMode="numeric" min={1} max={20} step={1} defaultValue={cfg.gradeEvery || 3} aria-label={t('memoria.audit.grade.everyAria')} onChange={e => { const n = Math.round(+e.target.value); if (n >= 1 && n <= 20) { ensureCfg().gradeEvery = n; saveCfg(); } }} />{t('memoria.audit.grade.everyAfter')}</label> : null}
+        <button className="btn primary" type="button" disabled={!cfg.enabled || !all.length} title={t('memoria.audit.grade.btnTitle')} onClick={run(doGrade(!plan.length))}>{plan.length ? t('memoria.audit.grade.btn') : t('memoria.audit.grade.again')}</button>
+      </div>
+      <p className="mm-au-foot">{all.length ? (plan.length ? t('memoria.audit.grade.plan', { n: plan.length }) : t('memoria.audit.grade.planNone')) : t('memoria.audit.grade.noSums')}</p>
+
+      {grade ? <div className="mm-au-report">
+        <div className="mm-au-report-h">
+          <b>{t('memoria.audit.grade.card')}</b>
+          <span className="mm-tok">{`${whenText(grade.at)} · ${t('memoria.audit.grade.count', { n: grade.sums.length })} · ${t('memoria.audit.cost', { n: num(grade.tokIn + grade.tokOut) })}`}</span>
+        </div>
+        {grade.items.length ? <div className="mm-au-cards">{grade.items.map(item)}</div> : <p className="mm-au-foot">{t('memoria.audit.grade.clean')}</p>}
+        <p className="mm-au-foot">{t('memoria.audit.grade.hint')}</p>
+      </div> : null}
+    </div>
+
+    {/* 단계 3: 요약 자동 손질 & 되돌리기 */}
+    {fixes.length || restorable.length ? <div className="mm-au-box">
+      <div className="mm-au-box-h">
+        <span className="mm-au-step">03</span>
+        <b>{t('memoria.audit.repair.stepTitle')}</b>
+        {fixes.length ? <span className="mm-au-pill accent">{t('memoria.audit.repair.todoBadge', { n: fixes.length })}</span> : null}
+      </div>
+      {fixes.length ? <div className="mm-au-repairbar">
+        <span>{t('memoria.audit.repair.plan', { n: fixes.length })}</span>
+        <button className="btn primary" type="button" disabled={!cfg.enabled} title={t('memoria.audit.repair.title')} onClick={run(doRepair)}>{t('memoria.audit.repair.btn')}</button>
+      </div> : null}
+      {restorable.length ? <div className="mm-au-cards">{restorable.map(x => <div key={x.s.id} className="mm-au-item">
+        <div className="mm-au-item-foot">
+          <div className="mm-au-item-refs"><b>{t('memoria.audit.repair.row', { name: whenOf(x.s) || t('memoria.audit.src.' + (x.level === 'arc' ? 'arc' : 'summary')) })}</b><Span from={x.from} to={x.to} /></div>
+          <button className="btn ghost" type="button" title={t('memoria.audit.repair.restoreTitle')} onClick={run(restore(x.s.id))}>{x.s.fixedAt && (x.s.was as { at?: number }).at === x.s.fixedAt ? t('memoria.audit.repair.restore') : t('memoria.audit.repair.redo')}</button>
+        </div>
+      </div>)}</div> : null}
+    </div> : null}
   </Sec>;
 }
 
-/** 3. 잊은 것 찾기 — 원문이 안 보이는 옛 장면을 몇 곳씩 훑어, 서고만으로 기억하지 못하는 일을 찾고 까닭에 맞춰 메운다 */
+/** 3. 잊은 것 찾기 — 진행률 바 + 깔끔한 원인별 빈틈 카드 */
 function Lost({ st, redraw }: { st: StOpen; redraw: () => void }) {
   const cfg = ensureCfg(), chat = st.chat, mem = st.mem, msgs = st.msgs, f = mem.forgot || null;
   const before = Forgot.before(chat, msgs), people = Forgot.people(mem, msgs, before);
   const who = people.some(p => p.name === st.fgWho) ? String(st.fgWho) : '';
   const pool = Forgot.pool(mem, msgs, who).filter(x => x.at < before), total = pool.length, swept = f ? pool.filter(x => f.swept.includes(x.msgId)).length : 0;
+  const pct = total ? Math.min(100, Math.round((swept / total) * 100)) : 0;
   const holes = Forgot.holes(mem), open = holes.filter(h => !h.done), auto = open.filter(h => FORGOT_CAUSE[h.cause]?.fix !== 'edit');
   const ranges = turnRanges(mem, msgs), turnAt = new Map(mem.turns.map((x, i) => [x.msgId, i])), fromOf = (h: ForgotHole) => ranges[turnAt.get(h.msgId) ?? -1]?.[0];
   const label = (h: ForgotHole) => t('memoria.audit.forgot.cause.' + h.cause);
@@ -132,20 +203,47 @@ function Lost({ st, redraw }: { st: StOpen; redraw: () => void }) {
   const mendAll = async () => { let n = 0; for (const h of auto) if (Forgot.mend(mem, h)) n++; if (n) { await Forgot.after(chat, mem); toast(t('memoria.audit.forgot.mendedAll', { n }), 'ok'); } redraw(); };
   const line = !total ? (who ? t('memoria.audit.forgot.lineNoneWho') : t('memoria.audit.forgot.lineNone')) : !f ? t('memoria.audit.forgot.lineStart', { total, n: FORGOT_SCENES })
     : `${t('memoria.audit.forgot.swept', { n: swept, total })} · ${open.length ? t('memoria.audit.forgot.open', { n: open.length }) : t('memoria.audit.forgot.openNone')}`;
+
   return <Sec title={t('memoria.audit.forgot.title')} desc={t('memoria.audit.forgot.desc')}>
-    <div className="mm-au-row">{people.length ? <select className="inp auto" aria-label={t('memoria.audit.forgot.whoAria')} value={who} onChange={e => { st.fgWho = e.target.value; redraw(); }}>
-      <option value="">{t('memoria.audit.forgot.all')}</option>{people.map(p => <option key={p.name} value={p.name}>{t('memoria.audit.forgot.who', { name: p.name })}</option>)}</select> : null}
-      <button className="btn primary" type="button" disabled={!cfg.enabled || !total} title={t('memoria.audit.forgot.btnTitle', { n: FORGOT_SCENES, calls: forgotCalls(FORGOT_SCENES) })} onClick={run(sweep)}>{t('memoria.audit.forgot.btn')}</button></div>
-    <p className="mm-au-foot">{line}{auto.length > 1 ? <> <button className="btn ghost" type="button" title={t('memoria.audit.forgot.allTitle')} onClick={run(mendAll)}>{t('memoria.audit.forgot.mendAll')}</button></> : null}</p>
-    {holes.length ? <div className="mm-au-issues">{[...open, ...holes.filter(h => h.done)].map(h => <div key={h.id} className={`mm-au-issue${h.done ? ' done' : ''}`}><p>{h.fact}</p>
-      <div className="mm-au-acts"><Jump n={fromOf(h)} /><em className="mm-tag">{h.again ? t('memoria.audit.forgot.again', { label: label(h) }) : label(h)}</em>{h.said && h.held !== 'blank' ? <small>{t('memoria.audit.forgot.said', { text: h.said.length > 60 ? `${h.said.slice(0, 60)}…` : h.said })}</small> : null}
-        {h.done ? <em className="mm-tag on">{t('memoria.audit.forgot.done')}</em> : <><button className="btn" type="button" title={t('memoria.audit.forgot.tip.' + h.cause)} onClick={run(mend(h))}>{t('memoria.audit.forgot.mend')}</button><button className="btn ghost" type="button" onClick={run(async () => { await Forgot.skip(mem, h.id); redraw(); })}>{t('memoria.audit.forgot.skip')}</button></>}</div></div>)}</div>
+    {/* 진행률 요약 + 컨트롤 바 */}
+    <div className="mm-au-box">
+      <div className="mm-au-prog-top">
+        <span>{line}</span>
+        {total ? <span className={`mm-au-pill${open.length ? ' warn' : swept ? ' ok' : ''}`}>{`${pct}%`}</span> : null}
+      </div>
+      {total ? <div className="mm-au-pbar"><i style={{ width: `${pct}%` }} /></div> : null}
+      <div className="mm-au-toolbar">
+        {people.length ? <select className="inp mm-au-who" aria-label={t('memoria.audit.forgot.whoAria')} value={who} onChange={e => { st.fgWho = e.target.value; redraw(); }}>
+          <option value="">{t('memoria.audit.forgot.all')}</option>
+          {people.map(p => <option key={p.name} value={p.name}>{t('memoria.audit.forgot.who', { name: p.name })}</option>)}
+        </select> : null}
+        <button className="btn primary" type="button" disabled={!cfg.enabled || !total} title={t('memoria.audit.forgot.btnTitle', { n: FORGOT_SCENES, calls: forgotCalls(FORGOT_SCENES) })} onClick={run(sweep)}>{t('memoria.audit.forgot.btn')}</button>
+        {auto.length > 1 ? <button className="btn ghost" type="button" title={t('memoria.audit.forgot.allTitle')} onClick={run(mendAll)}>{t('memoria.audit.forgot.mendAll')}</button> : null}
+      </div>
+    </div>
+
+    {/* 발견된 빈틈 목록 */}
+    {holes.length ? <div className="mm-au-cards">{[...open, ...holes.filter(h => h.done)].map(h => <div key={h.id} className={`mm-au-item${h.done ? ' done' : ''}`}>
+      <div className="mm-au-item-top">
+        <div className="mm-au-item-refs">
+          <Jump n={fromOf(h)} />
+          <em className="mm-tag">{h.again ? t('memoria.audit.forgot.again', { label: label(h) }) : label(h)}</em>
+          {h.done ? <em className="mm-tag on">{t('memoria.audit.forgot.done')}</em> : null}
+        </div>
+        {!h.done ? <div className="mm-au-acts">
+          <button className="btn primary" type="button" title={t('memoria.audit.forgot.tip.' + h.cause)} onClick={run(mend(h))}>{t('memoria.audit.forgot.mend')}</button>
+          <button className="btn ghost" type="button" onClick={run(async () => { await Forgot.skip(mem, h.id); redraw(); })}>{t('memoria.audit.forgot.skip')}</button>
+        </div> : null}
+      </div>
+      <p className="mm-au-item-body">{h.fact}</p>
+      {h.said && h.held !== 'blank' ? <blockquote className="mm-au-quote">{t('memoria.audit.forgot.said', { text: h.said.length > 90 ? `${h.said.slice(0, 90)}…` : h.said })}</blockquote> : null}
+    </div>)}</div>
       : f ? <p className="mm-au-foot">{t('memoria.audit.forgot.clean', { n: f.last })}</p> : null}
   </Sec>;
 }
 
 export function Audit({ st }: { st: StOpen }) {
-  const redraw = useEvents('memory:job', 'memory:check', 'memory');   // 뒤에서 끝난 검사 · 기록이 이 탭을 다시 그린다
+  const redraw = useEvents('memory:job', 'memory:check', 'memory');
   st.mem = Memory.get(st.chat.id) || st.mem;
   const job = Auditor.status(), owed = Auditor.owedCount(), busy = Memory.busy();
   return <div className="mm-view mm-au" data-chat={st.chat.id} onClick={onJump(st)}>

@@ -69,6 +69,7 @@ function Themes() {
 
   return <section className="pagebox"><PageHead eyebrow="decorate" title={tr('themes.title')} />
     <div className="card"><div className="row wrap"><h3 className="form-sec">{tr('themes.section')}</h3>
+      <Btn label={tr('uiEditor.openBtn')} ic="sparkle" cls="primary" onClick={() => void import('../extras/UiEditor').then(m => m.openUiEditor())} />
       <Btn label={tr('themes.import')} ic="import" title={tr('themes.importTitle')} onClick={() => void importTheme()} />
       <Btn label={tr('common.export')} ic="upload" cls="ghost" onClick={() => C.download(`${cur.name}.dreamland-theme.json`, JSON.stringify({ app: 'dreamland-theme', version: 1, theme: { ...cur, builtin: false, ext: undefined } }, null, 2))} /></div>
       <div className="theme-grid">{T.allThemes().map(t => <button key={t.id} className={'theme-card' + (t.id === cur.id ? ' on' : '')} title={T.themeName(t)} onClick={() => use(t.id)}>

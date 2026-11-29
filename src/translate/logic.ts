@@ -7,8 +7,10 @@ import { S, clamp, msgText } from '../lib/core';
 import { confirmBox, toast } from '../ui';
 import { quickCall } from '../lib/engine';
 import { X } from '../lib/hooks';
-import { chatApi } from '../chat/actions';
+import { chatApi, shownText } from '../chat/actions';
 import { t as tt } from '../i18n';
+import { protectMvu, restoreMvu, translateMvuData, warmRenderedHtml } from './mvuTr';
+import { varsOf } from '../chat/msgVars';
 
 export interface TrPreset { id: string; name: string; content: string; filter?: boolean }
 export interface TrCfg {
@@ -61,17 +63,19 @@ export async function translate(text: string, language?: string, { chat, context
   chat ||= cur.chat;
   const persona = chat ? S.persona(chat) : S.get('personas', S.settings.activePersona as string);
   if (name == null) { const m = chat === cur.chat ? cur.msgs.find(x => strip(msgText(x)) === text) : null; name = m ? (m.role === 'user' ? persona?.name : m.name || S.get('chars', m.charId)?.name) : persona?.name; }
+  // MVU 기계 블록(<UpdateVariable>, <JSONPatch>, <Analyze>, <StatusPlaceHolderImpl/> 등)을 불투명 토큰으로 보호해 번역기가 깨뜨리지 않게 한다
+  const stash = protectMvu(text);
   const prompt = fill(p.content || DEFAULT_PROMPT, {
-    language: langName(language || c.lang), text, name: name || '', user: persona?.name || '', char: S.get('chars', chat?.charIds?.[0])?.name || '',
+    language: langName(language || c.lang), text: stash.text, name: name || '', user: persona?.name || '', char: S.get('chars', chat?.charIds?.[0])?.name || '',
     chat: context.map(x => ({ name: x.name, mes: String(x.text ?? x.mes ?? '').slice(0, 4000), text: String(x.text ?? x.mes ?? '').slice(0, 4000) })),
   });
   let out = await quickCall(SYSTEM, prompt, { maxTokens: clamp(+(c.maxTokens ?? 0) || 20000, 256, 200000), signal, conn: conn || S.helperConn('translate', chat), temp: 0.3, lowThink: true });   // 번역은 낮은 온도로 (대화 프리셋의 높은 온도를 따르면 말투 · 호칭이 흔들린다)
   if (p.filter !== false) {
     const whole = out.trim().match(/^```[^\n]*\n([\s\S]*?)\n?```$/);
-    if (whole && !/^\s*```/.test(text)) out = whole[1];
-    else if (!text.includes('```')) { const m = out.match(FENCE); if (m) out = m[1]; }
+    if (whole && !/^\s*```/.test(stash.text)) out = whole[1];
+    else if (!stash.text.includes('```')) { const m = out.match(FENCE); if (m) out = m[1]; }
   }
-  out = out.trim();
+  out = restoreMvu(out.trim(), stash.items).trim();
   if (!out) throw new Error(tt('translate.err.empty'));
   return out;
 }
@@ -85,13 +89,58 @@ const contextOf = (chat: ChatX, msgs: Msg[], m: Msg) => {
   return n && idx > 0 ? msgs.slice(Math.max(0, idx - n), idx).filter(x => !x.hidden).map(x => { const sw = x.swipes?.[x.sw] as { tr?: string } | undefined; return { name: x.role === 'user' ? user : (x.name || S.get('chars', x.charId)?.name || 'Narrator'), text: sw?.tr?.trim() ? strip(sw.tr) : strip(msgText(x)) }; }) : [];   // 이미 번역한 앞 메시지는 번역문으로 (말씨 · 이름을 이어 가게)
 };
 export const persist = async (chat: ChatX, msgs: Msg[]) => { if (chatApi.current().chat === chat) { await chatApi.save(); chatApi.redraw(); } else await S.saveMsgs(chat, msgs); };
+/** 메시지 한 건의 번역 표시 · 단추 상태를 화면 흔들림 없이 제자리에서 갱신하고 저장은 비동기로 흘린다 */
+function syncTrBtns(m: Msg) {
+  const art = artOf(m.id), s = m.swipes?.[m.sw];
+  if (!art || !s) return;
+  art.classList.toggle('trx-shown', !!(s.tr && s.showTr));
+  const go = art.querySelector<HTMLElement>('.trx-btn.trx-go');
+  if (go) {
+    go.classList.toggle('on', !!(s.tr && s.showTr));
+    go.classList.toggle('has', !!(s.tr && !s.showTr));
+    go.classList.toggle('busy', busy.has(m.id));
+    const title = s.tr ? (s.showTr ? tt('chat.msgMenu.original') : tt('chat.msgMenu.showTr')) : tt('chat.msgMenu.translate');
+    go.title = title; go.setAttribute('aria-label', title);
+  }
+  const ed = art.querySelector<HTMLElement>('.trx-btn.trx-ed');
+  if (ed) ed.classList.toggle('idle', !s.tr);
+}
+function refreshTrMsg(chat: ChatX, msgs: Msg[], m: Msg) {
+  if (chatApi.current().chat === chat) {
+    if (chatApi.redrawMsg) chatApi.redrawMsg(m); else chatApi.redraw();
+    syncTrBtns(m);
+    S.touchMsgs(m);
+    void chatApi.save();
+  } else {
+    void S.saveMsgs(chat, msgs);
+  }
+}
 
 /** 지구본: 번역이 없으면 번역, 있으면 원문 ↔ 번역 전환 (번역문은 지우지 않고 간직한다). again 이면 새로 번역 */
 export async function translateMsg(m: Msg | undefined, again = false): Promise<void> {
   const { chat, msgs, busy: generating } = chatApi.current(); const s = m?.swipes?.[m.sw];
   if (!chat || !m || !s) return;
   if (busy.has(m.id)) return toast(tt('translate.msg.busy'));
-  if (s.tr && !again) { s.showTr = !s.showTr; return persist(chat, msgs); }
+  const targetLang = cfg().lang || 'Korean';
+  if (s.tr && !again) {
+    s.showTr = !s.showTr;
+    refreshTrMsg(chat, msgs, m);
+    // 옛 번역본에 MVU 변수 · HTML 고정 라벨 번역이 아직 없거나 대상 언어가 바뀌었으면 뒤에서 채워 매끄럽게 반영
+    const rawVars = varsOf(m);
+    const needVars = !!(rawVars && (!s.thDataTr || s.thDataTr.lang !== targetLang));
+    const rendered = s.showTr ? shownText(m, { chat: chat as never, msgs }) : '';
+    const needHtml = !!(s.showTr && rendered.includes('<'));
+    if (s.showTr && (needVars || needHtml)) {
+      void Promise.all([
+        needVars ? translateMvuData(rawVars, targetLang, { chat }) : Promise.resolve(null),
+        needHtml ? warmRenderedHtml(rendered, targetLang, { chat }) : Promise.resolve(),
+      ]).then(([trData]) => {
+        if (trData) s.thDataTr = { lang: targetLang, data: trData };
+        if (s.showTr && chatApi.current().chat === chat) refreshTrMsg(chat, msgs, m);
+      });
+    }
+    return;
+  }
   if (generating && msgs[msgs.length - 1] === m) return toast(tt('translate.msg.wait'));
   const src = strip(s.text || '').trim();
   if (!src) return toast(tt('translate.msg.empty'));
@@ -99,7 +148,13 @@ export async function translateMsg(m: Msg | undefined, again = false): Promise<v
   try {
     const who = m.role === 'user' ? S.persona(chat)?.name : (m.name || S.get('chars', m.charId)?.name);
     const run = X.translate || translate;
-    const tr = await run(src, cfg().lang, { chat, context: contextOf(chat, msgs, m), name: who || '' });
+    const rawVars = varsOf(m);
+    const rendered = shownText(m, { chat: chat as never, msgs });
+    const [tr, trData] = await Promise.all([
+      run(src, targetLang, { chat, context: contextOf(chat, msgs, m), name: who || '' }),
+      rawVars ? translateMvuData(rawVars, targetLang, { chat }) : Promise.resolve(null),
+      rendered.includes('<') ? warmRenderedHtml(rendered, targetLang, { chat }) : Promise.resolve(),
+    ]);
     // 기다리는 사이 대화를 다시 열었으면 메시지 객체가 새로 읽혔을 수 있다: 지금 살아 있는 것에 적는다. 메시지가 사라졌거나 원문이 바뀌었으면 버린다
     const now = chatApi.current(), here = now.chat?.id === chat.id;
     const live = !here || now.msgs.includes(m) ? m : now.msgs.find(x => x.id === m.id);
@@ -108,7 +163,9 @@ export async function translateMsg(m: Msg | undefined, again = false): Promise<v
     if (!t || !same(t) || !same(s)) { busy.delete(m.id); markBusy(m.id); return toast(tt('translate.msg.changed')); }
     if (!here && !S.get('chats', chat.id)) return;   // 그 사이 지워진 대화
     t.tr = tr; t.showTr = true;
-    busy.delete(m.id); await persist(here ? now.chat! : chat, here ? now.msgs : msgs);
+    if (trData) t.thDataTr = { lang: targetLang, data: trData };
+    busy.delete(m.id);
+    refreshTrMsg(here ? now.chat! : chat, here ? now.msgs : msgs, live || m);
   } catch (e) { if (!isAbort(e)) toast(tt('chat.translate.fail', { err: errMsg(e) }), 'err'); }
   finally { busy.delete(m.id); markBusy(m.id); }
 }
@@ -128,7 +185,7 @@ export async function deleteRange(from: string | null, to: string | null, all: b
   const hit = msgs.slice(a - 1, b).filter(m => m.swipes?.some(s => s.tr));
   if (!hit.length) return toast(tt('translate.clear.noneInRange'));
   if (!(await confirmBox(all ? tt('translate.clear.confirmAll', { count: hit.length }) : tt('translate.clear.confirmRange', { a, b, count: hit.length }), tt('chat.illust.remove'), true))) return;
-  for (const m of hit) for (const s of m.swipes) { delete s.tr; s.showTr = false; }
+  for (const m of hit) for (const s of m.swipes) { delete s.tr; delete s.thDataTr; s.showTr = false; }
   await persist(chat, msgs);
   toast(tt('translate.clear.done', { count: hit.length }), 'ok');
   return true;

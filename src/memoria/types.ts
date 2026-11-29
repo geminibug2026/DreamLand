@@ -40,6 +40,10 @@ export interface MemItem {
   cues?: string[];
   /** 이 교환 안에서 매듭지어진 일 (다툼이 화해로 끝났다) — 지난 일로만 싣는다 */
   closed?: boolean;
+  /** 인물의 오해 · 착각 (옵션 misbeliefTracking) — 일반 회상에서 빠지고 3중 관문으로 조용히 주입 */
+  misbelief?: boolean;
+  /** 오해와 어긋나는 실제 사실 (표시 · 해소 참고용) */
+  truth?: string;
   [k: string]: unknown;
 }
 export interface MemDim { who: string; level: 'partial' | 'none'; kept?: string }
@@ -169,6 +173,8 @@ export interface Mem {
   cuesRev?: number;
   /** 잊은 것 찾기 (forgot.ts) */
   forgot?: import('./forgot').ForgotState;
+  /** 분기 불일치 배너를 무시한 시그니처 (대화 끝이 다시 바뀌면 재표시) */
+  branchDismiss?: string;
   [k: string]: unknown;
 }
 
@@ -201,6 +207,9 @@ export interface Cfg {
   /** 떠올린 옛 묶음을 장면 카드(순서대로의 일과 원문 대사)로 펼치는 수 (0 = 끔) */ sceneCards?: number;
   /** 장면 속 인물마다 마음에 둔 것을 싣는 줄 수 (0 = 끔) */ mindLines?: number;
   /** 지난 일을 꺼내는 정도: quiet | natural | active */ recallVoice?: string;
+  /** 이야기 전개 속도: normal | slow | fast */ storyPace?: 'normal' | 'slow' | 'fast';
+  /** 오해 · 착각 추적 (선택 기능 — 기본 끔) */ misbeliefTracking?: boolean;
+  /** 서고 화면 모드: simple(입문자 기본) | dev(전문가) */ uiMode?: 'simple' | 'dev';
   /** 작중 날짜를 상태창에서 읽어 턴에 적는다 */ storyDates?: boolean;
   bannedPhrases: string; banInChat: boolean; banTell: boolean; threadSleepTurns: number; eraKeep: number;
   /** 서약 훑기 주기(답변 수) — 오래된 서약을 요약과 견주어 끝난 것에 "풀린 듯" 의견을 붙인다 (0 = 끔) */ pledgeSweepTurns?: number;
@@ -288,6 +297,21 @@ export interface RecallResult { pinned: MemItem[]; triggered: MemItem[]; selecte
 export interface CarryCount { summaries: number; memories: number; cast: number; canon: number; pledges: number; bonds?: number }
 export interface ExportRead { store: Obj; label: string; foreign?: boolean }
 export interface PendingOpt { includeHidden?: boolean; from?: number; to?: number }
+/** 시점 되감기 미리보기 결과 */
+export interface RewindPlan {
+  cutMesId: number; totalTurns: number; keptTurns: number; cutTurns: number;
+  reopenTurns: number; affectedChunks: number; affectedArcs: number;
+  cutMemories: number; cutCast: number; cutItems: number;
+  stayPct: number; reopenPct: number; cutPct: number;
+}
+/** 분기 불일치 감지 결과 */
+export interface BranchMismatch {
+  sig: string; pastTurns: number; cutMesId: number; plan: RewindPlan;
+}
+/** 시점 되감기 실행 결과 */
+export interface RewindResult {
+  cutTurns: number; unhid: number; cpId?: string;
+}
 
 /** 화면이 부르는 Memory 메서드. 쓰는 것만 적는다 — 더 필요하면 여기에 서명을 보탠다 */
 export interface MemoryUi {
@@ -299,7 +323,7 @@ export interface MemoryUi {
   cfg(): Cfg;
   busy(): number;
   // 기록 · 맞추기
-  commit(chat: ChatM, msgs: Msg[], ai: Msg, opts?: { force?: boolean; includeHidden?: boolean; signal?: AbortSignal }): Promise<Mem>;
+  commit(chat: ChatM, msgs: Msg[], ai: Msg, opts?: { force?: boolean; includeHidden?: boolean; deferGapFill?: boolean; signal?: AbortSignal }): Promise<Mem>;
   reconcile(mem: Mem, msgs: Msg[]): boolean;
   pending(mem: Mem, msgs: Msg[], o?: PendingOpt): Msg[];
   unrecordedCount?(chat: ChatM | null | undefined, mem: Mem, msgs: Msg[]): number;
@@ -320,6 +344,9 @@ export interface MemoryUi {
   turnOfMsg?(mem: Mem, msgId: string): Turn | null;
   starTurn?(mem: Mem, msgId: string, on: boolean): number;
   cutAfter?(mem: Mem, msgs: Msg[], keep: number): number;
+  planRewindAfter?(mem: Mem, msgs: Msg[], cutMesId: number): RewindPlan;
+  detectBranchMismatch?(mem: Mem, msgs: Msg[]): BranchMismatch | null;
+  executeRewindAfter?(chat: ChatM, mem: Mem, msgs: Msg[], cutMesId: number): Promise<RewindResult>;
   restoreHidden?(chat: ChatM, mem: Mem, msgs: Msg[], keep?: number): number;
   noteTyping?(hasText: boolean): void;
   checkReply?(chat: ChatM, msgs: Msg[], msg: Msg): unknown;

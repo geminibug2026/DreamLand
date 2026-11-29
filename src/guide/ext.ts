@@ -15,7 +15,7 @@ export interface ExtOp { type: 'ext'; target: ExtTarget; id: string; name: strin
 
 // ── 드림랜드 확장이 받는 것 ── 키를 빠뜨리거나 없는 이름을 적으면 타입 검사에서 걸린다
 const API: Record<keyof ExtApi, 1> = { id: 1, appVersion: 1, h: 1, icon: 1, btn: 1, iconBtn: 1, avatar: 1, toast: 1, modal: 1, menu: 1, form: 1, confirm: 1, prompt: 1, go: 1, render: 1, data: 1, store: 1, on: 1, command: 1, macro: 1, panel: 1, messageAction: 1, composerAction: 1, textFilter: 1, theme: 1, page: 1, style: 1, chat: 1, ai: 1 };
-const CHAT: Record<keyof CmdApi, 1> = { current: 1, reveal: 1, roomName: 1, groupTitle: 1, generate: 1, send: 1, insert: 1, addSystemMessage: 1, save: 1, redraw: 1, setStatus: 1, scrollTo: 1, openDrawer: 1, push: 1, stop: 1, getInput: 1, setInput: 1 };
+const CHAT: Record<keyof CmdApi, 1> = { current: 1, reveal: 1, roomName: 1, groupTitle: 1, generate: 1, send: 1, insert: 1, addSystemMessage: 1, save: 1, redraw: 1, redrawMsg: 1, setStatus: 1, scrollTo: 1, openDrawer: 1, push: 1, stop: 1, getInput: 1, setInput: 1 };
 const SUB: Record<string, string[]> = { chat: Object.keys(CHAT), ai: Object.keys({ quick: 1, tokens: 1, macro: 1 } satisfies Record<keyof ExtApi['ai'], 1>), store: Object.keys({ get: 1, set: 1 } satisfies Record<keyof ExtApi['store'], 1>) };
 /** 앱이 실제로 내보내는 이벤트 (emit 하는 곳: router · chat/actions · Chat 화면 · core.set · ext) */
 const EVENTS = ['ready', 'route', 'chat:open', 'message:sent', 'message:received', 'prompt:ready', 'generate:start', 'generate:end', 'settings'];

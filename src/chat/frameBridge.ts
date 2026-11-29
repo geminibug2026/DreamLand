@@ -10,7 +10,7 @@ import { chatApi } from './actions';
 // 스크립트 실행기(STscript 명령 전부)는 상태창 · 화면이 처음 부를 때 받는다 (켤 때 싣지 않게)
 const host = () => import('../stscript/host');
 import { appCalls, hasListeners, onFrameMessage, relayEmit } from './frameEvents';
-import { setVarsOf, swipesVars, varsOf } from './msgVars';
+import { displaySwipesVars, displayVarsOf, setVarsOf } from './msgVars';
 import { isDuringExtra, pending as mvuPending } from '../mvu/app';
 import { regexAllowed } from '../lib/engine';
 
@@ -24,7 +24,7 @@ let lsTimer = 0;
 const lsSave = () => { clearTimeout(lsTimer); lsTimer = window.setTimeout(() => void DB.put('kv', { id: 'frame-ls', data: ls }), 300); };
 
 const roleOf = (m: Msg) => m.role === 'user' ? 'user' : m.role === 'system' ? 'system' : 'assistant';
-const view = (m: Msg, i: number) => ({ message_id: i, name: m.name || (m.role === 'user' ? S.persona(cur.chat!)?.name : '') || '', role: roleOf(m), is_hidden: !!m.hidden, message: msgText(m), data: varsOf(m) || {}, swipe_id: m.sw, swipes: m.swipes.map(s => s.text), swipes_data: swipesVars(m) });
+const view = (m: Msg, i: number) => ({ message_id: i, name: m.name || (m.role === 'user' ? S.persona(cur.chat!)?.name : '') || '', role: roleOf(m), is_hidden: !!m.hidden, message: msgText(m), data: displayVarsOf(m) || {}, swipe_id: m.sw, swipes: m.swipes.map(s => s.text), swipes_data: displaySwipesVars(m) });
 const LIMIT = 300;
 // 화면들이 들고 있는 메시지 사본 (실리태번 도우미의 getChatMessages 는 바로 답해야 한다).
 // 일이 있을 때마다 최근 300개를 통째로 화면마다 보내면 (변수가 큰 방은 수 MB) 그동안 화면이 멈춘다 — 지난번에 보낸 것과 달라진 메시지만 보낸다.
@@ -205,6 +205,7 @@ export const pushState = () => { if (pushTimer) return; pushTimer = window.setTi
 /** 변수 갱신이 끝난 뒤에 알린다 (실리태번에서 변수 갱신이 먼저 끝나는 것과 같게) */
 const after = (ev: string, d: unknown, i: () => number) => { const chat = (d as { chat?: unknown })?.chat || cur.chat; void Promise.resolve().then(() => mvuPending(chat as typeof cur.chat)).then(() => send(ev, i())); };
 on('mvu:updated', () => { if (anyFrame()) framePost({ dlState: state() }); });
+on('tr:toggled', () => { if (anyFrame()) framePost({ dlState: state() }); });
 const idx = (d: unknown) => { const m = (d as { msg?: Msg })?.msg; return m ? cur.msgs.indexOf(m) : cur.msgs.length - 1; };
 // 그려졌다는 알림 (실리태번의 *_MESSAGE_RENDERED): 듣는 화면이 있을 때만 보낸다
 on('message:received', d => { const i = idx(d); after('message_received', d, () => i); if (hasListeners('character_message_rendered')) after('character_message_rendered', d, () => i); });

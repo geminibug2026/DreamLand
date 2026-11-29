@@ -52,7 +52,7 @@ function PersonaEditor({ p, api }: { p: Persona; api: EditorApi }) {
         if (await confirmBox(t('personas.confirmDelete', { name: p.name }), t('common.delete'), true)) { await A.removeOwner(A.ownerOfPersona(p.id)).catch(() => { }); await S.remove('personas', p.id); if (S.settings.activePersona === p.id) S.set({ activePersona: S.personas[0].id }); api.refresh(); }
       }} />
     </div></header>
-    <Form obj={p} defs={[{ k: 'name', label: t('common.name'), hint: t('personas.f.nameHint') }, { k: 'avatar', label: t('editors.char.f.avatar'), type: 'image' }, { k: 'description', label: t('editors.char.f.description'), type: 'area', rows: 10, hint }]} onChange={changed} />
+    <Form obj={p} defs={[{ k: 'name', label: t('common.name'), hint: t('personas.f.nameHint') }, { k: 'avatar', label: t('editors.char.f.avatar'), type: 'image' }, { k: 'description', label: t('editors.char.f.description'), type: 'area', rows: 10, hint }, { k: 'publicFace', label: t('cardExtras.pfTitle'), type: 'area', rows: 4, hint: t('cardExtras.pfPersonaHint') }]} onChange={changed} />
     <PersonaLinks p={p} api={api} />
     <LorePicker holder={p} save={save} hint={t('personas.loreHint')} />
     <span style={{ display: 'contents' }}><AssetsPane owner={A.ownerOfPersona(p.id)} holder={p} save={save} /></span>

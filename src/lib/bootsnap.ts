@@ -81,7 +81,7 @@ function snap(): { html: string; ready: { sel: string; n: number; pic?: number }
   // 나중에 붙은 기능 css(삽화 · 장기기억 등)도 적어 둔다 — 켤 때 덮개보다 먼저 붙여서 덮개가 지금 모양 그대로 보이게 (vendor/boot-snap.js)
   const css: Css[] = [];
   for (const l of document.head.querySelectorAll<HTMLLinkElement>('link[rel="stylesheet"]')) {
-    if (!l.href || l.media === 'print') continue;
+    if (!l.href || l.media === 'print' || l.hasAttribute('data-bundled') || /\/css\/_boot\.css(?:\?|$)/.test(l.href)) continue;
     const d: Record<string, string> = {}; for (const k in l.dataset) d[k] = l.dataset[k] || '';
     css.push(Object.keys(d).length ? { h: l.href, d } : { h: l.href });
   }

@@ -24,7 +24,7 @@ const SOFT_KINDS: readonly string[] = SECRET_KINDS, KIND_MARK: Record<string, st
 type Chat = ChatM | null | undefined;
 type Progress = (done: number, total: number) => void;
 /** 묶음 요약 옵션 */
-export interface SummarizeChunkOpts { signal?: AbortSignal; flushAll?: boolean; flushGaps?: boolean; msgs?: Msg[]; onProgress?: Progress | null; shouldStop?: (() => boolean) | null; strict?: boolean }
+export interface SummarizeChunkOpts { signal?: AbortSignal; flushAll?: boolean; flushGaps?: boolean; deferGapFill?: boolean; msgs?: Msg[]; onProgress?: Progress | null; shouldStop?: (() => boolean) | null; strict?: boolean }
 /** 화면이 부르는 요약 옵션 */
 export interface SummarizeOpts { signal?: AbortSignal; flush?: boolean; flushGaps?: boolean; msgs?: Msg[]; strict?: boolean; onProgress?: Progress | null; stop?: (() => boolean) | null }
 export interface RebuildOpts { signal?: AbortSignal; onProgress?: Progress | null; stop?: (() => boolean) | null }
@@ -319,7 +319,7 @@ export const part3: Part3 & ThisType<MemoryApi> = {
    * flushAll — 주기를 다 못 채운 마지막 자투리까지 ("지금 요약" · 전체 다시 만들기) · onProgress(done, total) · shouldStop() 이 true 면 다음 창부터 멈춘다 · strict — 실패하면 오류를 던진다.
    * 미요약 범위가 크게 밀렸어도(일괄 색인 · 기록 실패 구간) 한 덩이로 삼키지 않고 n턴 창 단위로 나눈다. 턴 기록이 없어 건너뛴 창도 "지나갔다"고 기억한다(mem.chunked)
    */
-  async maybeSummarizeChunk(chat, mem, { signal, flushAll = false, flushGaps = false, msgs, onProgress = null, shouldStop = null, strict = false } = {}) {
+  async maybeSummarizeChunk(chat, mem, { signal, flushAll = false, flushGaps = false, deferGapFill = false, msgs, onProgress = null, shouldStop = null, strict = false } = {}) {
     // n = 요약 하나에 담을 답장 수. 묶음 기록은 기록 하나가 답장 여러 개를 덮으므로(span) 기록 수가 아니라 덮은 답장 수로 센다 — 예전 기록은 하나가 답장 하나
     const cfg = this.cfg(), n = chunkTurnsOf(cfg, chat), spanOf = (k: number) => Math.max(1, Math.round(Number(mem.turns[k]?.span) || 1));
     /** from 부터 end 까지 답장 n 개를 채우는 창: 끝 자리(포함)와 덮은 답장 수 */
@@ -327,6 +327,7 @@ export const part3: Part3 & ThisType<MemoryApi> = {
     // 앞쪽 빈 구간(뒤에 이미 요약이 있는 구간)이 더는 커지지 않을 상태인지 본다 — 일괄 색인 도중에 1턴짜리 자잘한 요약이 생기지 않게, 그 구간의 미기록 답장이 다 채워졌을 때만 자투리를 마감한다
     let msgOrder: Map<string, number> | null = null, recIds: Set<string> | null = null;
     const gapComplete = (sFrom: number, sTo: number) => {
+      if (deferGapFill) return false;
       if (flushAll || flushGaps) return true;
       if (!Array.isArray(msgs) || !msgs.length) return false;
       if (!msgOrder) { msgOrder = new Map(msgs.map((m, i) => [m.id, i])); recIds = this.coveredByTurns(mem, msgs, false); }
@@ -989,7 +990,7 @@ export const part3: Part3 & ThisType<MemoryApi> = {
     const tLex: LexQuery | null = tT && tG && !pointed ? { stems: stemSet(tail), grams: tG, raw: tT } : null;
     const hay = toSimp(ql);   // 직접 가리킴: 낱말은 간체로 쪼개졌다 — 번체로 쓴 물음도 같은 글자로 견준다
     for (const m of active) {
-      if (muted(m)) continue;
+      if (muted(m) || m.misbelief) continue;
       if (m.visibility !== 'public' && !this.knowsMemory(m, auth)) { out.hidden++; continue; }
       eligible.push(m);
       if (m.pinned) { out.pinned.push(m); out.trace.set(m.id, { reason: tr('memoria.engine.why.pinned'), mode: 'pinned' }); continue; }
@@ -1045,8 +1046,8 @@ export const part3: Part3 & ThisType<MemoryApi> = {
       const cool = coolHistory.length && !rare ? recallCooldown(coolHistory, m.id, { before: coolBefore, direct: direct || pastQ, echoed: (m.echoes || 0) > 0 && !((m.coldRun || 0) > 0) }) : 1;
       // 그때의 일(회상 · 꿈 · 들은 말)은 지금 형편을 물을 때 덜 앞세운다. 꿈은 따로 꺼내지 않으면 조금 뒤로. 자세한 사실을 물으면 원문 인용이 있는 기억을 조금 앞세운다
       const era = m.when ? (intent === 'current' ? 0.85 : m.when === 'dream' && intent !== 'history' && !direct ? 0.92 : 1) : 1, quoteBonus = intent === 'detail' && m.quote ? 0.03 : 0;
-      // 매듭지은 일은 직접 꺼내거나 옛일을 물을 때가 아니면 평소 회상의 자리를 조금 양보한다
-      const settled = m.closed && !pastQ && !direct && age > 8 ? 0.88 : 1;
+      // 매듭지은 일은 직접 꺼내거나 옛일을 물을 때가 아니면 평소 회상의 자리를 크게 양보한다 (v2.24.6: 0.88 → 0.58)
+      const settled = m.closed && !pastQ && !direct && age > 8 ? 0.58 : 1;
       // 물음에 내용이 있는데 이 기억은 사람 이름만 겹쳤다 — 감점은 아래에서, 같은 사람의 기억 가운데 내용이 맞은 것이 실제로 있을 때만
       const topicHit = hintHit || rareHits.length > 0 || conceptHits.length > 0 || apiTopic >= 0.25 || (!!docWords && topicForms.some(w => docWords.has(w)));
       const score = (W.c * Math.max(0, c) + W.lex * lex + W.imp * (m.importance || 0) + W.rec * rec + bonus + quoteBonus) * cool * era * settled * (m.retired ? 0.7 : 1);

@@ -3,6 +3,7 @@ import { S, uid } from './core';
 import { X } from './hooks';
 import type { Theme } from './types';
 import { has, t as tr } from '../i18n';
+import { initUiStyles } from './uiStyle';
 
 type Colors = Record<string, string>;
 const T = (id: string, name: string, tone: string, c: Colors, extra: Partial<Theme> = {}): Theme => ({ id, name, tone, builtin: true, radius: 3, pattern: 'grid', glass: 0, fx: 'none', bgImage: '', bgDim: 0.25, bgBlur: 0, css: '', ...extra, c });
@@ -100,6 +101,7 @@ export function applyTheme() {
   css.textContent = (t.css || '') + '\n' + (st.customCss || '');
   document.querySelector('meta[name="theme-color"]')?.setAttribute('content', c.bg || '#fff');
   fxRun();
+  initUiStyles();
   saveBootLook(c.bg || '#fff');
 }
 /** 다음에 켤 때 첫 화면부터 이 모양으로 (vendor/boot-look.js 가 앱 코드보다 먼저 입힌다) */

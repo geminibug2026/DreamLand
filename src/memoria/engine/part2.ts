@@ -13,7 +13,7 @@ import { mainScript } from './base';
 import { attributeQuote, type AddressPerson } from '../stage';
 import { parseStoryDate, syncDaysToDates } from '../calendar';
 import * as MP from '../prompts';
-import { KNOW_DIRECTIVE, LEARN_DIRECTIVE, BEATS_DIRECTIVE, FEELING_DIRECTIVE, WHEN_DIRECTIVE, EVIDENCE_DIRECTIVE } from '../directives';
+import { KNOW_DIRECTIVE, LEARN_DIRECTIVE, BEATS_DIRECTIVE, FEELING_DIRECTIVE, WHEN_DIRECTIVE, EVIDENCE_DIRECTIVE, MISBELIEF_DIRECTIVE } from '../directives';
 import { chunkTurnsOf, repliesOf, startsWithFieldLabel, looksLikeAlias, looksLikeAge, mergeTraits, sameTrait } from './base';
 import { snapUndo, diffUndo, trimUndo, mergeUndo, type Undo } from './undo';
 import { t as tr } from '../../i18n';
@@ -27,7 +27,7 @@ import { TIES_DIRECTIVE, formatGuard, formatHelp, CUT_NOTE, CUT_MARK, hostRecord
 export interface RawExtraction {
   digest?: unknown; turn_summary?: unknown; weight?: unknown; importance?: unknown; time_passed?: unknown; clock?: { day?: unknown; now?: unknown } | null; memories?: unknown; settled?: unknown;
   canon?: unknown; world_rules?: unknown; status?: unknown; entity_states?: unknown; pledges?: unknown; locks?: unknown; cast?: unknown; characters?: unknown;
-  bonds?: unknown; milestones?: unknown; items?: unknown; outdated?: unknown; moved?: unknown; learned?: unknown; beats?: unknown;
+  bonds?: unknown; milestones?: unknown; items?: unknown; outdated?: unknown; moved?: unknown; learned?: unknown; beats?: unknown; misbeliefs?: unknown;
 }
 /** 정제한 사서의 답 (sanitizeExtraction) */
 export interface ExtMemory { /** 채팅 말 단서 (요약 언어 ≠ 채팅 언어) · 이 교환 안에서 매듭지어진 일 */ cues?: string[]; closed?: boolean; kind: string; summary: string; excerpt: string | null; importance: number; entities: string[]; tags: string[]; hints?: string[]; visibility: string; owner: string | null; knowers?: string[]; /** 짐작만 하는 사람 */ guessers?: string[]; /** 온전히 기억하지 못하는 사람 */ dim?: MemDim[]; /** 인용한 말을 한 사람 · 들은 사람 (사서가 적은 것 — 규칙으로 다시 가린다) */ by?: string | null; to?: string | null;
@@ -76,6 +76,8 @@ export interface Extraction {
   learned?: { tag: string; who: string; guess: boolean; said: string }[];
   /** 장면 카드: 이번 교환에서 있었던 일을 순서대로 */
   beats?: ExtBeat[];
+  /** 인물의 오해 · 착각 (misbeliefTracking 이 켜져 있을 때만) */
+  misbeliefs?: { who: string; about: string; believes: string; truth: string; said: string }[];
 }
 /** 사서의 답 속 한 줄 (정제 전) */
 type RawRow = { [k: string]: unknown };
@@ -84,7 +86,7 @@ const clockDayOf = (v: unknown): number => { const n = Math.round(Number(String(
 /** 지금까지 적힌 며칠째: 마지막으로 사서가 적은 날에 그 뒤로 센 날을 더한다 (없으면 첫날부터 센 날) */
 export const dayOnFile = (turns: Turn[]): number => { let base = 1, add = 0; for (const t of turns) { if (t.day && t.day >= 1) { base = t.day; add = 0; } else add += t.days || 0; } return Math.max(1, Math.floor(base + add)); };
 
-export interface CommitOpts { signal?: AbortSignal; force?: boolean; retry?: number; includeHidden?: boolean }
+export interface CommitOpts { signal?: AbortSignal; force?: boolean; retry?: number; includeHidden?: boolean; deferGapFill?: boolean }
 /** 답 하나를 읽은 사서의 답 — 스와이프로 같은 답에 돌아오면 다시 쓴다 (k: 답 id + 읽은 글의 해시, tags: 꼬리표 → 기록 id) */
 interface RecKept { k: string; raw: string; tags: Record<string, string>; clock?: { day?: number; now?: string }; at: number }
 const REC_KEEP = 6, REC_KEEP_CHARS = 30000;
@@ -136,7 +138,7 @@ export interface Part2 {
   turnOfMsg(mem: Mem, msgId: string): Turn | null;
   starTurn(mem: Mem, msgId: string, on: boolean): number;
   cutAfter(mem: Mem, msgs: Msg[], keep: number): number;
-  housekeeping(chat: ChatM, mem: Mem, signal?: AbortSignal, msgs?: Msg[]): Promise<number>;
+  housekeeping(chat: ChatM, mem: Mem, signal?: AbortSignal, msgs?: Msg[], opts?: { deferGapFill?: boolean }): Promise<number>;
 }
 
 /** 두 주인공 이름 — 내 페르소나와 이 대화의 캐릭터들 */
@@ -230,6 +232,7 @@ export const part2: Part2 & ThisType<MemoryApi> = {
     out.outdated = arr(raw?.outdated).map(o => ({ tag: String(o?.tag || '').trim().toLowerCase(), now: cleanStr(o?.now, 160), said: cleanStr(o?.said, 120) })).filter(o => /^m\d{1,2}$/.test(o.tag) && o.now).slice(0, 6);
     out.learned = arr(raw?.learned).map(o => ({ tag: String(o?.tag || '').trim().toLowerCase(), who: cleanStr(o?.who, 60), guess: o?.guess === true, said: cleanStr(o?.said, 120) })).filter(o => /^k\d{1,2}$/.test(o.tag) && o.who).slice(0, 6);
     out.beats = arr(raw?.beats).slice(0, 8).map(b => ({ text: clipStr(b?.text, 240), major: b?.major === true, with: arr(b?.with).map(e => cleanStr(e, 60)).filter(Boolean).slice(0, 8), quote: this.validExcerpt(b?.quote, userText, assistantText), by: na(cleanStr(b?.by, 60)) || null, to: na(cleanStr(b?.to, 60)) || null })).filter(b => b.text);
+    out.misbeliefs = arr(raw?.misbeliefs).slice(0, 2).map(mb => ({ who: cleanStr(mb?.who, 60), about: cleanStr(mb?.about, 80), believes: clipStr(mb?.believes, 240), truth: clipStr(mb?.truth, 200), said: cleanStr(mb?.said, 160) })).filter(mb => mb.who && mb.believes);
     for (const r of (Array.isArray(raw?.canon) ? raw.canon : arr(raw?.world_rules)).slice(0, 8)) {
       const key = toSnake(r?.key), value = cleanStr(r?.value, 200); if (!key || !value) continue;
       out.worldRules.push({ scope: SCOPES.includes(r?.scope) ? r.scope : 'session', scopeName: cleanStr(r?.scope_name, 60), key, value });
@@ -288,7 +291,7 @@ export const part2: Part2 & ThisType<MemoryApi> = {
       return Math.max(w.length ? w.filter(x => words.has(x)).length / w.length : 0, g.size >= 8 ? [...g].filter(x => grams.has(x)).length / g.size : 0);
     };
     const chat = S.get('chats', mem.id), ctx0 = { cast: mem.cast, leads: leadNames(chat) };
-    return mem.memories.filter(m => STANDING_KINDS.has(m.kind) && !m.retired && !m.disabled && !m.manual && !m.pinned && m.turn != null && m.turn < beforeTurn && !(m.tags || []).includes('episode_raw'))
+    return mem.memories.filter(m => (STANDING_KINDS.has(m.kind) || m.misbelief) && !m.retired && !m.disabled && !m.manual && !m.pinned && m.turn != null && m.turn < beforeTurn && !(m.tags || []).includes('episode_raw'))
       // 요약 언어가 채팅과 다른 기억은 채팅 말 단서 · 회상 단서 · 원문 인용으로도 겹침을 본다 (영어 요약은 한국어 장면과 낱말로 닿지 않는다)
       .map(m => ({ m, near: Math.max(cover(m.summary), hayScript && summaryScriptWithoutNames(m.summary, cueNameList(m, ctx0), hayScript) !== hayScript
         ? cover([...(m.cues || []), ...(m.hints || []), ...(m.quote ? [m.quote] : [])].filter(x => mainScript(x) === hayScript).join(' ')) : 0),
@@ -316,7 +319,7 @@ export const part2: Part2 & ThisType<MemoryApi> = {
    * 완결된 (사용자, 답변) 턴 하나를 기록한다. 같은 답변의 턴이 이미 있으면(리롤 · 스와이프 · 편집) 그 턴에서 나온 기록을 걷어내고 같은 자리에 다시 기록한다.
    * force: 숨긴 답변 · 이미 기록된 답변도 다시. retry: 사서를 기다리는 동안 본문이 바뀌었을 때 새 내용으로 다시 기록할 횟수
    */
-  async commitOne(chat, msgs, ai, { signal, force = false, retry = 1, includeHidden = false } = {}) {
+  async commitOne(chat, msgs, ai, { signal, force = false, retry = 1, includeHidden = false, deferGapFill = false } = {}) {
     const cfg = this.cfg();
     await this.waitForChatIdle('턴 기록');   // 답변을 생성하는 중이면 끝날 때까지 기다린다
     const mem = await this.load(chat.id);
@@ -381,7 +384,7 @@ export const part2: Part2 & ThisType<MemoryApi> = {
       .sort((a, b) => (b.importance || 0) - (a.importance || 0)).slice(0, 6)
       .map((m, i) => { const tag = `k${i + 1}`; privTagMap.set(tag, m); return `[${tag}] (${m.visibility}${m.owner ? `, held by ${m.owner}` : ''}${m.knowers?.length ? `; known to ${m.knowers.join(', ')}` : ''}${m.guessers?.length ? `; suspected by ${m.guessers.join(', ')}` : ''}) ${m.summary}`; });
     const timeRoles = cfg.timeRoles !== false, evidenceOn = cfg.evidence !== false;   // 회상 · 꿈 표시 · 중요 기록의 근거 글귀
-    const extraDirective = `${guard ? KNOW_DIRECTIVE : ''}${privLines.length ? LEARN_DIRECTIVE : ''}${(Number(cfg.sceneCards) || 0) > 0 ? BEATS_DIRECTIVE : ''}${FEELING_DIRECTIVE}${timeRoles ? WHEN_DIRECTIVE : ''}${evidenceOn ? EVIDENCE_DIRECTIVE : ''}${tieOn ? TIES_DIRECTIVE : ''}`;
+    const extraDirective = `${guard ? KNOW_DIRECTIVE : ''}${privLines.length ? LEARN_DIRECTIVE : ''}${(Number(cfg.sceneCards) || 0) > 0 ? BEATS_DIRECTIVE : ''}${FEELING_DIRECTIVE}${timeRoles ? WHEN_DIRECTIVE : ''}${evidenceOn ? EVIDENCE_DIRECTIVE : ''}${tieOn ? TIES_DIRECTIVE : ''}${cfg.misbeliefTracking === true ? MISBELIEF_DIRECTIVE : ''}`;
     const shelfDirective = shelfLines.length ? '\n\nSHELF CHECK: the file below lists earlier memories with tags like [m1] that touch the same people or things. If this exchange shows ON-SCREEN that one no longer holds — the object was used up, lost, handed over or destroyed; the plan was carried out or dropped; the fact was overturned; the taste or the tie changed — include a top-level array "outdated" naming the tag, what is true instead in one clause, and "said": a short phrase copied character for character from the exchange that shows the change, e.g. "outdated":[{"tag":"m2","now":"Mina threw the key into the river","said":"the key sank out of sight"}]. A memory that is merely not mentioned, or still true, is NOT outdated. What happened stays happened: only a standing matter can go out of date. Most exchanges outdate nothing.' : '';
     // 인물 명단 — 누가 아직 카드가 없는지 사서가 추측하지 않게 한다. 명단에 없는 등장인물(주역 포함)은 이번 턴에 바로 카드를 연다.
     // 쓰지 않는 카드도 올린다 — 사용자가 치운 인물을 사서가 새 카드로 되살리지 못하게
@@ -596,6 +599,20 @@ export const part2: Part2 & ThisType<MemoryApi> = {
       // 공개된 사건을 본 사람들 — 나중에 그 자리에 없던 사람이 장면에 있으면 이름으로 짚는다
       if (visibility === 'public' && m.kind === 'event' && presentFresh && presentNames.length >= 2) row.witnesses = [...new Set([...presentNames, ...(row.entities || [])])].slice(0, 16);
     }
+    // 오해 · 착각 기록 (선택 기능 misbeliefTracking): 원문 근거가 맞고, 내 페르소나가 아닌 인물의 분명한 착각만 중복 없이 적는다
+    if (answered && cfg.misbeliefTracking === true && ext.misbeliefs?.length) {
+      const meKey0 = ekey(this.canonName(mem, persona?.name || userLabel));
+      for (const mb of ext.misbeliefs) {
+        const holder = this.canonName(mem, mb.who);
+        if (!holder || (meKey0 && ekey(holder) === meKey0)) continue;
+        if (evidenceOn && mb.said && !groundedIn(mb.said, exchangeText)) continue;
+        const dup = mem.memories.some(x => x.misbelief && !x.retired && !x.disabled && ekey(x.owner || '') === ekey(holder) && overlap(x.summary, mb.believes) >= 0.55);
+        if (dup) continue;
+        const about = mb.about ? this.canonName(mem, mb.about) : '';
+        const ents = [...new Set([holder, about].filter(Boolean))];
+        mem.memories.push({ id: uid(), turn: at, msgId: ai.id, kind: 'impression', summary: mb.believes, quote: '', importance: 0.72, entities: ents, tags: ['misbelief'], hints: about && ekey(about) !== ekey(holder) ? [about] : [], visibility: 'private', owner: holder, knowers: [], misbelief: true, ...(mb.truth ? { truth: mb.truth } : {}), pinned: false, disabled: false, manual: false, trigger: '', ts: now() });
+      }
+    }
     // 옛 비밀을 이번에 알게 된 사람 — 원문에서 옮긴 글귀가 있고 그 자리에 있던 사람일 때만 (손으로 고친 기억은 건드리지 않는다)
     let learnedNow = 0;
     for (const o of ext.learned || []) {
@@ -677,7 +694,7 @@ export const part2: Part2 & ThisType<MemoryApi> = {
     await this.save(mem);
     if (!failed) await this.embedMemories(chat, mem, { signal }).catch(e => console.warn('[장기기억] 임베딩', e));
     await this.waitForChatIdle('요약·서고 정리');   // 요약 · 정리는 급하지 않다 — 그사이 새 답변을 생성하기 시작했으면 끝난 뒤에 한다
-    await this.housekeeping(chat, mem, signal, msgs);
+    await this.housekeeping(chat, mem, signal, msgs, { deferGapFill });
     const slept = this.sleepStaleThreads(mem), hushed = this.sleepStaleSecrets(mem);
     if (slept) this.logActivity('summary', tr('memoria.engine.log.slept', { n: slept }));
     if (hushed) this.logActivity('summary', tr('memoria.engine.log.sleptSecrets', { n: hushed }));
@@ -706,7 +723,7 @@ export const part2: Part2 & ThisType<MemoryApi> = {
    */
   cutAfter(mem, msgs, keep) {
     const n = Math.max(0, Math.min(msgs.length, Math.round(Number(keep) || 0))), before = mem.turns.length, order = new Map(msgs.map((m, i) => [m.id, i]));
-    if (!mem.turns.some(t => (order.get(t.msgId) ?? -1) >= n)) return 0;
+    if (!mem.turns.some(t => !order.has(t.msgId) || order.get(t.msgId)! >= n)) return 0;
     this.reconcile(mem, msgs.slice(0, n));
     return before - mem.turns.length;
   },
@@ -996,9 +1013,9 @@ export const part2: Part2 & ThisType<MemoryApi> = {
 
   // ════════ 요약 · 연대기 · 서고 정리 ════════
   /** 턴이 쌓이면: 묶음 요약(WHEN/PLOT/SHIFTS/OPEN) → 서고 정리 + 묶음을 사건별로 다시 묶기 → 연대기 정리 → 옛 이야기 접기. 반환: 새로 만든 묶음 수 */
-  async housekeeping(chat, mem, signal, msgs) {
+  async housekeeping(chat, mem, signal, msgs, { deferGapFill = false } = {}) {
     const before = mem.chunks.length + mem.arcs.length;
-    const made = await this.maybeSummarizeChunk(chat, mem, { signal, msgs });
+    const made = await this.maybeSummarizeChunk(chat, mem, { signal, msgs, deferGapFill });
     await this.maybeConsolidate(chat, mem, signal);
     await this.maybeConsolidateArcs(chat, mem, signal);
     await this.maybeFoldEras(chat, mem, signal);

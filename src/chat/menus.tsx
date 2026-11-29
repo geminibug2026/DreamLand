@@ -50,6 +50,7 @@ export function chatMenu(anchor: Element, c: Room, top: TopHooks | null = null) 
     { label: t('chat.menu.talkSettings'), ic: 'sliders', hint: t('chat.menu.talkSettingsHint'), onclick: () => { liveSettings(modeOf(c) === 'talk' ? 'auto' : 'tracker', c); } },
     { label: c.pinned ? t('chat.menu.unpin') : t('chat.menu.pin'), ic: 'star', onclick: async () => { c.pinned = !c.pinned; await S.save('chats', c, true); drawSide(); } },
     parent ? { label: t('chat.menu.toParent'), ic: 'branch', onclick: () => go('chat', parent.id) } : null,
+    { label: t('branchGraph.title'), ic: 'constel', hint: t('branchGraph.menuHint'), onclick: () => void import('../extras/BranchGraph').then(m => m.openBranchGraph(c)) },
     { label: t('chat.menu.folder'), ic: 'folder', hint: c.folder || '', onclick: () => {   // 폴더로 옮기기: 있는 폴더 가운데 고르거나 새로 만든다
       const names = [...new Set(S.chats.map(x => (x.folder || '').trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b));
       const move = async (name: string) => { if (name) c.folder = name; else delete c.folder; await S.save('chats', c, true); if (name) S.set({ sideView: 'folders' }); drawSide(); };

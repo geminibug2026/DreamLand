@@ -11,6 +11,7 @@ import { Memory } from '../../lib/memory';
 import { chatApi } from '../../chat/actions';
 import { t, locale, fmtNum, has as hasKey } from '../../i18n';
 import { WipeSec } from './Wipe';
+import { openRewindDialog } from './RewindModal';
 import * as memMod from '../../lib/memory';
 import * as core from '../../lib/core';
 
@@ -43,7 +44,8 @@ export async function backfill(chat: ChatM, { from = 0, to = Infinity, includeHi
   M.logActivity('record', `${t('memoria.tools.index.title')} — ${cost}`);
   const pb = progressBox(t('memoria.tools.index.title')); let n = 0, failed = 0;
   try {
-    for (const m of todo) { if (pb.stopped()) break; pb.set(n + 1, todo.length, t('memoria.tools.index.progress')); await M.commit(chat, msgs, m, { signal: pb.signal, force: true, includeHidden }); n++; if (mem.turns.find(x => x.msgId === m.id)?.failed) failed++; }
+    for (const m of todo) { if (pb.stopped()) break; pb.set(n + 1, todo.length, t('memoria.tools.index.progress')); await M.commit(chat, msgs, m, { signal: pb.signal, force: true, includeHidden, deferGapFill: true }); n++; if (mem.turns.find(x => x.msgId === m.id)?.failed) failed++; }
+    if (!pb.stopped() && n > 0) { await (M as unknown as import('../engine/api').MemoryApi).summarize(chat, mem, { signal: pb.signal, flushGaps: true, msgs }).catch(() => { }); await M.save(mem); }
     toast(t(pb.stopped() ? 'memoria.tools.index.stopped' : 'memoria.tools.index.finished', { count: n }) + (failed ? t('memoria.tools.index.failedPart', { count: failed }) : ''), failed ? '' : 'ok');
     // 일괄 색인은 턴을 하나씩 떼어 보므로 경과 시간 어림이 쌓여 어긋난다 — 어느 정도 쌓였으면 전체를 이어 읽어 시계를 바로잡는다
     if (!pb.stopped() && n >= 10 && M.cfg().storyClock !== false) { pb.say(t('memoria.tools.index.clock')); await M.recalClock(chat, mem, { signal: pb.signal }).catch(() => { }); }
@@ -155,7 +157,8 @@ export function Tools({ st }: { st: StOpen }) {
         <DBtn label={t('memoria.tools.index.btn')} ic="play" cls="primary" title={t('memoria.tools.index.btnTitle')} onClick={async () => { await backfill(chat, { from: +(fromRef.current?.value || 0) || 0, to: +(toRef.current?.value || 0) || Infinity, includeHidden: !!hidRef.current?.checked }); await st.reload(); }} />
         <span className="mm-progress">{pending ? t('memoria.tools.index.pending', { count: pending }) : t('memoria.tools.index.noPending')}</span></div></Sec>
     <Sec title={t('memoria.tools.reconcile.title')} desc={<span>{t('memoria.tools.reconcile.descBefore')}<b>{t('memoria.tools.reconcile.descBold')}</b>{t('memoria.tools.reconcile.descAfter')}</span>}>
-      <div className="row"><DBtn label={t('memoria.tools.reconcile.btn')} ic="link" cls="ghost" title={t('memoria.tools.reconcile.btnTitle')} onClick={async () => { const n = mem.turns.length, ch = M.reconcile(mem, msgs); if (ch) await M.save(mem); toast(ch ? t('memoria.tools.reconcile.done', { from: n, to: mem.turns.length }) : t('memoria.tools.reconcile.same'), ch ? 'ok' : ''); st.draw(); }} /></div></Sec>
+      <div className="row wrap"><DBtn label={t('memoria.tools.reconcile.btn')} ic="link" cls="ghost" title={t('memoria.tools.reconcile.btnTitle')} onClick={async () => { const n = mem.turns.length, ch = M.reconcile(mem, msgs); if (ch) await M.save(mem); toast(ch ? t('memoria.tools.reconcile.done', { from: n, to: mem.turns.length }) : t('memoria.tools.reconcile.same'), ch ? 'ok' : ''); st.draw(); }} />
+        <DBtn label={t('memoria.rewind.title')} ic="refresh" cls="ghost" title={t('memoria.rewind.desc')} onClick={() => openRewindDialog(st)} /></div></Sec>
     <Sec title={t('memoria.tools.clock.title')} desc={t('memoria.tools.clock.desc', { total: (mem.clockDays || 0) >= 1 ? fmtDays(mem.clockDays) : t('memoria.tools.clock.lessThanDay') })}>
       <div className="row"><DBtn label={t('memoria.tools.clock.btn')} ic="refresh" cls="ghost" title={t('memoria.tools.clock.btnTitle')} onClick={e => busyBtn(e.currentTarget, async () => {
         if (M.busy()) setProg(t('memoria.tools.clock.waiting'));

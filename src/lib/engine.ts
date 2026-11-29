@@ -957,9 +957,26 @@ export function buildPrompt({ chat, char, chars, persona, preset, msgs, type = '
 
   const over = P.cardOverrides !== false;
   const slot = (b: Block, v: string) => !v ? '' : (b.content && b.content.includes('{{slot}}') ? mx(b.content).replace(/\{\{slot\}\}/g, () => v) : v);
+  // 캐릭터별 이름 붙은 프로필 프리셋(fieldAlts) 적용 · 그룹 대화에서 다른 캐릭터는 스포일러 없는 겉모습(publicFace) 우선
+  type CharAltX = Char & { publicFace?: string; fieldAlts?: { id: string; description?: string; personality?: string; scenario?: string }[] };
+  const altOf = (c: Char) => {
+    const pickId = (chat as { fieldAltByChar?: Record<string, string> }).fieldAltByChar?.[c.id];
+    return pickId ? (c as CharAltX).fieldAlts?.find(a => a.id === pickId) : undefined;
+  };
+  const activeAlt = altOf(char);
+  const effDesc = (c: Char, asOther = false) => {
+    const a = altOf(c);
+    if (asOther && (c as CharAltX).publicFace?.trim()) return (c as CharAltX).publicFace!.trim();
+    return a?.description?.trim() ? a.description : c.description;
+  };
+  const effPersonality = activeAlt?.personality?.trim() ? activeAlt.personality : char.personality;
+  const effScenario = activeAlt?.scenario?.trim() ? activeAlt.scenario : char.scenario;
+  const effPersonaDesc = type !== 'impersonate' && (persona as { publicFace?: string } | undefined)?.publicFace?.trim()
+    ? (persona as { publicFace?: string }).publicFace!.trim()
+    : persona?.description;
   const charDesc = () => {
-    let d = mx(char.description);
-    if (isGroup) { const others = chars.filter(c => c.id !== char.id && c.description).map(c => `[${c.name}]\n${macro(c.description, { ...ctx, char: c.name })}`).join('\n\n'); if (others) d += `\n\n[Other characters in the scene]\n${others}`; }
+    let d = mx(effDesc(char, false));
+    if (isGroup) { const others = chars.filter(c => c.id !== char.id && effDesc(c, true)).map(c => `[${c.name}]\n${macro(effDesc(c, true), { ...ctx, char: c.name })}`).join('\n\n'); if (others) d += `\n\n[Other characters in the scene]\n${others}`; }
     return d;
   };
   const bias = type === 'impersonate' ? '' : mx(P.prefill || F.startReplyWith);   // 응답 시작 문구: 프리셋의 프리필이 먼저, 없으면 고급 포맷팅의 것
@@ -977,7 +994,7 @@ export function buildPrompt({ chat, char, chars, persona, preset, msgs, type = '
     const rawEx = emWrap(A.parseExamples(mx(char.mesExample), false, C, mx)), ex = I ? emWrap(A.fmtExamples(I, C, A.parseExamples(mx(char.mesExample), true, C, mx), n)) : rawEx;
     const sumB = (preset.blocks || []).find(b => b.kind === 'summary' && b.enabled);
     const anchorAfter = [...extBefore.map(p => p.content), chat.summary && sumB ? slot(sumB, chat.summary) : ''].filter(Boolean).join('\n').trim();
-    const story = A.renderStory(C, I, { description: charDesc(), personality: mx(char.personality), persona: mx(persona?.description), scenario: mx(char.scenario), system, char: ctx.char, user: ctx.user,
+    const story = A.renderStory(C, I, { description: charDesc(), personality: mx(effPersonality), persona: mx(effPersonaDesc), scenario: mx(effScenario), system, char: ctx.char, user: ctx.user,
       wiBefore: at('before'), wiAfter: at('after'), loreBefore: at('before'), loreAfter: at('after'), anchorBefore: '', anchorAfter, mesExamples: ex.join(''), mesExamplesRaw: rawEx.join('') }, mx);
     for (const b of preset.blocks || []) if (b.enabled && b.kind === 'text' && b.depth != null && (b.depth as unknown) !== '' && onType(b) && (!b.when || testCond(b.when, ctx)) && mx(b.content).trim()) inject.push({ role: b.role || 'system', content: mx(b.content), depth: +b.depth, order: injOrder(b), src: b.name || '프롬프트' });
     for (const t of tail) inject.push({ ...t, depth: 0, order: 300 });
@@ -1011,10 +1028,10 @@ export function buildPrompt({ chat, char, chars, persona, preset, msgs, type = '
       case 'jailbreak': { const base = mx(b.content); return over && char.postHistory ? macro(char.postHistory, { ...ctx, original: base }) : base; }
       case 'worldInfoBefore': return slot(b, at('before'));
       case 'worldInfoAfter': return slot(b, at('after'));
-      case 'personaDescription': return slot(b, mx(persona?.description));
+      case 'personaDescription': return slot(b, mx(effPersonaDesc));
       case 'charDescription': return slot(b, charDesc());
-      case 'charPersonality': return slot(b, mx(char.personality));
-      case 'scenario': return slot(b, mx(char.scenario));
+      case 'charPersonality': return slot(b, mx(effPersonality));
+      case 'scenario': return slot(b, mx(effScenario));
       case 'dialogueExamples': return slot(b, [at('em_top'), mx(char.mesExample).replace(/<START>/gi, F.ccExampleSep || '[Example dialogue]').trim(), at('em_bottom')].filter(Boolean).join('\n'));
       case 'summary': { memSlot = true; return slot(b, [...extBefore.filter(p => p.own === 'memoria').map(p => p.content), chat.summary].filter(Boolean).join('\n\n')); }   // 장기기억 자리 (옛 요약이 남아 있으면 함께)
       default: return '';

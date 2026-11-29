@@ -5,8 +5,9 @@ import { S, DB, uid, msgText, emit } from '../../lib/core';
 import { quickCall, tokens } from '../../lib/engine';
 import type { MemoryApi } from './api';
 import type { CommitOpts } from './part2';
-import type { Mem, Msg, ChatM, Cfg, MemCheck, Summary, Pledge, CanonRow, StatusRow } from '../types';
-import { BATCH_TOKENS, G, PROMPTS, NARRATOR, PUBLIC_ONLY, LANG_DIRECTIVES, MEMORY_DEFAULTS, SHELVES, PROMPT_KEYS, empty, cache, mesHashOf, mesHashLegacySet, turnMatches, cleanStr, getStringHash, untouchedPrompt, transformTags, redoTurns, ekey, visibleProse, sanitizeRecord, cleanMultiline, FOSSIL, fossilShape, parseLoose, parseLooseEx, rollbackOrDrop, statusCache, updateTimers, BUNDLE_SKIP, activityLog, CHAT_IDLE_MAX_WAIT_MS, overrides, audits, lasts, freezes, recallRuns, SETTLED_AT_SUMMARY, PACKET_HEADER, PACKET_FOOTER, savedAt, waitFor, oldestWait, auxInflight } from './base';
+import type { Mem, Msg, ChatM, Cfg, MemCheck, Summary, Pledge, CanonRow, StatusRow, RewindPlan, BranchMismatch, RewindResult } from '../types';
+import { BATCH_TOKENS, G, PROMPTS, NARRATOR, PUBLIC_ONLY, LANG_DIRECTIVES, MEMORY_DEFAULTS, SHELVES, PROMPT_KEYS, empty, cache, mesHashOf, mesHashLegacySet, turnMatches, recordableProseCache, cleanStr, getStringHash, untouchedPrompt, transformTags, redoTurns, ekey, visibleProse, sanitizeRecord, cleanMultiline, FOSSIL, fossilShape, parseLoose, parseLooseEx, rollbackOrDrop, statusCache, updateTimers, BUNDLE_SKIP, activityLog, CHAT_IDLE_MAX_WAIT_MS, overrides, audits, lasts, freezes, recallRuns, SETTLED_AT_SUMMARY, PACKET_HEADER, PACKET_FOOTER, savedAt, waitFor, oldestWait, auxInflight } from './base';
+import { storyOnly } from '../guards';
 import * as MP from '../prompts';
 import { findStatusBars, statusOneLine, isPauseDirective, isPauseMessage, verifyIssues, applyVerdicts } from '../scene';
 import { withDeadline, parsePhraseList, BUNDLE_EXCLUDED, resolveBundleName, switchBundle, noteUsage, looksRefused, looksBlocked } from '../craft';
@@ -145,7 +146,11 @@ export interface Part1 {
   isSettledForRecord(msgs: Msg[], i: number): boolean;
   commitSettledTurns(chat: ChatM, mem: Mem, msgs: Msg[]): Msg[];
   batchSize(chat?: ChatM | null): number;
+  hasRecordableProse(m?: Msg | null): boolean;
   recordable(m?: Msg | null): boolean;
+  planRewindAfter(mem: Mem, msgs: Msg[], cutMesId: number): RewindPlan;
+  detectBranchMismatch(mem: Mem, msgs: Msg[]): BranchMismatch | null;
+  executeRewindAfter(chat: ChatM, mem: Mem, msgs: Msg[], cutMesId: number): Promise<RewindResult>;
   batchStart(mem: Mem, msgs: Msg[], i: number): number;
   batchEnds(mem: Mem, msgs: Msg[], i0: number, i1: number, K: number, includeHidden?: boolean): number[];
   commit(chat: ChatM, msgs: Msg[], ai: Msg, opts?: CommitOpts): Promise<Mem>;
@@ -863,8 +868,101 @@ export const part1: Part1 & ThisType<MemoryApi> = {
     const c = this.cfg(), n = Math.round(Number(chat.mode === 'talk' ? c.talkBatch : c.rpBatch));
     return Number.isFinite(n) ? Math.max(1, Math.min(50, n)) : 1;
   },
+  /** 상태창 · OOC · 메타 태그만 있는 빈 답장인지 캐시해 빠르게 거른다 (v2.24.6) */
+  hasRecordableProse(m) {
+    if (!m) return false;
+    const raw = msgText(m);
+    if (!raw.trim()) return false;
+    const skipOoc = this.cfg().skipOoc !== false;
+    const hit = recordableProseCache.get(m);
+    if (hit && hit.raw === raw && hit.skipOoc === skipOoc) return hit.ok;
+    const vp = visibleProse(raw);
+    const cleaned = skipOoc ? storyOnly(vp, m.role === 'user') : vp;
+    const ok = cleaned.trim().length > 0;
+    recordableProseCache.set(m, { raw, skipOoc, ok });
+    return ok;
+  },
   /** 기록할 만한 답변인가 (숨김 · 막간 · 빈 답변이 아님) */
-  recordable(m) { return !!m && m.role === 'assistant' && !m.hidden && !this.isSideMessage(m) && !!msgText(m).trim(); },
+  recordable(m) { return !!m && m.role === 'assistant' && !m.hidden && !this.isSideMessage(m) && this.hasRecordableProse(m); },
+  /** #cutMesId(1부터 세는 메시지 수 — 0이면 전체 되감기)까지만 남기고 뒤 기록을 되감았을 때의 영향 미리보기 (순수 계산) */
+  planRewindAfter(mem, msgs, cutMesId) {
+    const n = Math.max(0, Math.min(msgs.length, Math.round(Number(cutMesId) || 0)));
+    const totalTurns = mem.turns.length;
+    if (!totalTurns) return { cutMesId: n, totalTurns: 0, keptTurns: 0, cutTurns: 0, reopenTurns: 0, affectedChunks: 0, affectedArcs: 0, cutMemories: 0, cutCast: 0, cutItems: 0, stayPct: 100, reopenPct: 0, cutPct: 0 };
+    const order = new Map(msgs.map((m, i) => [m.id, i]));
+    const cutIdx = new Set<number>();
+    const cutMsgIds = new Set<string>();
+    mem.turns.forEach((t, i) => {
+      const pos = order.get(t.msgId);
+      if (pos === undefined || pos >= n) { cutIdx.add(i); cutMsgIds.add(t.msgId); }
+    });
+    const keptTurns = totalTurns - cutIdx.size;
+    const cutTurns = cutIdx.size;
+    // 걸친 요약(묶음 · 연대기)과 경계에서 다시 열릴 턴 계산
+    const hits = (from: number, to: number) => { for (const i of cutIdx) if (i >= from && i <= to) return true; return false; };
+    const reopenedSet = new Set<number>();
+    let affectedChunks = 0, affectedArcs = 0;
+    for (const c of mem.chunks || []) {
+      if (!hits(c.from, c.to)) continue;
+      affectedChunks++;
+      for (let i = Math.max(0, c.from); i <= Math.min(totalTurns - 1, c.to); i++) if (!cutIdx.has(i)) reopenedSet.add(i);
+    }
+    for (const a of mem.arcs || []) {
+      if (a.carried || !hits(a.from, a.to)) continue;
+      affectedArcs++;
+      if (Array.isArray(a.src) && a.src.length) {
+        for (const sc of a.src) {
+          if (!hits(sc.from, sc.to)) continue;
+          for (let i = Math.max(0, sc.from); i <= Math.min(totalTurns - 1, sc.to); i++) if (!cutIdx.has(i)) reopenedSet.add(i);
+        }
+      } else {
+        for (let i = Math.max(0, a.from); i <= Math.min(totalTurns - 1, a.to); i++) if (!cutIdx.has(i)) reopenedSet.add(i);
+      }
+    }
+    const reopenTurns = reopenedSet.size;
+    const cutMemories = mem.memories.filter(m => !m.manual && !m.pinned && !!m.msgId && cutMsgIds.has(m.msgId)).length;
+    const alive = (idx: number) => Number.isInteger(idx) && idx >= 0 && idx < totalTurns && !cutIdx.has(idx);
+    const cutCast = mem.cast.filter(c => {
+      if (c.manual || c.locked) return false;
+      const born = Object.hasOwn(c, 'firstMsgId') ? c.firstMsgId || '' : (c.first === c.updated ? c.msgId || '' : '');
+      return !!born && cutMsgIds.has(born) && !alive(c.updated!);
+    }).length;
+    const cutItems = mem.items.filter(it => !it.manual && !!it.msgId && cutMsgIds.has(it.msgId) && !alive(it.updated!)).length;
+    const stayOnly = Math.max(0, keptTurns - reopenTurns);
+    const stayPct = Math.round((stayOnly / totalTurns) * 100);
+    const reopenPct = Math.round((reopenTurns / totalTurns) * 100);
+    const cutPct = Math.max(0, 100 - stayPct - reopenPct);
+    return { cutMesId: n, totalTurns, keptTurns, cutTurns, reopenTurns, affectedChunks, affectedArcs, cutMemories, cutCast, cutItems, stayPct, reopenPct, cutPct };
+  },
+  /** 현재 대화보다 미래의 기록(분기 후 복사본 · 메시지 대량 삭제)이 남아 있는지 감지 */
+  detectBranchMismatch(mem, msgs) {
+    if (!mem?.turns?.length || !Array.isArray(msgs)) return null;
+    const byId = new Map(msgs.map(m => [m.id, m]));
+    let pastTurns = 0, inSummary = false;
+    const mask = this.summarizedTurnMask(mem);
+    mem.turns.forEach((t, i) => {
+      if (!byId.has(t.msgId)) { pastTurns++; if (mask[i]) inSummary = true; }
+    });
+    if (pastTurns < 3 && !(pastTurns > 0 && inSummary)) return null;
+    const sig = `${msgs.length}:${pastTurns}:${mem.turns[mem.turns.length - 1]?.msgId || ''}`;
+    if (mem.branchDismiss === sig) return null;
+    const plan = this.planRewindAfter(mem, msgs, msgs.length);
+    return { sig, pastTurns, cutMesId: msgs.length, plan };
+  },
+  /** 정밀 시점 되감기: 체크포인트를 남긴 뒤 #cutMesId 뒤 기록을 걷어내고, 숨김을 바로잡고, 1클릭 되돌리기용 체크포인트 id를 반환한다 */
+  async executeRewindAfter(chat, mem, msgs, cutMesId) {
+    const n = Math.max(0, Math.min(msgs.length, Math.round(Number(cutMesId) || 0)));
+    const cp = await this.checkpoint(mem, `시점 되감기 전 (#${n})`).catch(() => null);
+    const cutTurns = this.cutAfter(mem, msgs, n);
+    if (mem.packetPin && (mem.packetPin.turn || 0) > mem.turns.length) delete mem.packetPin;
+    delete mem.branchDismiss;
+    let unhid = this.restoreHidden(chat, mem, msgs);
+    if (this.cfg().autoHide) unhid += this.autoHide(chat, msgs);
+    await this.save(mem);
+    this.reinjectNow(chat);
+    if (cutTurns) this.logActivity('update', `시점 되감기 (#${n}): 턴 ${cutTurns}개 정리`);
+    return { cutTurns, unhid, cpId: cp?.id };
+  },
   /** i 번 답변의 묶음이 시작하는 자리 — 바로 앞의 기록된 답변 다음 */
   batchStart(mem, msgs, i) {
     const rec = new Set(mem.turns.map(t => t.msgId));

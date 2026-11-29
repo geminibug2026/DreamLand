@@ -34,6 +34,10 @@ export interface IllustDraftChar { name: string; prompt: string; negative: strin
 export interface IllustDraft { title: string; camera: string; prompt: string; negative: string; finalPrompt: boolean; anchor: string; at?: number; characters: IllustDraftChar[]; size?: string; page?: IllustPage; pageFormat?: string; bubbles?: boolean; cut?: boolean; place?: string; [k: string]: unknown }
 export interface Swipe {
   text: string; ts?: number; reasoning?: string; tr?: string; showTr?: boolean; model?: string; ms?: number; /** 이 답을 받을 때 쓴 토큰: 넣은 것(캐시 포함) · 받은 것 · 캐시로 읽은 것 · 캐시에 새로 적은 것 (업체가 알려 줄 때만) */ use?: { in: number; out: number; hit?: number; put?: number };
+  /** MVU 번역 사본 (원본 thData 키 · 스키마는 손대지 않고 값만 번역해 보관) */
+  thDataTr?: { lang: string; data: Record<string, unknown> };
+  /** 응답 종료 사유 (length · MAX_TOKENS · SAFETY · error 등 — 답장 점검 띠에 사용) */
+  finishReason?: string;
   expr?: string; exprPick?: string; illust?: IllustItem[]; illustPlan?: IllustPlanRecord; illustDraft?: IllustScene[]; illustDraftConfig?: IllustGenConfig; state?: TrackState;
   [k: string]: unknown;
 }

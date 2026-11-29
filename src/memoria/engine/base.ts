@@ -61,7 +61,7 @@ export const chunkTurnsOf = (cfg: Pick<Cfg, 'chunkTurns' | 'chunkTurnsTalk'>, ch
 export const repliesOf = (turns: Pick<Turn, 'span'>[], from = 0) => { let n = 0; for (let i = Math.max(0, from); i < turns.length; i++) n += Math.max(1, Math.round(Number(turns[i]?.span) || 1)); return n; };
 export const MEMORY_DEFAULTS: Cfg = {
   enabled: false, auto: true, recordDelay: 0, tokenBudget: 8000, topK: 10, minScore: 0.12, minCosine: 0.08, mmrLambda: 0.74, maxPerKind: 3, maxPerTurn: 2, multiQueryRecent: 3,
-  chunkTurns: 30, chunkTurnsTalk: 0, talkBatch: 5, rpBatch: 10, arcMergeAt: 6, consolidateEvery: 30, arcConsolidateEvery: 100, maxMemories: 400, responseTokens: 24000, summaryContextCount: 3, fossil: { settling: 12, fossilized: 40, deep: 120 }, language: 'auto',
+  chunkTurns: 30, chunkTurnsTalk: 0, talkBatch: 10, rpBatch: 4, arcMergeAt: 6, consolidateEvery: 30, arcConsolidateEvery: 100, maxMemories: 400, responseTokens: 24000, summaryContextCount: 3, fossil: { settling: 12, fossilized: 40, deep: 120 }, language: 'auto',
   cast: true, lockEdited: true, items: false, milestones: false, storyClock: true, refProfile: true, refLore: false,
   timeRoles: true, evidence: true, recallTune: true, embedCenter: true,   // 회상 · 꿈 · 들은 이야기는 지금 상태를 바꾸지 않는다 · 상태 변화 · 비밀 · 무거운 기억은 원문 근거 글귀가 맞아야 받는다
   trim: false, keepRecent: 20, autoHide: true, preserveRecent: 20, keepTurns: 40, hideUnit: 20, chapterRecall: false,   // 자동 숨김: 최근 40답변은 늘 원문, 그 앞은 20개씩 묶어 숨긴다 · 옛 묶음 떠올리기는 기본 끔
@@ -85,6 +85,9 @@ export const MEMORY_DEFAULTS: Cfg = {
   sceneCards: 0,            // (기본 끔: 옛 장면을 펼쳐 최근 대화 옆에 실으면 모델이 그 시절로 되돌아간다) 떠올린 옛 묶음을 장면 카드(순서대로의 일 · 원문 대사)로 펼치는 수 — 묶음 요약 호출에 함께 받아 두므로 호출은 늘지 않는다 (0 = 끔)
   mindLines: 0,             // (기본 끔: 오래된 속마음이 지금 마음처럼 실린다) 장면 속 인물마다 그 인물이 마음에 둔 것(속마음 기억)을 이 줄 수까지 따로 싣는다 (0 = 끔 · 모델 호출 없음)
   recallVoice: 'natural',   // 지난 일을 꺼내는 정도: quiet 조용히 | natural 자연스럽게 | active 적극적으로
+  storyPace: 'normal',      // 이야기 전개 속도: slow 천천히 | normal 보통 | fast 빠르게
+  misbeliefTracking: false, // 오해 · 착각 추적 (선택 기능 — 기본 끔)
+  uiMode: 'simple',         // 서고 화면 모드: simple 입문자 | dev 전문가
   storyDates: true,         // 상태창의 달력 날짜를 턴에 적어 "며칠째 · D-3"을 실제 날짜로 센다 (모델 호출 없음)
   guardSecrets: true,       // 비밀을 아는 사람은 그 자리에 있던 사람만 · 장면에 있지만 모르는 사람을 이름으로 짚는다 (모델 호출 없음)
   rawRecall: 'off',        // (기본 끔: 옛 원문을 통째로 최근 대화 옆에 실으면 모델이 그 시절로 되돌아간다) 원문 회상 — 옛일을 되짚는 말일 때만 숨긴 옛 대화에서 그 대목을 한 곳 찾아 「지금」 쪽에 싣는다 (모델 호출 없음. 'off' = 끔)
@@ -173,6 +176,8 @@ export const savedAt = new WeakMap<Mem, number>();
 export const hash: (s: string) => string = s => { let h = 5381; for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0; return (h >>> 0).toString(36); };
 /** 턴 동일성 판별 — 사서가 보는 본문(visibleProse) 기준이어야 편집 · 숨은 태그와 맞추기가 어긋나지 않는다 */
 export const hashCache = new WeakMap<Msg, { text: string; h: string }>();   // 메시지 → { text, h } (맞추기가 답변마다 되풀이해 재지 않게 — 본문이 바뀌면 다시 잰다)
+/** 메시지별 기록 가능한 본문 여부 캐시 (v2.24.6: 상태창 · OOC만 있는 답장을 매번 다시 파싱하지 않는다) */
+export const recordableProseCache = new WeakMap<Msg, { raw: string; skipOoc: boolean; ok: boolean }>();
 export const mesHashOf: (m?: Msg | null) => string = m => { if (!m || typeof m !== 'object') return hash(''); const text = msgText(m), hit = hashCache.get(m); if (hit && hit.text === text) return hit.h; const h = hash(visibleProse(text)); hashCache.set(m, { text, h }); return h; };
 /** 옛 방식으로 계산했을 해시들 — 저장된 턴이 어느 판에서 기록됐든 같은 메시지로 알아본다. 맞추기는 여기서 맞는 게 있으면 새 해시로 옮기고, 없을 때만 바뀐 턴으로 본다 */
 export const mesHashLegacySet: (m?: Msg | null) => Set<string> = m => new Set([hash(m ? msgText(m) : '')]);   // 원문 그대로 재던 때
@@ -282,7 +287,7 @@ export function transformTags(text: unknown, mode: TagMode): string {
 export function visibleProse(s: unknown): string {
   let t = String(s ?? ''); if (!t) return '';
   t = propsAsText(t, k => tr('crew.prop.' + k));   // 소품 꼬리표([[prop:sms|…]])는 이야기 속 글로: "(문자) 차유원 선배: …"
-  t = transformTags(t.replace(/<!--[\s\S]*?-->/g, ' ').replace(/<(think|thinking|thought|reasoning|reflection)>[\s\S]*?<\/\1>/gi, ' ').replace(/<(script|style)\b[^>]*>[\s\S]*?<\/\1>/gi, ' '), 'chat');
+  t = transformTags(t.replace(/<!--[\s\S]*?-->/g, ' ').replace(/<(think|thinking|thought|reasoning|reflection|UpdateVariable|JSONPatch|Analyze|status_current_variables?|initvar)\b[^>]*>[\s\S]*?<\/\1>/gi, ' ').replace(/<StatusPlaceHolderImpl\s*\/?>/gi, ' ').replace(/<(script|style)\b[^>]*>[\s\S]*?<\/\1>/gi, ' '), 'chat');
   if (t.includes(S_OPEN)) { const story = [...t.matchAll(S_SEG)].map(x => x[1]).filter(x => x.trim()).join('\n\n'); t = story.replace(/\s/g, '').length >= 20 ? story : t; }
   return t.replace(S_MARK, ' ').replace(/[​-‍﻿]/g, '').replace(/[ \t]+\n/g, '\n').replace(/\n[ \t]+/g, '\n').replace(/[ \t]{2,}/g, ' ').replace(/\n{3,}/g, '\n\n').trim();
 }

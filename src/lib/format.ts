@@ -128,7 +128,21 @@ function isPage(lang: string, code: string) {
   if (lang && !/^(html?|xml)$/i.test(lang)) return false;
   return /<(!doctype|html|body|head|script)\b/i.test(code) || (/<style[\s>]/i.test(code) && /<(div|section|main|table)\b/i.test(code));
 }
-const frameSrc = new Map<string, string>(), frameH = new Map<string, number>();   // 화면 글 · 마지막으로 잰 높이
+const frameSrc = new Map<string, string>(), frameH = new Map<string, number>(), slotH = new Map<string, number>();   // 화면 글 · 마지막으로 잰 높이 (콘텐츠 해시 + 메시지 슬롯 기준)
+/** 메시지 안의 몇 번째 상태창(.dl-frame)인지 키를 만든다 — 번역으로 HTML 해시가 바뀌어도 이전 픽셀 높이를 그대로 이어 받아 화면이 튀지 않는다 */
+function slotKeyOf(el: Element | null | undefined): string {
+  if (!el) return '';
+  const box = el.classList.contains('dl-frame') ? el : el.closest('.dl-frame');
+  const art = box?.closest<HTMLElement>('article.msg[data-id]');
+  if (!box || !art?.dataset.id) return '';
+  const list = [...art.querySelectorAll('.dl-frame')];
+  const idx = list.indexOf(box);
+  return idx >= 0 ? `${art.dataset.id}:${idx}` : '';
+}
+function heightOf(el: HTMLElement): number {
+  const id = el.dataset.frame || '';
+  return frameH.get(id) || slotH.get(slotKeyOf(el)) || 0;
+}
 /** 화면(iframe)의 시작 자료와 도우미 호출을 채팅 쪽이 채운다 (src/chat/frameBridge) */
 export const frameHooks: { init?: (f: HTMLIFrameElement) => unknown; call?: (f: HTMLIFrameElement, fn: string, args: unknown[]) => unknown; /** 듣기 시작 · 부름 결과 · 준비됨 알림 (src/chat/frameEvents) */ msg?: (f: HTMLIFrameElement, d: Record<string, unknown>) => void; /** 화면에 넣기 전에 글을 고친다 (알려진 외부 모듈 주소를 앱에 든 것으로) */ src?: (code: string) => string } = {};
 /** 화면 글 (화면 id 로). 도우미가 화면이 쓰는 함수를 미리 살필 때 쓴다 */
@@ -187,7 +201,7 @@ function watchFrames() {
         const id = d.dlCall;
         void Promise.resolve().then(() => { if (!frameHooks.call) throw new Error('not available'); return frameHooks.call(f, String(d.fn), Array.isArray(d.args) ? d.args : []); })
           .then(val => w.postMessage({ dlRet: id, ok: true, val: val === undefined ? null : val }, '*'), err => w.postMessage({ dlRet: id, ok: false, err: String((err as Error)?.message || err) }, '*'));
-      } else { const h = Math.min(Math.max(40, Number(d.h) || 0), 6000); f.style.height = h + 'px'; if (f.dataset.frame) frameH.set(f.dataset.frame, h); }
+      } else { const h = Math.min(Math.max(40, Number(d.h) || 0), 6000); f.style.height = h + 'px'; if (f.dataset.frame) frameH.set(f.dataset.frame, h); const sk = slotKeyOf(f); if (sk) { slotH.set(sk, h); if (slotH.size > 400) { const first = slotH.keys().next().value; if (first !== undefined) slotH.delete(first); } } }
       return;
     }
   });
@@ -198,7 +212,7 @@ function watchFrames() {
     const id = el.dataset.frame || '', f = document.createElement('iframe');
     f.className = 'dl-frame-el'; f.dataset.frame = id;
     f.setAttribute('sandbox', 'allow-scripts allow-popups allow-forms allow-modals'); f.setAttribute('referrerpolicy', 'no-referrer');
-    const h = frameH.get(id); if (h) f.style.height = h + 'px';
+    const h = heightOf(el); if (h) f.style.height = h + 'px';
     f.src = Server.frameUrl;
     el.style.minHeight = ''; el.append(f);
     if (el.closest('.msgs > article.msg')) { live.add(el); far?.observe(el); prune(); }
@@ -210,7 +224,7 @@ function watchFrames() {
   const unmount = (el: HTMLElement) => {
     live.delete(el); away.delete(el); far?.unobserve(el);
     const f = el.querySelector<HTMLIFrameElement>(':scope > iframe.dl-frame-el'); if (!f) return;
-    el.style.minHeight = (frameH.get(el.dataset.frame || '') || f.offsetHeight || 160) + 'px';
+    el.style.minHeight = (heightOf(el) || f.offsetHeight || 160) + 'px';
     f.remove(); delete el.dataset.on; el.dataset.wait = '1'; io?.observe(el);
   };
   const prune = () => {
@@ -228,7 +242,7 @@ function watchFrames() {
       if (art?.classList.contains('streaming')) continue;   // 답변이 흘러나오는 동안은 띄우지 않는다 (매 화면 새로 그려져 iframe 이 계속 다시 뜬다). 다 받으면 다시 그릴 때 띄운다
       recent ||= new Set([...document.querySelectorAll('.msgs > article.msg')].slice(-3));
       if (!io || !art || recent.has(art)) { mount(el); continue; }
-      el.dataset.wait = '1'; el.style.minHeight = (frameH.get(el.dataset.frame || '') || 160) + 'px'; io.observe(el);
+      el.dataset.wait = '1'; el.style.minHeight = (heightOf(el) || 160) + 'px'; io.observe(el);
     }
   };
   // 새 화면 자리가 생겼을 때만 살핀다 (글자가 바뀔 때마다 문서 전체를 뒤지지 않게)

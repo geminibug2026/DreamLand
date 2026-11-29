@@ -8,11 +8,12 @@ import { lazyComp } from '../lib/lazy';
 import { t } from '../i18n';
 
 const FallbackStudioTab = lazyComp(() => import('../studio/FallbackTabs').then(m => m.FallbackStudioTab));
+const PlaygroundHub = lazyComp(() => import('../studio/PlaygroundHub').then(m => m.PlaygroundHub));
 
 // 화면을 떠났다 돌아오거나 새로고침해도 마지막으로 보던 탭을 유지한다 (덮개와 같은 탭이 열리게)
 const TAB_KEY = 'dl-studio-tab';
 let tab = (() => { try { return localStorage.getItem(TAB_KEY) || '번역'; } catch { return '번역'; } })();
-const TAB_ORDER = ['번역', '장기기억', '삽화', '에셋', '보조 연결', '일정', '표정', '벡터 검색'];   // 자주 여는 장기기억은 번역 바로 뒤
+const TAB_ORDER = ['번역', '장기기억', '도구', '삽화', '에셋', '보조 연결', '일정', '표정', '벡터 검색'];   // 자주 여는 장기기억 · 도구를 앞쪽에 배치
 
 export const page = { name: 'studio', Component: Studio };
 
@@ -23,7 +24,7 @@ export function preloadStudioTab(name = tab): Promise<unknown> | void {
 }
 
 /** 탭 제목은 식별자(한국어, 확장이 같은 제목으로 기본 탭을 대신함). 화면에는 아는 제목이면 번역해서 */
-const TAB_KEYS: Record<string, string> = { '번역': 'studio.tab.translate', '삽화': 'studio.tab.illust', '에셋': 'studio.tab.assets', '보조 연결': 'studio.tab.helpers', '일정': 'studio.tab.schedule', '표정': 'studio.tab.expressions', '벡터 검색': 'studio.tab.vectors', '장기기억': 'studio.tab.memoria', '읽어 주기': 'studio.tab.tts' };
+const TAB_KEYS: Record<string, string> = { '번역': 'studio.tab.translate', '도구': 'studio.tab.tools', '삽화': 'studio.tab.illust', '에셋': 'studio.tab.assets', '보조 연결': 'studio.tab.helpers', '일정': 'studio.tab.schedule', '표정': 'studio.tab.expressions', '벡터 검색': 'studio.tab.vectors', '장기기억': 'studio.tab.memoria', '읽어 주기': 'studio.tab.tts' };
 const tabLabel = (title: string) => TAB_KEYS[title] ? t(TAB_KEYS[title]) : title;
 
 /** 기능 모듈이 등록한 탭: 옛 코드가 만든 DOM 을 그대로 끼운다 */
@@ -60,6 +61,7 @@ function Studio() {
 
   const views: Record<string, () => ReactNode> = {
     '번역': () => <FallbackStudioTab kind="번역" refresh={() => show(tab, true)} />,
+    '도구': () => <PlaygroundHub />,
     '삽화': () => <FallbackStudioTab kind="삽화" refresh={() => show(tab, true)} />,
     '에셋': () => <FallbackStudioTab kind="에셋" refresh={() => show(tab, true)} />,
     // 일(작업 키) → 연결 · 모델 표. 작업 키 목록은 src/reach/jobs.tsx 의 JOBS 한 곳에서 나온다

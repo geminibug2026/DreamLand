@@ -10,7 +10,7 @@ import * as hooks from '../lib/hooks';
 import * as core from '../lib/core';
 import * as K from '../lib/f-keepsake';
 import { t as tr } from '../i18n';
-import { cssHref } from '../lib/cssv';
+import { ensureCss } from '../lib/cssv';
 import { lazyComp } from '../lib/lazy';
 
 // 책 · 창(약속 · 한 권으로 묶기)은 처음 열 때 코드를 받는다 (켤 때 싣지 않게). 대화 화면에 꽂는 약속 · 기념품 처리는 위에서 그대로 싣는다
@@ -26,7 +26,7 @@ const now = () => core.now();
 const toCal = (chatId?: string, day?: string) => go('diary', { tab: 'calendar', chatId, day });
 
 function setup() {
-  if (!document.querySelector('link[data-almanac]')) { const l = document.createElement('link'); l.rel = 'stylesheet'; l.href = new URL(cssHref('almanac.css'), document.baseURI).href; l.dataset.almanac = '1'; document.head.append(l); }
+  ensureCss('almanac.css', 'almanac');
   const { on } = core, { X, dropOwner } = hooks;
   dropOwner(OWNER);   // 옛 모듈이 먼저 꽂아 둔 것이 있으면 걷어 내고 꽂는다
   // 화면에 보이기 직전: 약속 태그를 지운다 (쓰는 도중에도)

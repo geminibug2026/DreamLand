@@ -16,7 +16,7 @@ import { ReaderScope, ReaderToggle } from './ReaderView';
 import { Story } from './Story';
 import { Tools, recordNow } from './Tools';
 import { World } from './World';
-import { Ico, None, cur, ensureCfg, msgsOf, type St, type StOpen } from './parts';
+import { Ico, None, cur, ensureCfg, msgsOf, saveCfg, type St, type StOpen } from './parts';
 import { Memory } from '../../lib/memory';
 import { S } from '../../lib/core';
 import { chatApi } from '../../chat/actions';
@@ -76,11 +76,51 @@ function Head({ st }: { st: St }) {
     const chat = st.chat!; st.draft = null; M.override(chat.id, null); M.reinjectNow?.(chat); st.tab = 'overview'; st.draw();   // 갱신은 수정본 · 초안 폐기를 겸한다
     toast(st.mem?.packetPin?.text ? t('memoria.archive.refresh.pinned') : t('memoria.archive.refresh.done'), st.mem?.packetPin?.text ? '' : 'ok');
   };
-  return <div className="mm-head"><div className="mm-status"><i className={`mm-lamp${!cfg.enabled ? ' off' : busy || wait ? ' busy' : ''}`} /><div><b>{t('memoria.archive.state.label')}<em>{state}</em>{offer ? <> <button type="button" className="btn ghost" title={t('memoria.archive.wait.stopTitle')} onClick={stopWait}>{t('memoria.archive.wait.stop')}</button></> : null}</b>
-    <span>{m ? t('memoria.archive.head.counts', { turns: m.turns.length, memories: m.memories.length, cast: m.cast.length, canon: m.canon.length, status: m.status.length, pledges: m.pledges.filter(p => p.status === 'active').length, summaries: m.chunks.length + m.arcs.length }) : t('memoria.archive.openChat')}{failed ? <em className="mm-fail">{t('memoria.archive.head.failed', { count: failed })}</em> : null}{unrecorded ? <em className="mm-fail" title={t('memoria.parts.stat.unrecordedTitle')}>{t('memoria.archive.head.unrecorded', { count: unrecorded })}</em> : null}</span></div></div>
-    <div className="mm-head-tools">{chats.length ? <RoomPick chats={chats} st={st} /> : null}
-      {st.chat ? <Btn label={t('memoria.archive.record.label')} ic="feather" title={t('memoria.archive.record.title')} onClick={async () => { await recordNow(st.chat!); void st.reload(); }} /> : null}
-      {st.chat ? <Btn label={t('memoria.archive.refresh.label')} ic="refresh" cls="ghost" title={t('memoria.archive.refresh.title')} onClick={refresh} /> : null}<ReaderToggle st={st} /></div></div>;
+  const uiMode = cfg.uiMode === 'dev' ? 'dev' : 'simple';
+  const setUiMode = (mode: 'simple' | 'dev') => {
+    const c = ensureCfg();
+    if (c.uiMode === mode) return;
+    c.uiMode = mode;
+    saveCfg();
+    if (mode === 'simple' && st.tab === 'tools') st.tab = 'overview';
+    st.draw();
+  };
+  const toggleEnabled = () => {
+    const c = ensureCfg();
+    c.enabled = !c.enabled;
+    saveCfg();
+    if (st.chat) M.reinjectNow?.(st.chat);
+    st.draw();
+  };
+  return <div className="mm-head">
+    <div className="mm-head-top">
+      <div className="mm-status">
+        <i className={`mm-lamp${!cfg.enabled ? ' off' : busy || wait ? ' busy' : ''}`} />
+        <div>
+          <div className="mm-status-line">
+            <b>{t('memoria.archive.state.label')}<em>{state}</em></b>
+            <button type="button" role="switch" aria-checked={!!cfg.enabled} className={`mm-power${cfg.enabled ? ' on' : ''}`} title={t('memoria.config.basic.enabled.label')} onClick={toggleEnabled}>
+              <i /><span>{cfg.enabled ? 'ON' : 'OFF'}</span>
+            </button>
+            {offer ? <button type="button" className="btn ghost" title={t('memoria.archive.wait.stopTitle')} onClick={stopWait}>{t('memoria.archive.wait.stop')}</button> : null}
+          </div>
+          <span>{m ? t('memoria.archive.head.counts', { turns: m.turns.length, memories: m.memories.length, cast: m.cast.length, canon: m.canon.length, status: m.status.length, pledges: m.pledges.filter(p => p.status === 'active').length, summaries: m.chunks.length + m.arcs.length }) : t('memoria.archive.openChat')}{failed ? <em className="mm-fail">{t('memoria.archive.head.failed', { count: failed })}</em> : null}{unrecorded ? <em className="mm-fail" title={t('memoria.parts.stat.unrecordedTitle')}>{t('memoria.archive.head.unrecorded', { count: unrecorded })}</em> : null}</span>
+        </div>
+      </div>
+      <div className="mm-mode-seg" role="radiogroup" aria-label={t('memoria.mode.aria')}>
+        <button type="button" role="radio" aria-checked={uiMode === 'simple'} className={uiMode === 'simple' ? 'on' : ''} onClick={() => setUiMode('simple')}>{t('memoria.mode.simple')}</button>
+        <button type="button" role="radio" aria-checked={uiMode === 'dev'} className={uiMode === 'dev' ? 'on' : ''} onClick={() => setUiMode('dev')}>{t('memoria.mode.dev')}</button>
+      </div>
+    </div>
+    <div className="mm-head-bar">
+      {chats.length ? <RoomPick chats={chats} st={st} /> : <span />}
+      <div className="mm-head-acts">
+        {st.chat ? <Btn label={t('memoria.archive.record.label')} ic="feather" cls="primary" title={t('memoria.archive.record.title')} onClick={async () => { await recordNow(st.chat!); void st.reload(); }} /> : null}
+        {st.chat ? <Btn label={t('memoria.archive.refresh.label')} ic="refresh" cls="ghost" title={t('memoria.archive.refresh.title')} onClick={refresh} /> : null}
+        <ReaderToggle st={st} />
+      </div>
+    </div>
+  </div>;
 }
 
 // ════════ 몸통: 탭에 따라 ════════
@@ -106,8 +146,9 @@ function View({ st }: { st: St }) {
     default: return <Overview st={open} />;
   }
 }
-const Body = memo(function Body({ st, n }: { st: St; n: number }) {
-  return <div className="mm-body"><Guard key={n}><ReaderScope st={st}><View st={st} /></ReaderScope></Guard></div>;
+const Body = memo(function Body({ st }: { st: St; n: number }) {
+  // key={st.tab}: 같은 탭 안에서 draw() 할 때 전체를 언마운트해 애니메이션 · 스크롤 · 포커스가 튀지 않게 한다
+  return <div className="mm-body"><Guard key={st.tab}><ReaderScope st={st}><View st={st} /></ReaderScope></Guard></div>;
 });
 
 /** 서고 한 벌 (머리 · 탭 줄 · 몸통). host 는 .mm 이 붙은 요소 */
@@ -128,8 +169,10 @@ function Archive({ st, chatId }: { st: St; chatId?: string | null }) {
   }, [st.tab]);
   useEffect(() => { addEventListener('resize', edges); return () => removeEventListener('resize', edges); }, []);
   const pick = (id: string) => { if (st.tab === id) return st.draw(); st.win = {}; st.tab = id; st.ease!(); };
+  const devMode = Memory.cfg().uiMode === 'dev';
+  const tabs = devMode ? TABS : TABS.filter(([id]) => id !== 'tools');
   return <><Head st={st} />
-    <div className="tabs mm-tabs" ref={bar} onScroll={edges} role="tablist" aria-label={t('memoria.archive.title')}>{TABS.map(([id, label, ic]) => <button key={id} className={`tab${st.tab === id ? ' on' : ''}`} type="button" role="tab" aria-selected={String(st.tab === id) as 'true' | 'false'} onClick={() => pick(id)}><Ico name={ic} size={15} /><span>{t(label)}</span></button>)}</div>
+    <div className="tabs mm-tabs" ref={bar} onScroll={edges} role="tablist" aria-label={t('memoria.archive.title')}>{tabs.map(([id, label, ic]) => <button key={id} className={`tab${st.tab === id ? ' on' : ''}`} type="button" role="tab" aria-selected={String(st.tab === id) as 'true' | 'false'} onClick={() => pick(id)}><Ico name={ic} size={15} /><span>{t(label)}</span></button>)}</div>
     <Body st={st} n={n} /></>;
 }
 
@@ -162,9 +205,10 @@ export function openArchive(chat?: ChatM | null, tab?: string) {
   document.querySelector('.mm-wrap')?.remove();
   const modals = document.getElementById('modals')!;
   const wrap = document.createElement('div'); wrap.className = 'mm-wrap';
-  let off = () => { };
-  // 닫을 때: 사라지는 것부터 보이고, 대화 화면은 창이 걷힌 다음에 고친다 (대화를 다시 그리느라 닫기가 늦게 먹던 것)
-  const close = () => { wrap.classList.add('out'); setTimeout(() => { wrap.remove(); off(); if (cur().chat) chatApi.redraw(); }, 180); document.removeEventListener('keydown', key); };
+  let off = () => { }, dirty = false;
+  const offDirty = [core.on('memory', () => { dirty = true; }), core.on('memory:msgs', () => { dirty = true; }), core.on('settings', () => { dirty = true; })];
+  // 닫을 때: 실제로 서고 · 메시지 · 설정이 바뀌었을 때만 대화 화면을 다시 그린다 (보기만 하고 닫을 때 불필요한 재렌더 제거)
+  const close = () => { wrap.classList.add('out'); setTimeout(() => { wrap.remove(); off(); for (const u of offDirty) u(); if (dirty && cur().chat) chatApi.redraw(); }, 180); document.removeEventListener('keydown', key); };
   const key = (e: KeyboardEvent) => { if (e.key === 'Escape' && wrap === modals.lastElementChild && !/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || '')) close(); };
   wrap.addEventListener('mousedown', e => { if (e.target === wrap) close(); });
   modals.append(wrap); document.addEventListener('keydown', key);

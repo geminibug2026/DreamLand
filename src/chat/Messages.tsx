@@ -31,6 +31,12 @@ import { Boundary } from '../ui/Boundary';
 // 게임 카드는 게임 기록이 있는 메시지에서만 그린다 — 그 코드는 그때 받는다 (게임을 하지 않는 대화에는 받지 않는다)
 const GameCard = lazyComp(() => import('../game/ui').then(m => m.GameCard));
 const TurnCards = lazyComp(() => import('../game/More').then(m => m.TurnCards));
+const ReplyCheckup = lazyComp(() => import('./ReplyCheckup').then(m => m.ReplyCheckup));
+const needsCheckup = (s: Swipe | undefined) => {
+  if (!s) return false;
+  const cut = String((s as { cut?: string }).cut || ''), fin = String(s.finishReason || '');
+  return cut === 'length' || cut === 'error' || /length|max_tokens|safety|content_filter|recitation|prohibited|block/i.test(fin);
+};
 type TurnSw = { gturn?: { enc?: unknown; seen?: unknown[] }; grolls?: unknown[]; gdice?: unknown[] };
 /** 이 메시지에 게임 카드(만남 · 판정 · 굴림 · 놓친 사람)가 있는가 — game/More 의 TurnCards 가 그릴 것이 있을 때만 참 */
 const hasTurn = (m: Msg) => {
@@ -188,11 +194,17 @@ const MsgItem = memo(function MsgItem({ m, idx, last, cont, still, picked, tail 
       {streaming || !hasTurn(m) ? null : <TurnCards m={m} />}
       {body}
       {m.memo ? <p className="msg-memo" title={t('chat.msgMenu.memoHint')}><Icon name="note" size={13} />{m.memo}</p> : null}
+      {!streaming && last && m.role === 'assistant' && needsCheckup(s) ? <ReplyCheckup m={m} s={s} /> : null}
       {streaming ? null : <ThreadMarks m={m} />}
       <Reacts m={m} />
       <Illusts m={m} s={s} />
       <div className="msg-tools">
-        {canSwipe && <div className="swipe"><IconBtn ic="left" title={t('chat.msg.prevSwipe')} onClick={() => void swipe(m, -1)} /><span>{`${m.sw + 1} / ${m.swipes.length}`}</span><IconBtn ic="right" title={last && m.sw === m.swipes.length - 1 ? t('chat.msg.newSwipe') : t('chat.msg.nextSwipe')} onClick={() => void swipe(m, 1)} /></div>}
+        {canSwipe && <div className="swipe"><IconBtn ic="left" title={t('chat.msg.prevSwipe')} onClick={() => void swipe(m, -1)} /><button type="button" className="swipe-pick" title={t('greetingPicker.openTip')} onClick={async () => {
+          if (m.swipes.length < 2) return;
+          const { openGreetingPicker } = await import('./GreetingPicker');
+          const picked = await openGreetingPicker(m.greeting ? t('greetingPicker.titleGreeting') : t('greetingPicker.titleSwipe'), m.swipes.map((x, k) => ({ index: k, text: x.text })), m.sw);
+          if (picked != null && picked !== m.sw) void swipe(m, picked - m.sw);
+        }}>{`${m.sw + 1} / ${m.swipes.length}`}</button><IconBtn ic="right" title={last && m.sw === m.swipes.length - 1 ? t('chat.msg.newSwipe') : t('chat.msg.nextSwipe')} onClick={() => void swipe(m, 1)} /></div>}
         {acts}
       </div>
     </div>

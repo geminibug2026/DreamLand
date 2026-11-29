@@ -3,9 +3,9 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Btn } from '../../kit';
 import type { ChatM, Mem } from '../types';
 import { BundleBar, Grid, Ico, M, Note, Num, SX, SearchBox, Sel, Tb, Tog, Txt, applySearch, bundleDefaults, bundleOwner, get, openRepeatFinder, openSideSorter, put, reinject, searchInput, useNative } from './ConfigParts';
-import { Sec, busyBtn, ensureCfg, saveCfg, useBump, type St } from './parts';
+import { Sec, busyBtn, chatTitle, confirmList, ensureCfg, persistMsgs, review, saveCfg, useBump, type St, type StOpen } from './parts';
 import { S } from '../../lib/core';
-import { toast } from '../../ui';
+import { confirmBox, toast } from '../../ui';
 import { tokens } from '../../lib/engine';
 import { t, fmtNum } from '../../i18n';
 import * as memMod from '../../lib/memory';
@@ -13,6 +13,8 @@ import * as core from '../../lib/core';
 import * as libEmbed from '../../lib/embed';
 import { hostOf } from '../engine/ties';
 import type { MemoryApi } from '../engine/api';
+import { backfill } from './Tools';
+import { openRewindDialog } from './RewindModal';
 
 export { bundleDefaults, bundleOwner };
 
@@ -66,7 +68,7 @@ function StageBox({ st }: { st: St }) {
   const help = !solo ? t('memoria.config.stage.group') : mode === 'auto' ? t('memoria.config.stage.hintAuto', { now: autoMany ? t('memoria.config.stage.many') : t('memoria.config.stage.one') }) : mode === 'many' ? t('memoria.config.stage.hintMany', { name: host.label }) : t('memoria.config.stage.hintOne', { name: host.label });
   return <div className="mm-persp mm-optset mm-stagebox">
     <span className="field-label">{t('memoria.config.stage.label')}</span>
-    {solo ? <span className="mm-st-seg mm-au-seg" role="radiogroup" aria-label={t('memoria.config.stage.label')}>{([['auto', t('memoria.config.stage.auto')], ['one', t('memoria.config.stage.one')], ['many', t('memoria.config.stage.manyLong')]] as const).map(([id, label]) => <button key={id} type="button" role="radio" aria-checked={mode === id} className={mode === id ? 'on' : undefined} onClick={() => void set(id)}>{label}</button>)}</span> : null}
+    {solo ? <div className="mm-seg3 mm-stage-seg" role="radiogroup" aria-label={t('memoria.config.stage.label')}>{([['auto', t('memoria.config.stage.auto')], ['one', t('memoria.config.stage.one')], ['many', t('memoria.config.stage.manyLong')]] as const).map(([id, label]) => <button key={id} type="button" role="radio" aria-checked={mode === id} className={mode === id ? 'on' : undefined} onClick={() => void set(id)}>{label}</button>)}</div> : null}
     <small className="hint">{help}</small>{solo ? <small className="hint">{t('memoria.config.stage.local')}</small> : null}</div>;
 }
 
@@ -123,6 +125,149 @@ export function Config({ st }: { st: St }) {
   const langs: [string, string][] = [...Object.keys(LANGS).map(k => [k, t('memoria.config.basic.language.opt.' + k)] as [string, string]), ...(LANGS[m.language] || !m.language ? [] : [[m.language, m.language] as [string, string]])];
   const outdated = pOutdated();
   const EMBED_KINDS = libEmbed.EMBED_KINDS;
+  const simple = m.uiMode !== 'dev';
+  const [budgetText, setBudgetText] = useState(() => String(m.tokenBudget ?? 8000));
+  const lastSavedBudget = useRef<number>(Number(m.tokenBudget ?? 8000));
+  const budgetTimer = useRef<number>(0);
+  useEffect(() => () => { if (budgetTimer.current) clearTimeout(budgetTimer.current); }, []);
+  useEffect(() => {
+    const curVal = Number(m.tokenBudget ?? 8000);
+    if (curVal !== lastSavedBudget.current) {
+      lastSavedBudget.current = curVal;
+      setBudgetText(String(curVal));
+    }
+  }, [m.tokenBudget]);
+  const commitBudget = (n: number) => {
+    if (budgetTimer.current) { clearTimeout(budgetTimer.current); budgetTimer.current = 0; }
+    lastSavedBudget.current = n;
+    ensureCfg().tokenBudget = n;
+    saveCfg(); re();
+  };
+  const parsedBudget = budgetText.trim() !== '' && Number.isFinite(Number(budgetText)) ? Math.round(Number(budgetText)) : NaN;
+  const BUDGET_PRESETS: [number, string][] = [[8000, 'memoria.config.budget.p8'], [12000, 'memoria.config.budget.p12'], [20000, 'memoria.config.budget.p20'], [30000, 'memoria.config.budget.p30']];
+  const budgetPresets = <div className="mm-presets mm-optset">
+    {BUDGET_PRESETS.map(([v, lk]) => <button key={v} type="button" className={`mm-preset${parsedBudget === v ? ' on' : ''}`} onClick={() => { commitBudget(v); setBudgetText(String(v)); }}><b>{fmtNum(v)}</b><small>{t(lk)}</small></button>)}
+  </div>;
+  const budgetInput = <label className="field third mm-opt" title={t('memoria.config.inject.tokenBudget.title')}>
+    <span className="field-label">{t('memoria.config.inject.tokenBudget.label')}</span>
+    <input className="inp" type="number" min={200} max={40000} step={100} value={budgetText} onChange={e => {
+      const raw = e.target.value;
+      setBudgetText(raw);
+      const v = Number(raw);
+      if (raw.trim() === '' || !Number.isFinite(v)) return;
+      const n = Math.round(v);
+      if (n >= 200 && n <= 40000) {
+        if (budgetTimer.current) clearTimeout(budgetTimer.current);
+        budgetTimer.current = window.setTimeout(() => commitBudget(n), 250);
+      }
+    }} onBlur={() => {
+      const v = Number(budgetText);
+      const n = Number.isFinite(v) && budgetText.trim() !== '' ? Math.max(200, Math.min(40000, Math.round(v))) : Number(ensureCfg().tokenBudget ?? 8000);
+      commitBudget(n);
+      setBudgetText(String(n));
+    }} />
+  </label>;
+  const paceOpts: [string, string][] = [['slow', t('memoria.config.pace.slow')], ['normal', t('memoria.config.pace.normal')], ['fast', t('memoria.config.pace.fast')]];
+
+  if (simple) {
+    const openSt = chat && mem ? st as StOpen : null;
+    const hiddenN = st.msgs.filter(x => x.hidden).length;
+    const file = (name: string) => `${name}-${chatTitle(chat).replace(/[\\/:*?"<>|]/g, '_').slice(0, 40)}`;
+    const importBackup = async () => {
+      if (!openSt) return toast(t('memoria.config.noChat'));
+      const [f] = await core.pickFiles({ accept: '.json,application/json' }); if (!f) return;
+      try {
+        const raw = JSON.parse(await f.text()) as Record<string, unknown>;
+        const r = Mm.readExport(raw);
+        if (r.foreign) return toast(t('memoria.tools.backup.foreign'), 'err');
+        const data = Mm.normalize(r.store, chat!.id);
+        if (!(await review(Mm.diff(mem!, data), t('memoria.tools.backup.reviewTitle'), t('memoria.tools.backup.reviewNote')))) return;
+        await Mm.checkpoint(mem!, '파일 복원 전').catch(() => { });
+        st.mem = await Mm.replace(chat!.id, data); Mm.reconcile(st.mem, st.msgs); await Mm.save(st.mem); Mm.override(chat!.id, null); st.draft = null;
+        toast(t('memoria.tools.backup.restored'), 'ok'); st.draw();
+      } catch (e) { toast(t('memoria.tools.importFail', { error: (e as Error).message }), 'err'); }
+    };
+    const resetAll = async () => {
+      if (!openSt) return toast(t('memoria.config.noChat'));
+      if (Mm.busy()) return toast(t('memoria.tools.reset.busy'), 'err');
+      if (!(await confirmList(t('memoria.tools.reset.ask'), [t('memoria.tools.reset.line1'), t('memoria.tools.reset.line2'), t('memoria.tools.reset.line3')], t('memoria.tools.reset.ok'), true))) return;
+      await Mm.checkpoint(mem!, '서고 초기화 전').catch(() => { });
+      st.mem = await Mm.reset(chat!.id); st.draft = null; st.log = [];
+      let shown = 0; for (const x of st.msgs) if (x.memHidden) { x.hidden = false; delete x.memHidden; shown++; }
+      if (shown) await persistMsgs(chat!, st.msgs);
+      toast(t('memoria.tools.reset.done'), 'ok'); st.draw();
+    };
+    return <div className="mm-view mm-cfg" ref={root}>
+      <Sec title={t('memoria.config.basic.title')}><Grid>
+        <Tog k="enabled" label={t('memoria.config.basic.enabled.label')} hint={t('memoria.config.basic.enabled.hint')} after={() => st.head()} />
+        <Tog k="auto" label={t('memoria.config.basic.auto.label')} hint={t('memoria.config.basic.auto.hint')} />
+        <Tog k="autoHide" label={t('memoria.config.basic.autoHide.label')} hint={<>{t('memoria.config.basic.autoHide.hintBefore')}<b>{t('memoria.config.basic.autoHide.hintBold')}</b>{t('memoria.config.basic.autoHide.hintAfter')}</>} after={on => { if (on) toast(t('memoria.config.basic.autoHide.done')); }} />
+        <Sel k="language" label={t('memoria.config.basic.language.label')} title={t('memoria.config.basic.language.title')} opts={langs} />
+        <PerspBox st={st} />
+        <StageBox st={st} />
+      </Grid></Sec>
+
+      <Sec title={t('memoria.config.storyFeel.title')} desc={t('memoria.config.storyFeel.desc')}>
+        <div className="mm-seg-row">
+          <div className="mm-seg-field">
+            <span className="field-label">{t('memoria.config.pace.label')}</span>
+            <div className="mm-seg3" role="radiogroup" aria-label={t('memoria.config.pace.label')}>
+              {paceOpts.map(([v, label]) => <button key={v} type="button" role="radio" aria-checked={(m.storyPace || 'normal') === v} className={(m.storyPace || 'normal') === v ? 'on' : ''} onClick={() => { ensureCfg().storyPace = v as 'slow' | 'normal' | 'fast'; saveCfg(); re(); st.draw(); }}>{label}</button>)}
+            </div>
+          </div>
+          <div className="mm-seg-field">
+            <span className="field-label">{t('memoria.config.voice.recallVoice.label')}</span>
+            <div className="mm-seg3" role="radiogroup" aria-label={t('memoria.config.voice.recallVoice.label')}>
+              {([['quiet', t('memoria.config.voice.recallVoice.quiet')], ['natural', t('memoria.config.voice.recallVoice.natural')], ['active', t('memoria.config.voice.recallVoice.active')]] as const).map(([v, label]) => <button key={v} type="button" role="radio" aria-checked={(m.recallVoice || 'natural') === v} className={(m.recallVoice || 'natural') === v ? 'on' : ''} onClick={() => { ensureCfg().recallVoice = v; saveCfg(); re(); st.draw(); }}>{label}</button>)}
+            </div>
+          </div>
+        </div>
+        <Grid>
+          <Tog k="misbeliefTracking" label={t('memoria.config.misbelief.label')} hint={t('memoria.config.misbelief.hint')} after={re} />
+        </Grid>
+      </Sec>
+
+      <Sec title={t('memoria.config.budget.title')} desc={t('memoria.config.budget.desc')}>
+        {budgetPresets}
+        <Grid>
+          {budgetInput}
+          <Num k="rpBatch" label={t('memoria.config.inject.rpBatch.label')} title={t('memoria.config.inject.rpBatch.title')} min={1} max={50} step={1} />
+          <Num k="talkBatch" label={t('memoria.config.inject.talkBatch.label')} title={t('memoria.config.inject.talkBatch.title')} min={1} max={50} step={1} />
+        </Grid>
+      </Sec>
+
+      <Sec title={t('memoria.config.model.title')} desc={t('memoria.config.model.desc')}
+        tools={<Btn label={t('memoria.config.test')} ic="plug" cls="ghost" title={t('memoria.config.testTitle')} onClick={e => {
+          const b = e.currentTarget; toast(t('memoria.config.model.testing')); void busyBtn(b, async () => {
+            try {
+              const r = await Mm.call(chat || { charIds: [] }, 'You are a connection test. Reply with exactly: OK', 'ping', 2048);
+              if (String(r).trim()) toast(t('memoria.config.model.testOk', { reply: String(r).replace(/\s+/g, ' ').trim().slice(0, 60) }), 'ok'); else toast(t('memoria.config.model.testEmpty'));
+            } catch (err) { const x = err as Error & { cause?: { message?: string } }; toast(t('memoria.config.model.testFail', { error: x.cause?.message || x.message }), 'err'); }
+          });
+        }} />}>
+        <Grid>
+          <Sel k="@helpers.memory" label={t('memoria.config.model.conn.label')} title={t('memoria.config.model.conn.title')} opts={conns} />
+          <Sel k="@helpers.memorySummary" label={t('memoria.config.model.connSummary.label')} title={t('memoria.config.model.connSummary.title')} opts={taskConns} />
+        </Grid>
+      </Sec>
+
+      {openSt ? <Sec title={t('memoria.config.manage.title')} desc={t('memoria.config.manage.desc')}>
+        <div className="mm-mgrid">
+          <Btn label={t('memoria.quick.index')} ic="play" cls="ghost" onClick={async () => { await backfill(chat!); await st.reload(); }} />
+          <Btn label={t('memoria.quick.rewind')} ic="refresh" cls="ghost" onClick={() => openRewindDialog(openSt)} />
+          <Btn label={hiddenN ? t('memoria.tools.unhide.labelN', { count: hiddenN }) : t('memoria.tools.unhide.label')} ic="eye" cls="ghost" onClick={async () => { if (!hiddenN) return toast(t('memoria.tools.unhide.none')); if (!(await confirmBox(t('memoria.tools.unhide.ask', { count: hiddenN }), t('memoria.tools.unhide.ok')))) return; for (const x of st.msgs) { x.hidden = false; delete x.memHidden; } await persistMsgs(chat!, st.msgs); toast(t('memoria.tools.unhide.done'), 'ok'); st.draw(); }} />
+          <Btn label={t('common.export')} ic="import" cls="ghost" onClick={() => { core.download(`${file('memoria')}.json`, JSON.stringify(Mm.exportData(chat!, mem!), null, 2)); toast(t('memoria.tools.backup.exported'), 'ok'); }} />
+          <Btn label={t('common.import')} ic="upload" cls="ghost" onClick={() => void importBackup()} />
+          <Btn label={t('common.reset')} ic="trash" cls="danger" onClick={() => void resetAll()} />
+        </div>
+      </Sec> : null}
+
+      <div className="mm-dev-callout">
+        <div><b>{t('memoria.mode.calloutTitle')}</b><small>{t('memoria.mode.calloutDesc')}</small></div>
+        <Btn label={t('memoria.mode.switchDev')} ic="sliders" cls="ghost" onClick={() => { ensureCfg().uiMode = 'dev'; saveCfg(); st.draw(); }} />
+      </div>
+    </div>;
+  }
 
   return <div className="mm-view mm-cfg" ref={root}>
     <div className="mm-cfg-tools"><SearchBox st={st} /><BundleBar st={st} /></div>
@@ -211,8 +356,10 @@ export function Config({ st }: { st: St }) {
         })} /><span className="mm-progress" ref={prog} /></div> : null}
     </Sec>
 
-    <Sec title={t('memoria.config.inject.title')}><Grid>
-      <Num k="tokenBudget" label={t('memoria.config.inject.tokenBudget.label')} title={t('memoria.config.inject.tokenBudget.title')} min={200} max={24000} step={100} />
+    <Sec title={t('memoria.config.inject.title')}>
+      {budgetPresets}
+      <Grid>
+      {budgetInput}
       <Sel k="position" label={t('memoria.config.inject.position.label')} title={t('memoria.config.inject.position.title')} opts={[...(m.position === 'split' || MEMORY_DEFAULTS.position === 'split' ? [['split', t('memoria.config.inject.position.split')] as [string, string]] : []), ['chat', t('memoria.config.inject.position.chat')], ['before', t('memoria.config.inject.position.before')]]} />
       <Num k="depth" label={t('memoria.config.inject.depth.label')} title={t('memoria.config.inject.depth.title')} min={0} max={10000} step={1} />
       <Num k="topK" label={t('memoria.config.inject.topK.label')} title={t('memoria.config.inject.topK.title')} min={1} max={30} step={1} />
@@ -253,6 +400,8 @@ export function Config({ st }: { st: St }) {
       <Tog k="styleGuard" label={t('memoria.config.voice.styleGuard.label')} hint={t('memoria.config.voice.styleGuard.hint')} after={re} />
       <Tog k="recallCooldown" label={t('memoria.config.voice.recallCooldown.label')} hint={t('memoria.config.voice.recallCooldown.hint')} after={re} />
       <Sel k="recallVoice" label={t('memoria.config.voice.recallVoice.label')} title={t('memoria.config.voice.recallVoice.title')} opts={[['quiet', t('memoria.config.voice.recallVoice.quiet')], ['natural', t('memoria.config.voice.recallVoice.natural')], ['active', t('memoria.config.voice.recallVoice.active')]]} after={re} />
+      <Sel k="storyPace" label={t('memoria.config.pace.label')} title={t('memoria.config.pace.title')} opts={paceOpts} after={re} />
+      <Tog k="misbeliefTracking" label={t('memoria.config.misbelief.label')} hint={t('memoria.config.misbelief.hint')} after={re} />
       <Tog k="recallQuotes" label={t('memoria.config.voice.recallQuotes.label')} hint={t('memoria.config.voice.recallQuotes.hint')} after={re} />
       <Sel k="rawRecall" label={t('memoria.config.voice.rawRecall.label')} title={t('memoria.config.voice.rawRecall.title')} opts={[['auto', t('memoria.config.voice.rawRecall.auto')], ['off', t('memoria.config.voice.rawRecall.off')]]} after={re} />
       <Num k="voiceSamples" label={t('memoria.config.voice.voiceSamples.label')} title={t('memoria.config.voice.voiceSamples.title')} min={0} max={4} step={1} after={re} />

@@ -4,16 +4,16 @@ import { tokens } from '../../lib/engine';
 import type { MemoryApi } from './api';
 import type { DossierExcerpt, HistoryMsg, LatestStatus, RecallOpts, RecallTrace, SceneSnapshot } from './part3';
 import type { Bond, CanonRow, CastCard, ChatM, Item, Mem, MemItem, Milestone, Msg, Plan, Pledge, StatusRow, Summary } from '../types';
-import { G, NARRATOR, VOLATILE, list, low, getStringHash, canonSlot, ekey, cleanStr, cleanMultiline, visibleProse, overlap, ago, packetSections, normLockKind, overrides, audits, lasts, freezes, preps, repliesOf, PACKET_HEADER, PACKET_FOOTER, NOW_HEADER, NOW_FOOTER, STABLE_OPT_KEYS } from './base';
+import { G, NARRATOR, VOLATILE, list, low, getStringHash, canonSlot, ekey, cleanStr, cleanMultiline, visibleProse, overlap, ago, packetSections, normLockKind, overrides, audits, lasts, freezes, preps, recallRuns, repliesOf, PACKET_HEADER, PACKET_FOOTER, NOW_HEADER, NOW_FOOTER, STABLE_OPT_KEYS } from './base';
 import * as MP from '../prompts';
 import { t as tr } from '../../i18n';
 import { statusOneLine } from '../scene';
-import { hasPhrase, stripPhrases, diffStableEntries, shouldRefreeze, pickPledges, pledgeHeldBack, stripOpenLines, isEndedValue, threadTouched, keptMilestones } from '../craft';
+import { hasPhrase, stripPhrases, diffStableEntries, shouldRefreeze, pickPledges, pledgeHeldBack, stripOpenLines, isEndedValue, threadTouched, keptMilestones, wordsOf, isStopWord, cjkStop } from '../craft';
 import { addressTermsIn, tallyAddress, pickDeadlines, storyDays, personNowLine, titleTargets, saysTitle } from '../stage';
 import type { AddressHit, AddressPerson, AddressRow } from '../stage';
 import { dayOnFile } from './part2';
 import { pickBeats, beatLines } from '../calendar';
-import { VOICE_LINES, PLAN_HEAD } from '../directives';
+import { VOICE_LINES, PACE_LINES, PLAN_HEAD } from '../directives';
 import { personaNameOf } from './part6';
 import { driftNoteLines } from './auditCore';
 import { hostOf, standRows } from './ties';
@@ -88,6 +88,10 @@ export interface PacketSections {
   trackerLine?: string;
   /** 지난 일을 꺼내는 정도 */
   voice?: string;
+  /** 이야기 전개 속도 */
+  pace?: string;
+  /** 조용한 오해 · 착각 (3중 관문 통과 항목, 최대 2건) */
+  misbeliefs?: { name: string; summary: string }[];
   /** 오랜만에 다시 나온 사람 — 누구인지 · 장면 사람들과의 사이(부르는 말) · 마지막으로 있었던 일 (매 턴 바뀌는 구간에만 싣는다) */
   returning?: PacketReturn[];
   /** 검사가 찾은 어긋남 — 기록 쪽 문장과 함께 다음 답 몇 개 동안만 (매 턴 바뀌는 구간에만 싣는다. 없으면 한 줄도 싣지 않는다) */
@@ -307,9 +311,42 @@ export const part4: Part4 & ThisType<MemoryApi> = {
       const auth = this.authorizedEntities(chat, mem), taken = new Set(protectedRecall.map(m => m.id)), mute = list<string>(mem.recallMute).map(w => low(w)).filter(w => w.length >= 2);
       for (const c of inSceneCast.slice(0, 4)) {
         const keys = new Set([c.name, ...(c.aka || [])].map(ekey));
-        const own = mem.memories.filter(m => !m.disabled && !m.retired && m.kind === 'impression' && m.visibility !== 'public' && !!m.owner && keys.has(ekey(m.owner)) && !taken.has(m.id) && this.knowsMemory(m, auth) && !shown.has(m.turn ?? -1) && !(banned.length && hasPhrase(m.summary, banned)) && !mute.some(w => low(m.summary).includes(w)))
+        const own = mem.memories.filter(m => !m.disabled && !m.retired && !m.misbelief && m.kind === 'impression' && m.visibility !== 'public' && !!m.owner && keys.has(ekey(m.owner)) && !taken.has(m.id) && this.knowsMemory(m, auth) && !shown.has(m.turn ?? -1) && !(banned.length && hasPhrase(m.summary, banned)) && !mute.some(w => low(m.summary).includes(w)))
           .map(m => ({ m, s: (m.pinned ? 10 : 0) + (r.trace.get(m.id)?.score || 0) * 2 + (m.importance || 0) + Math.max(0, 1 - (T - 1 - (m.turn ?? T)) / 120) * 0.5 })).sort((a, b) => b.s - a.s || String(a.m.id).localeCompare(String(b.m.id))).slice(0, mindMax);
         if (own.length) minds.push({ name: c.name, lines: own.map(x => x.m.summary) });
+      }
+    }
+    // 조용한 오해 · 착각 (3중 관문: 장면 인물 → 주제 닿음 → 최근 2턴 쿨다운)
+    const misbeliefs: NonNullable<PacketSections['misbeliefs']> = [];
+    if (cfg.misbeliefTracking === true && !opt.noDirection) {
+      const auth = this.authorizedEntities(chat, mem), mute = list<string>(mem.recallMute).map(w => low(w)).filter(w => w.length >= 2);
+      const qLow = low(query), sLow = low(`${query}\n${lastAssistantText}`), qWords = new Set(wordsOf(qLow)), sWords = new Set(wordsOf(sLow));
+      const recent2 = (recallRuns.get(mem.id) || []).slice(-2), coolMb = new Set(recent2.flatMap(h => h.ids || []));
+      const castPool = [...inSceneCast];
+      for (const c of mem.cast) if (!c.disabled && ekey(c.name) !== meKey && !castPool.some(x => ekey(x.name) === ekey(c.name)) && cardNamedIn(qLow, c)) castPool.push({ ...c, sceneNow: false });
+      const mbCands: { m: MemItem; name: string; score: number }[] = [];
+      for (const c of castPool.slice(0, 4)) {
+        const holderKeys = new Set([c.name, ...(c.aka || [])].map(ekey));
+        const holderWords = new Set([c.name, ...(c.aka || [])].flatMap(n => wordsOf(low(n))));
+        for (const m of mem.memories) {
+          if (!m.misbelief || m.disabled || m.retired || !m.owner || !holderKeys.has(ekey(m.owner))) continue;
+          if (shown.has(m.turn ?? -1) || !this.knowsMemory(m, auth)) continue;
+          if ((banned.length && hasPhrase(m.summary, banned)) || mute.some(w => low(m.summary).includes(w))) continue;
+          const mWords = [...new Set(wordsOf(low(m.summary)).filter(w => [...w].length >= 2 && !holderWords.has(w) && !isStopWord(w) && !cjkStop(w)))];
+          const aboutHints = (m.hints || []).map(h => low(h)).filter(h => h.length >= 2 && !holderKeys.has(ekey(h)));
+          const sceneHits = mWords.filter(w => sWords.has(w)).length;
+          const userHits = mWords.filter(w => qWords.has(w)).length;
+          const aboutScene = aboutHints.some(h => sLow.includes(h));
+          const aboutUser = aboutHints.some(h => qLow.includes(h));
+          if (!(sceneHits >= 2 || (aboutScene && sceneHits >= 1))) continue;   // 관문 2: 주제 닿음
+          const directUserHit = userHits >= 2 || (aboutUser && userHits >= 1);
+          if (coolMb.has(m.id) && !directUserHit) continue;                     // 관문 3: 최근 2턴 쿨다운
+          const score = (m.pinned ? 5 : 0) + (r.trace.get(m.id)?.score || 0) * 2 + userHits * 1.5 + sceneHits * 0.8;
+          mbCands.push({ m, name: c.name, score });
+        }
+      }
+      for (const x of mbCands.sort((a, b) => b.score - a.score || String(a.m.id).localeCompare(String(b.m.id))).slice(0, 2)) {
+        misbeliefs.push({ name: x.name, summary: x.m.summary });
       }
     }
     const trackerLine = mem.trackers?.length ? this.trackerLine(mem, [...inSceneCast.map(c => c.name), personaNameOf(chat)].filter(Boolean)) : '';
@@ -346,7 +383,7 @@ export const part4: Part4 & ThisType<MemoryApi> = {
     }
     // 지금 사이: 장면에 함께 있는 사람들끼리의 인연 읽기와 가장 늦은 전환점 몇 줄 — 얼려 둔 관계선보다 새것이라 매 턴 바뀌는 구간에 싣는다 (모델 호출 없음)
     const between = standRows(this, mem, new Set([...sceneNames, meKey].filter(Boolean)), Math.max(0, Math.min(6, Math.round(Number(cfg.feelingLines) || 0))));
-    return { between, absent, cards, minds, plans, milestoneRoots: new Set(rootMiles.map(e => e.id)), trackerLine, returning, driftNotes: driftNoteLines(mem, opt.msgs, cfg.driftNote !== false), voice: String(cfg.recallVoice || 'natural'), bonds, voices, banned, styleGuard: cfg.styleGuard !== false, recallQuotes: cfg.recallQuotes !== false, banTell: cfg.banTell === true,
+    return { between, absent, cards, minds, misbeliefs, plans, milestoneRoots: new Set(rootMiles.map(e => e.id)), trackerLine, returning, driftNotes: driftNoteLines(mem, opt.msgs, cfg.driftNote !== false), voice: String(cfg.recallVoice || 'natural'), pace: String(cfg.storyPace || 'normal'), bonds, voices, banned, styleGuard: cfg.styleGuard !== false, recallQuotes: cfg.recallQuotes !== false, banTell: cfg.banTell === true,
       lag, publicRecall: publicRecallDeduped, protectedRecall, hiddenProtected: r.hidden, locks, rules, scene, states, characters, milestones, items, summaries, supervisorPlan, narratorMode, turnNow: T, storyAges, storyTotalDays, storyDay, storyNow,
       sources: this.dossierPick(mem, query, recallContext), recallCandidates, trace: r.trace, recallIntent: r.intent || '', recallShort: !!r.shortQ, recallCentered: !!r.centered, notes, recent, unaware, deadlines, nowIds, address, transcript,
       broken: mem.pledges.filter(l => l.status === 'resolved' && l.outcome === 'broken' && !l.disabled && T - 1 - (l.resolvedTurn ?? -999) <= 120).sort((a, b) => (b.resolvedTurn ?? 0) - (a.resolvedTurn ?? 0)).slice(0, 3) };
@@ -363,7 +400,8 @@ export const part4: Part4 & ThisType<MemoryApi> = {
     lines.push(`- ${roleGuidance}`);
     // 기록은 "무슨 일이 있었나"이지 "어떻게 쓰나"가 아니다 — 서술자 말투의 요약과 옛 대사가 문체 견본으로 읽히면, 오래된 대화일수록 묵은 말투와 말버릇이 되살아난다
     if (P.voice && VOICE_LINES[P.voice]) lines.push(VOICE_LINES[P.voice]);
-    if (P.styleGuard !== false) lines.push('- These notes record WHAT happened, not HOW to write: take facts only, write in the current chat\'s voice, and never reuse their wording or replay an old line. Who a character is comes from their description and Cast entry — keep it constant, changing only as Cast or Bonds record, gradually. A relationship stands at the stage Bonds gives: neither jump ahead of it nor slide back unless the scene earns it.');
+    if (P.pace && PACE_LINES[P.pace]) lines.push(PACE_LINES[P.pace]);
+    if (P.styleGuard !== false) lines.push('- These notes record WHAT happened, not HOW to write: take facts only, write in the current chat\'s voice, and never reuse their wording or replay an old line. Who a character is comes from their description and Cast entry — keep it constant, changing only as Cast or Bonds record, gradually. A relationship stands at the stage Bonds gives: neither jump ahead of it nor slide back unless the scene earns it. Treat settled entries as past ground rather than loops to replay, and keep each character\'s own boundaries and priorities intact rather than softening automatically toward the user.');
     // 지식 경계 지시 — 비밀 · 믿음 · 지식 격차가 실제로 걸려 있을 때만
     const hasAsymmetry = P.protectedRecall.length > 0 || P.hiddenProtected > 0 || P.locks.some(l => ['keep_secret', 'knowledge_gap'].includes(normLockKind(l.kind))) || P.states.some(s => s.claim === 'belief');
     if (P.narratorMode) lines.push(`- ${MP.NARRATOR_KNOWLEDGE_GUIDANCE}`);
@@ -530,6 +568,10 @@ export const part4: Part4 & ThisType<MemoryApi> = {
       lines.push('## On Their Minds (what each one privately carries — it may color how they act and what they leave unsaid; no one else knows it, and it is never spoken as written)');
       for (const m of P.minds) lines.push(`- ${m.name}: ${m.lines.join(' / ')}`);
     }
+    if (P.misbeliefs?.length && protectedLimit > 0 && stateLimit > 0) {
+      lines.push('## Quiet Misreadings (background lens only — NEVER voice, monologue, or drag this in unless the scene directly touches it; it only colors how that character silently reads what happens)');
+      for (const mb of P.misbeliefs) lines.push(`- ${mb.name} still assumes: ${mb.summary} (does not know otherwise yet)`);
+    }
     if (P.trackerLine && stateLimit > 0) lines.push(P.trackerLine);
     if (P.address?.length && stateLimit > 0) {
       // 서로 부르는 말 — 대사에서 모은 것. 호칭이 흔들리면 관계가 흔들려 보인다
@@ -571,7 +613,7 @@ export const part4: Part4 & ThisType<MemoryApi> = {
   composeSplitPacket(this: MemoryApi, chat, mem, P, opts, level, { budget = this.cfg().tokenBudget, commit = true } = {}) {
     const cfg = this.cfg(), chatId = chat.id;
     // 머리말 문구가 달라지는 조건이 바뀌면 얼려 둔 장부도 낡은 것이다
-    const key = [this.perspective(mem), cfg.styleGuard !== false, cfg.authorizePrivate, getStringHash(String(cfg.bannedPhrases || ''))].join('|');
+    const key = [this.perspective(mem), cfg.styleGuard !== false, cfg.authorizePrivate, cfg.recallVoice || 'natural', cfg.storyPace || 'normal', !!cfg.misbeliefTracking, getStringHash(String(cfg.bannedPhrases || ''))].join('|');
     let freeze: Freeze | null = freezes.get(chatId) || null;
     const banned = P.banned || [];
     for (let pass = 0; pass < 2; pass++) {

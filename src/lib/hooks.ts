@@ -9,7 +9,7 @@ export interface CmdApi {
   current(): { chat: Chat | null; msgs: Msg[]; busy: boolean };
   reveal(id: string): boolean; roomName(c: Chat): string; groupTitle(c: Chat): string;
   generate(type?: string): unknown; send(text: string): unknown; insert(text: string): void;
-  addSystemMessage(text: string): unknown; save(): unknown; redraw(): void; setStatus(t: string): void;
+  addSystemMessage(text: string): unknown; save(): unknown; redraw(): void; redrawMsg?(m: Msg): void; setStatus(t: string): void;
   scrollTo(id: string): void; openDrawer(): void;
   /** 메시지를 덧붙인다 (답을 받지 않는다) */
   push?(m: Msg): Promise<void>;

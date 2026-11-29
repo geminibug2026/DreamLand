@@ -12,7 +12,8 @@ import { t, useLang } from './i18n';
 function MoreGrid({ close }: { close: () => void }) {
   return <>{navItems().filter(n => !n[3]).map(([page, label, ic]) =>
     <button key={page} onClick={() => { close(); go(page); }}><Icon name={ic} size={24} />{label}</button>)}
-    <button onPointerDown={() => emit('phone:warm')} onClick={() => { close(); emit('phone:open'); }}><Icon name="device" size={24} />{t('phone.open')}</button></>;
+    <button onPointerDown={() => emit('phone:warm')} onClick={() => { close(); emit('phone:open'); }}><Icon name="device" size={24} />{t('phone.open')}</button>
+    <button onClick={() => { close(); void import('./extras/UiEditor').then(m => m.openUiEditor()); }}><Icon name="sliders" size={24} />{t('uiEditor.title')}</button></>;
 }
 function moreSheet() {
   const m = openModal({ title: t('common.more'), body: <div className="more-grid"><MoreGrid close={() => m.close()} /></div> });
@@ -47,6 +48,8 @@ function Palette({ close }: { close: () => void }) {
     return [
       ...navItems().map(([page, label, ic]) => ({ key: 'n' + page, label, hint: t('shell.hintMenu'), ic, run: () => go(page) })),
       { key: 'nshop', label: t('reach.shop.title'), hint: t('shell.hintMenu'), ic: 'book', run: () => go('shop') },   // 메뉴에는 없는 화면
+      { key: 'nuied', label: t('uiEditor.title'), hint: t('shell.hintTool'), ic: 'sliders', run: () => { void import('./extras/UiEditor').then(m => m.openUiEditor()); } },
+      { key: 'nloresets', label: t('loreSets.title'), hint: t('shell.hintTool'), ic: 'book', run: () => { void import('./lore/Sets').then(m => m.openLoreSets()); } },
       ...S.chars.map(c => ({ key: 'c' + c.id, label: c.name, hint: t('shell.hintChar'), av: c, run: () => { const last = S.chats.filter(x => x.charIds.includes(c.id)).sort((a, b) => b.updatedAt - a.updatedAt)[0]; if (last) go('chat', last.id); else void startChat([c.id]); } })),
       ...[...S.chats].sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 200).map(c => ({ key: 'r' + c.id, label: (c.name || c.preview || t('shell.chatFallback')).slice(0, 60), hint: c.charIds.map(i => S.get('chars', i)?.name).filter(Boolean).join(', '), ic: 'chat', run: () => go('chat', c.id) })),
     ];

@@ -25,6 +25,8 @@ import '../stscript/commands';
 import { TTS } from '../tts/api';
 import { readHooks, readMessage, readMsg } from '../tts/Dock';
 import { pickReply, streamReply } from '../reach/route';
+import { applyHtmlLabelsSync, translateMvuData, warmRenderedHtml } from '../translate/mvuTr';
+import { varsOf } from './msgVars';
 
 // ── 방 · 이름 ──
 export const charsOf = (chat: Room): Cast[] => chat.charIds.map(id => S.get('chars', id)).filter((c): c is Cast => !!c);
@@ -224,6 +226,15 @@ export function holdView(id?: string): () => void {
 }
 /** 메시지 하나를 새로 만든다 (그 메시지가 화면에서 제자리에 남는다)
  *  나타나는 움직임(아래에서 떠오르기)은 anim 일 때만 (스와이프 · 다시 생성 시작) — 답변이 끝났을 때 · 삽화가 붙을 때 이미 보이던 답변이 다시 떠오르며 흔들리지 않게 */
+/** 메시지 하나만 제자리에서 다시 그린다 (article 을 언마운트하지 않아 초상 · 단추 · 스크롤 흔들림이 없다) */
+export function redrawMsg(m: Msg) {
+  if (!cur.chat || !ui.msgs) return;
+  const back = holdView(m.id);
+  if (!staggering.has(m.id)) cur.paint.delete(m.id);
+  flushSync(() => bump('m:' + m.id));
+  back();
+  emit('tr:toggled', m);
+}
 export function redraw(m: Msg, _quiet = false, anim = false) {
   const back = holdView(m.id);
   // 말풍선을 하나씩 보여 주는 중이면 지금 보이는 만큼을 그대로 둔다 (다 떴다가 사라지며 깜빡이지 않게)
@@ -282,7 +293,8 @@ export function shownText(m: Msg, at: RoomView = cur) {
   let depth: number | undefined; if (!m.hidden) { depth = 0; for (let i = list.length - 1; i >= 0 && list[i] !== m; i--) if (!list[i].hidden) depth++; }
   // 화면에서도 <% … %> 템플릿은 처리한 결과만 보인다 (코드가 글자로 드러나지 않게)
   const raw = tpl(s.showTr && s.tr ? s.tr : s.text, { vars: (at.chat?.vars || {}) as Record<string, unknown> });
-  const text = runFilters(applyRegex(raw, { who: m.role === 'user' ? 'user' : 'ai', target: 'display', depth, charId: m.charId, chat: at.chat }), { role: m.role, msg: m, chat: at.chat });
+  let text = runFilters(applyRegex(raw, { who: m.role === 'user' ? 'user' : 'ai', target: 'display', depth, charId: m.charId, chat: at.chat }), { role: m.role, msg: m, chat: at.chat });
+  if (s.showTr && s.tr && text.includes('<')) text = applyHtmlLabelsSync(text, S.settings.translate?.lang || 'Korean');
   return Illust.strip(stripMarks(text));   // 받는 중인 답변의 기계 표시(목소리 연기 표시 등)는 보이지 않게 — 다 받으면 떼어 내 저장하지 않는다
 }
 /** 메시지 본문 HTML. keep: 다 쓴 글이면 꾸민 결과를 기억해 두었다 다시 쓴다 (받는 중인 글은 매번 달라지니 켜지 않는다) */
@@ -424,16 +436,53 @@ async function saveIn(chat: Room, list: Msg[], m: Msg, carry: (live: Msg) => voi
   else if (S.get('chats', chat.id) && list.includes(m)) await S.saveMsgs(chat, list);
 }
 const translator = () => X.translate || translateText;
+/** MVU 동적 변수 값과 HTML 상태창 고정 라벨을 함께 번역한다 (원본 키 · 스키마 · 태그 100% 보존) */
+export async function translateMvuParts(m: Msg, chat: Room, list: Msg[], lang: string) {
+  const s = m.swipes[m.sw]; if (!s) return;
+  const rawVars = varsOf(m);
+  const rendered = shownText(m, { chat, msgs: list });
+  const [trData] = await Promise.all([
+    rawVars ? translateMvuData(rawVars, lang, { chat }) : Promise.resolve(null),
+    rendered.includes('<') ? warmRenderedHtml(rendered, lang, { chat }) : Promise.resolve(),
+  ]);
+  if (trData) s.thDataTr = { lang, data: trData };
+}
 export async function translate(m: Msg, { again = false, chat = cur.chat!, msgs: list = cur.msgs } = {}) {
   const s = m.swipes[m.sw];
-  if (s.tr && !again) { s.showTr = !s.showTr; await save(m); return redraw(m); }
+  const lang = S.settings.translate.lang || 'Korean';
+  if (s.tr && !again) {
+    s.showTr = !s.showTr;
+    if (cur.chat === chat) redrawMsg(m);
+    const needMvu = s.showTr && ((varsOf(m) && (!s.thDataTr || s.thDataTr.lang !== lang)) || shownText(m, { chat, msgs: list }).includes('<'));
+    if (needMvu) void translateMvuParts(m, chat, list, lang).then(() => { if (s.showTr && cur.chat === chat) redrawMsg(m); void save(m); });
+    void save(m);
+    return;
+  }
   const note = t('chat.status.translating'); if (cur.chat === chat) setStatus(note);
   try {
     const idx = list.indexOf(m), user = S.persona(chat).name, n = S.settings.translate.context || 0;
     const context = n ? list.slice(Math.max(0, idx - n), idx).filter(x => !x.hidden).map(x => ({ name: x.role === 'user' ? user : (x.name || 'Narrator'), text: msgText(x) })) : [];
     const src = s.text;
-    s.tr = await translator()(Illust.strip(s.text), S.settings.translate.lang, { chat, context }); s.showTr = true;
-    await saveIn(chat, list, m, live => { const t = live.swipes?.[m.swipes.indexOf(s)]; if (t && t.text === src) { t.tr = s.tr; t.showTr = true; } });
+    const [trText] = await Promise.all([
+      translator()(Illust.strip(s.text), lang, { chat, context }),
+      translateMvuParts(m, chat, list, lang),
+    ]);
+    s.tr = trText; s.showTr = true;
+    if (cur.chat?.id === chat.id) {
+      let live = m;
+      if (!cur.msgs.includes(m)) {
+        const hit = cur.msgs.find(x => x.id === m.id);
+        if (hit) {
+          live = hit;
+          const sw = live.swipes?.[m.swipes.indexOf(s)];
+          if (sw && sw.text === src) { sw.tr = s.tr; sw.showTr = true; if (s.thDataTr) sw.thDataTr = s.thDataTr; }
+        }
+      }
+      redrawMsg(live);
+      void save(live);
+    } else if (S.get('chats', chat.id) && list.includes(m)) {
+      void S.saveMsgs(chat, list);
+    }
   } catch (e) { toast(t('chat.translate.fail', { err: errMsg(e) }), 'err'); } finally { clearStatusIf(note); }
 }
 export async function editTranslation(m: Msg) {
@@ -911,7 +960,7 @@ export async function generate(type: GenType = 'normal', opt: GenOpt = {}): Prom
     const wait = replyDelay(pres.status, { online: mo('delayOnline'), idle: mo('delayIdle'), dnd: mo('delayDnd') }, { named, namedPct: mo('delayNamed') as number | undefined });
     if (wait) await new Promise<void>(r => { const t = setTimeout(r, wait); abort.signal.addEventListener('abort', () => { clearTimeout(t); r(); }, { once: true }); });
   }
-  const t0 = now(), impersonateBase = ui.input?.value || ''; let cutWhy = '', use: engine.Use | null = null;   // 답변이 끝까지 오지 못한 까닭: 'error' 연결이 끊김 · 'stop' 멈춤 · 'length' 출력 한도 ('' = 다 왔다)
+  const t0 = now(), impersonateBase = ui.input?.value || ''; let cutWhy = '', finishReason = '', use: engine.Use | null = null;   // 답변이 끝까지 오지 못한 까닭: 'error' 연결이 끊김 · 'stop' 멈춤 · 'length' 출력 한도 ('' = 다 왔다)
   try {
     const talk = modeOf(chat) === 'talk' && !inScene && type !== 'impersonate';   // 대화 모드(장면 밖): 길이에 걸려 끊겨도 '잘림' 표시를 달지 않는다
     // 대화 모드도 프리셋의 최대 길이를 그대로 쓴다: 따로 작게(400) 묶었더니 생각하는 모델이 생각만 하다 끊겨 답이 비었다
@@ -921,7 +970,8 @@ export async function generate(type: GenType = 'normal', opt: GenOpt = {}): Prom
       onThink: d => { if (target && sw) { apiThink = true; sw.reasoning = (sw.reasoning || '') + d; schedule(); } },
     });
     used = res.via; fell = res.fell; { const u = E.readUsage(res.usage); use = u.in > 0 ? u : null; }   // 넣은 · 받은 · 캐시로 읽은 토큰 (업체가 알려 줄 때)
-    if (!talk && /^(length|max_tokens)$/i.test(String(res.finish || ''))) cutWhy = 'length';
+    finishReason = String(res.finish || '');
+    if (!talk && /^(length|max_tokens)$/i.test(finishReason)) cutWhy = 'length';
     if (target && sw && !res.text.trim() && !sw.reasoning) toast(t('chat.gen.empty'), 'err');
   } catch (e) {
     cutWhy = e instanceof Error && e.name === 'AbortError' ? 'stop' : 'error';
@@ -949,12 +999,19 @@ export async function generate(type: GenType = 'normal', opt: GenOpt = {}): Prom
         else if (type === 'regen') { target.swipes.pop(); target.sw = Math.max(0, target.swipes.length - 1); if (cur.chat === chat) rewindState(); else Live.rewind(chat, msgs); }
         if (cur.chat === chat) drawMsgs({ keep: true });
       } else {
-        sw.text = final || sw.text; if (cutWhy) sw.cut = cutWhy; else delete sw.cut; /* 끊긴 답변은 표시해 둔다 — 장기기억이 끝 문장을 사실로 적지 않는다 */ sw.model = used.model; if (fell) sw.fb = used.name; else delete sw.fb; sw.ms = now() - t0; if (use) sw.use = use; else delete sw.use; if (type !== 'continue') sw.ts = now(); if (opt.stamp && type === 'normal') { sw.ts = target.ts = opt.stamp; }
+        sw.text = final || sw.text; if (cutWhy) sw.cut = cutWhy; else delete sw.cut; if (finishReason) sw.finishReason = finishReason; else delete sw.finishReason; /* 끊긴 답변은 표시해 둔다 — 장기기억이 끝 문장을 사실로 적지 않는다 */ sw.model = used.model; if (fell) sw.fb = used.name; else delete sw.fb; sw.ms = now() - t0; if (use) sw.use = use; else delete sw.use; if (type !== 'continue') sw.ts = now(); if (opt.stamp && type === 'normal') { sw.ts = target.ts = opt.stamp; }
         if (cur.chat === chat) { if (talked && final && S.settings.modes.stagger !== false && type !== 'continue') holdLines(target); redraw(target); }
       }
       if (talked?.cmds.length && final) { await runTalkCommands(chat, msgs, target, talked.cmds); if (cur.chat === chat) drawTop(); }
       if (final) {
         if (trackOn) { if (lv.patch) Live.apply(chat, lv.patch, { names: chars.map(c => c.name), mx: t => E.macro(t, built.ctx) }); Live.stamp(chat, target); if (cur.chat === chat) drawHud(); }   // 바뀐 항목만 합치고, 이 답변에 그 시점의 상태를 찍어 둔다
+        // 장소 배경 핀 자동 전환 (핀이 등록된 방에서만 lazy import)
+        if (Array.isArray((chat as { locPins?: unknown[] }).locPins) && (chat as { locPins?: unknown[] }).locPins!.length) {
+          void import('../extras/LocPins').then(m => {
+            const hit = m.matchLocPin(chat as Parameters<typeof m.matchLocPin>[0], target);
+            if (hit && hit.bg !== chat.bg) { chat.bg = hit.bg; void S.save('chats', chat, true); if (cur.chat === chat) bump('main'); }
+          });
+        }
         if (opt.live?.kind) { target.why = opt.live.kind; if (cur.chat === chat) redraw(target); }   // 왜 온 연락인지 이름 옆에 작게
         if (chat.owed && !opt.chime) delete chat.owed;
         for (const o of lv.later) if (S.settings.modes.later !== false && (chat.later ||= []).length < (S.settings.modes.laterMax || 3)) chat.later.push(newLater(o));
@@ -1083,6 +1140,7 @@ export const chatApi: ChatApi = {
     if (i > cur.head) whenIdle(more);
     if (cur.drawer) drawDrawer();
   },
+  redrawMsg: m => redrawMsg(m),
   setStatus: t => setStatus(t),
   scrollTo: id => { unpin(); drawTo(id); ui.msgs?.querySelector(`[data-id="${id}"]`)?.scrollIntoView({ block: 'center', behavior: 'smooth' }); },
   openDrawer: () => setDrawer(true),

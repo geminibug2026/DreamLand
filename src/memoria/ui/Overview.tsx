@@ -1,21 +1,29 @@
 // 장기기억 — 개요 탭 (옛 f-memoria.js 의 vOverview): 주입 미리보기 · 회상 경로 · 장면 연출 · 서고에 질문 · 사서에게 정정 요청
-import { useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
 import { Btn, Icon } from '../../kit';
 import type { EditorOp, LogLine, RecallRow } from '../types';
-import { Ib, Ico, KindBadge, None, Sec, Stats, busyBtn, confirmList, histOf, review, safe, showSource, turnTag, withCheckpoint, type StOpen } from './parts';
+import { Ib, Ico, KindBadge, None, Sec, Stats, busyBtn, confirmList, histOf, persistMsgs, review, safe, showSource, turnTag, withCheckpoint, type StOpen } from './parts';
 import { revNow } from './parts';
 import { S, msgText } from '../../lib/core';
 import { Memory } from '../../lib/memory';
-import { toast } from '../../ui';
+import { confirmBox, toast } from '../../ui';
 import { tokens } from '../../lib/engine';
 import * as memMod from '../../lib/memory';
-import { t } from '../../i18n';
+import { t, fmtNum } from '../../i18n';
 import type { RecallTest } from '../engine/part6';
 import { hostOf } from '../engine/ties';
 import type { MemoryApi } from '../engine/api';
+import { backfill, recordNow } from './Tools';
+import { openRewindDialog } from './RewindModal';
 
 // 장부 절 이름(엔진의 영어 이름) → 화면 이름 키
-const SEC_KEY: Record<string, string> = { Canon: 'canon', Cast: 'cast', Bonds: 'bonds', 'Notable Items': 'items', 'Turning Points': 'turningPoints', 'Story So Far': 'storySoFar', Pledges: 'pledges', 'Recent Turns': 'recentTurns', 'Recalled Moments': 'recalled', 'Hidden Knowledge': 'hidden', 'No Longer Secret': 'outSecrets', 'Source Excerpts': 'sources', 'Scene Now': 'sceneNow', 'Status Board': 'status', Direction: 'direction', 'People in the Scene Now': 'peopleNow', 'Promises with a Date': 'promises', 'How They Address Each Other': 'address', 'Recalled Scene': 'sceneCard', 'On Their Minds': 'minds', 'Where the Story Is Heading': 'plans', 'Back After a Long Absence': 'returning', 'Between Them Now': 'between', 'Keep Consistent with the Record': 'driftNotes' };
+const SEC_KEY: Record<string, string> = { Canon: 'canon', Cast: 'cast', Bonds: 'bonds', 'Notable Items': 'items', 'Turning Points': 'turningPoints', 'Story So Far': 'storySoFar', Pledges: 'pledges', 'Recent Turns': 'recentTurns', 'Recalled Moments': 'recalled', 'Hidden Knowledge': 'hidden', 'No Longer Secret': 'outSecrets', 'Source Excerpts': 'sources', 'Scene Now': 'sceneNow', 'Status Board': 'status', Direction: 'direction', 'People in the Scene Now': 'peopleNow', 'Promises with a Date': 'promises', 'How They Address Each Other': 'address', 'Recalled Scene': 'sceneCard', 'On Their Minds': 'minds', 'Quiet Misreadings': 'misbeliefs', 'Where the Story Is Heading': 'plans', 'Back After a Long Absence': 'returning', 'Between Them Now': 'between', 'Keep Consistent with the Record': 'driftNotes' };
+const SEC_GROUP: Record<string, 'summary' | 'world' | 'recall' | 'scene'> = {
+  'Story So Far': 'summary', 'Recent Turns': 'summary', 'Recalled Chapter': 'summary',
+  Canon: 'world', Cast: 'world', Bonds: 'world', 'Notable Items': 'world', 'Turning Points': 'world', Pledges: 'world', Broken: 'world', 'Where the Story Is Heading': 'world',
+  'Recalled Moments': 'recall', 'Hidden Knowledge': 'recall', 'Original Lines': 'recall', 'Recalled Scene': 'recall', 'On Their Minds': 'recall', 'Quiet Misreadings': 'recall', 'Source Excerpts': 'recall',
+  'Scene Now': 'scene', 'People in the Scene Now': 'scene', 'Between Them Now': 'scene', 'Status Board': 'scene', 'Promises with a Date': 'scene', 'How They Address Each Other': 'scene', Voices: 'scene', 'Back After a Long Absence': 'scene', 'Keep Consistent with the Record': 'scene', Direction: 'scene',
+};
 export const secName = (n: string) => SEC_KEY[n] ? t('memoria.overview.sec.' + SEC_KEY[n]) : n;
 const PLEDGE_ST: Record<string, string> = { active: 'memoria.overview.pledge.active', resolved: 'memoria.overview.pledge.resolved', dormant: 'memoria.overview.pledge.dormant' };
 /** 사서가 제안한 정정 한 건을 사람이 읽는 글로 */
@@ -49,10 +57,17 @@ export function Overview({ st }: { st: StOpen }) {
   const M = Memory, cfg = M.cfg(), { chat, mem, msgs } = st, hist = histOf(msgs);
   const { p, auto } = packets(st, hist);
   const once = M.overridden(chat.id), pin = mem.packetPin?.text, lastReal = M.last(chat.id), budget = cfg.tokenBudget;
-  // 미리보기 글 — 다시 그려도 치던 글 · 커서가 남는다. 초안 · 장부가 바뀌었을 때만 새 값으로
+  // 미리보기 글 — 다시 그려도 치던 글 · 커서가 남는다. 초안 · 장부가 바뀌었을 때만 새 값으로 (렌더 중 setState 금지)
   const init = st.draft ?? p?.text ?? '';
-  const [text, setText] = useState(init), [seen, setSeen] = useState(init);
-  if (seen !== init) { setSeen(init); setText(init); }
+  const [text, setText] = useState(init);
+  useEffect(() => { setText(init); }, [init]);
+  const [undoCpId, setUndoCpId] = useState<string>('');
+  const simple = cfg.uiMode !== 'dev';
+  const branch = M.detectBranchMismatch ? M.detectBranchMismatch(mem, msgs) : null;
+  const failedN = mem.turns.filter(x => x.failed).length;
+  const unrecN = M.unrecordedCount ? M.unrecordedCount(chat, mem, msgs) : 0;
+  const attnN = failedN + unrecN;
+  const hiddenN = msgs.filter(m => m.hidden).length;
   const taRef = useRef<HTMLTextAreaElement>(null), qRef = useRef<HTMLInputElement>(null), eqRef = useRef<HTMLInputElement>(null), askRef = useRef<HTMLButtonElement>(null), sendRef = useRef<HTMLButtonElement>(null), logRef = useRef<HTMLDivElement>(null);
   const [ans, setAns] = useState<string>(st.answer || '');
   // 회상 시험: 이 말을 보내면 무엇이 떠오르는지 (모델을 부르지 않고, 회상 학습 · 쉬어가기에 남지 않는다)
@@ -143,15 +158,91 @@ export function Overview({ st }: { st: StOpen }) {
     st.draw();
   });
   const btnEl = (label: string, ic: string, cls: string, ref: RefObject<HTMLButtonElement | null>, fn: () => void): ReactNode => <button type="button" ref={ref} className={`btn ${cls}`.trim()} onClick={fn}><Icon name={ic} /><span>{label}</span></button>;
-  return <div className="mm-view"><Stats st={st} />
+  // 5색 누적 토큰 바 (요약 · 세계 · 회상 · 장면 · 안내 + 남은 예산)
+  const gTok = { summary: 0, world: 0, recall: 0, scene: 0, guide: 0 };
+  if (d) {
+    for (const s of d.sections) gTok[SEC_GROUP[s.name] || 'world'] += s.tokens;
+    const sum4 = gTok.summary + gTok.world + gTok.recall + gTok.scene;
+    gTok.guide = Math.max(0, tk - sum4);
+  } else gTok.guide = tk;
+  const barBase = Math.max(budget, tk, 1);
+  const fiveBar = <div className="mm-5bar-wrap">
+    <div className="mm-5bar" aria-label={t('memoria.overview.fiveBar.aria')}>
+      {(['summary', 'world', 'recall', 'scene', 'guide'] as const).map(k => gTok[k] > 0 ? <i key={k} className={`g-${k}`} style={{ width: `${(gTok[k] / barBase) * 100}%` }} title={`${t('memoria.overview.fiveBar.' + k)}: ${fmtNum(gTok[k])}`} /> : null)}
+    </div>
+    <div className="mm-5leg">
+      {(['summary', 'world', 'recall', 'scene', 'guide'] as const).map(k => gTok[k] > 0 ? <span key={k}><i className={`g-${k}`} />{t('memoria.overview.fiveBar.' + k)} <b>{fmtNum(gTok[k])}</b></span> : null)}
+      {tk < budget ? <span className="mm-5rem">{t('memoria.overview.fiveBar.left', { n: fmtNum(budget - tk) })}</span> : null}
+    </div>
+  </div>;
+  // 분기 불일치 배너 · 되감기 직후 1클릭 되돌리기 배너
+  const undoRewind = async () => {
+    if (!undoCpId || M.busy()) return;
+    const data = await M.checkpointData(chat.id, undoCpId); if (!data) return;
+    st.mem = await M.replace(chat.id, data); await M.save(st.mem); M.override(chat.id, null); st.draft = null;
+    setUndoCpId(''); toast(t('memoria.rewind.undone'), 'ok'); st.draw();
+  };
+  const branchBanner = branch ? <div className="mm-branch-bar">
+    <div className="mm-branch-top">
+      <Ico name="warn" size={16} />
+      <div><b>{t('memoria.branch.title', { n: branch.pastTurns })}</b><small>{t('memoria.branch.desc')}</small></div>
+      <div className="mm-branch-btns">
+        <Btn label={t('memoria.branch.apply')} ic="refresh" cls="primary" onClick={e => void busyBtn(e.currentTarget, async () => {
+          const res = await M.executeRewindAfter!(chat, mem, msgs, branch.cutMesId);
+          if (res.unhid) await persistMsgs(chat, msgs);
+          st.draft = null; M.override(chat.id, null);
+          if (res.cpId) setUndoCpId(res.cpId);
+          toast(t('memoria.rewind.done', { n: fmtNum(res.cutTurns) }), 'ok'); st.draw();
+        })} />
+        <Btn label={t('memoria.branch.dismiss')} cls="ghost" onClick={async () => { mem.branchDismiss = branch.sig; await M.save(mem); st.draw(); }} />
+      </div>
+    </div>
+    <div className="mm-3bar">
+      {branch.plan.stayPct > 0 ? <i className="k-stay" style={{ width: `${branch.plan.stayPct}%` }} /> : null}
+      {branch.plan.reopenPct > 0 ? <i className="k-reopen" style={{ width: `${branch.plan.reopenPct}%` }} /> : null}
+      {branch.plan.cutPct > 0 ? <i className="k-cut" style={{ width: `${branch.plan.cutPct}%` }} /> : null}
+    </div>
+  </div> : undoCpId ? <div className="mm-banner">
+    <Ico name="refresh" /><span>{t('memoria.rewind.undoHint')}</span>
+    <button type="button" className="mm-link" onClick={() => void undoRewind()}>{t('memoria.rewind.undoBtn')}</button>
+    <button type="button" className="mm-link" onClick={() => setUndoCpId('')}>{t('common.close')}</button>
+  </div> : null;
+  // 입문자 모드 빠른 작업 카드 4개
+  const quickCards = simple ? <div className="mm-qgrid">
+    <button type="button" className="mm-qcard" onClick={e => void busyBtn(e.currentTarget, async () => { await recordNow(chat); await st.reload(); })}>
+      <span className="mm-qicon"><Ico name="feather" size={17} /></span><b>{t('memoria.quick.record')}</b><small>{t('memoria.quick.recordDesc')}</small>
+    </button>
+    <button type="button" className="mm-qcard" onClick={e => void busyBtn(e.currentTarget, async () => {
+      const made = await (M as unknown as MemoryApi).summarize(chat, mem, { flush: true, msgs });
+      await M.save(mem); toast(made ? t('memoria.quick.sumDone', { n: made }) : t('memoria.quick.sumNone'), made ? 'ok' : ''); st.draw();
+    })}>
+      <span className="mm-qicon"><Ico name="book" size={17} /></span><b>{t('memoria.quick.summarize')}</b><small>{t('memoria.quick.summarizeDesc')}</small>
+    </button>
+    <button type="button" className={`mm-qcard${attnN ? ' attn' : ''}`} onClick={async () => { await backfill(chat); await st.reload(); }}>
+      {attnN ? <em className="mm-qbadge">{attnN}</em> : null}
+      <span className="mm-qicon"><Ico name="play" size={17} /></span><b>{t('memoria.quick.index')}</b><small>{attnN ? t('memoria.quick.indexAttn', { n: attnN }) : t('memoria.quick.indexDesc')}</small>
+    </button>
+    <button type="button" className="mm-qcard" onClick={() => openRewindDialog(st, undefined, cpId => { if (cpId) setUndoCpId(cpId); })}>
+      <span className="mm-qicon"><Ico name="refresh" size={17} /></span><b>{t('memoria.quick.rewind')}</b><small>{t('memoria.quick.rewindDesc')}</small>
+    </button>
+    {hiddenN > 0 ? <button type="button" className="mm-qcard mm-qwide" onClick={async () => {
+      if (!(await confirmBox(t('memoria.tools.unhide.ask', { count: hiddenN }), t('memoria.tools.unhide.ok')))) return;
+      for (const m of msgs) { m.hidden = false; delete m.memHidden; } await persistMsgs(chat, msgs); toast(t('memoria.tools.unhide.done'), 'ok'); st.draw();
+    }}><span className="mm-qicon"><Ico name="eye" size={15} /></span><span><b>{t('memoria.quick.unhide', { n: hiddenN })}</b> — {t('memoria.quick.unhideDesc')}</span></button> : null}
+  </div> : null;
+
+  return <div className="mm-view">{branchBanner}<Stats st={st} />{quickCards}
     <Sec title={t('memoria.overview.preview.title')} desc={t('memoria.overview.preview.desc')} tools={tools}>
       {banner}<div className="mm-budget"><span className="mm-tok">{text.trim() ? mark + t('memoria.overview.tokBudget', { tokens: tk.toLocaleString(), budget: budget.toLocaleString() }) : ''}</span><div className={`mm-meter big${tk > budget ? ' over' : ''}`}><i style={{ width: Math.min(100, tk / budget * 100) + '%' }} /></div>{trim ? <small>{trim}</small> : null}{split}</div>
-      <textarea ref={taRef} className="inp mm-preview" rows={12} spellCheck={false} value={text} placeholder={t('memoria.overview.preview.ph')} onChange={e => setText(e.target.value)} />
+      {fiveBar}
+      {simple ? <details className="mm-details"><summary>{t('memoria.overview.preview.fold')}</summary>
+        <textarea ref={taRef} className="inp mm-preview" rows={10} spellCheck={false} value={text} placeholder={t('memoria.overview.preview.ph')} onChange={e => setText(e.target.value)} />
+      </details> : <textarea ref={taRef} className="inp mm-preview" rows={12} spellCheck={false} value={text} placeholder={t('memoria.overview.preview.ph')} onChange={e => setText(e.target.value)} />}
       {lastReal ? <small className="hint">{t('memoria.overview.lastReal', { tokens: lastReal.tokens.toLocaleString(), extra: lastReal.fixed ? (lastReal.fixed === 'pin' ? t('memoria.overview.lastPinned') : t('memoria.overview.lastOnce')) : t('memoria.overview.lastRecall', { n: lastReal.picked.length }) })}</small> : null}
       <details className="mm-details" open={!!st.openDiag} onToggle={e => { st.openDiag = e.currentTarget.open; }}><summary>{t('memoria.overview.diagSummary')}</summary>{diag}</details>
     </Sec>
     {direction}
-    <Sec title={t('memoria.overview.probe.title')} desc={t('memoria.overview.probe.desc')}>
+    {!simple ? <Sec title={t('memoria.overview.probe.title')} desc={t('memoria.overview.probe.desc')}>
       <div className="row"><input ref={pRef} className="inp" placeholder={t('memoria.overview.probe.ph')} onKeyDown={enter(runProbe)} /><Btn label={t('memoria.overview.probe.btn')} ic="search" cls="ghost" onClick={runProbe} /></div>
       {probe ? <div className="mm-rows mm-probe">
         {probe.rows.map(r => <div className="mm-row" key={r.id}><span className="mm-row-text">{r.hidden ? <em className="mm-tag">{t('memoria.overview.sec.hidden')}</em> : null}{r.summary}<small>{` — ${r.reason || t('memoria.engine.why.score')}${r.score ? ` (${r.score.toFixed(2)})` : ''}`}</small></span></div>)}
@@ -159,7 +250,7 @@ export function Overview({ st }: { st: StOpen }) {
         {probe.cards.map((c, i) => <pre className="mm-pre" key={`c${i}`}>{c}</pre>)}
         {probe.transcript.map((c, i) => <pre className="mm-pre" key={`t${i}`}>{c}</pre>)}
         {!probe.rows.length && !probe.chapter && !probe.cards.length && !probe.transcript.length ? <None text={t('memoria.overview.probe.none')} /> : null}</div> : null}
-    </Sec>
+    </Sec> : null}
     <Sec title={t('memoria.overview.ask.title')} desc={<span>{t('memoria.overview.ask.descBefore')}<code>/memoria-ask</code>{t('memoria.overview.ask.descAfter')}</span>}>
       <div className="row"><input ref={qRef} className="inp" placeholder={t('memoria.overview.ask.ph')} defaultValue={st.question || ''} onChange={e => { st.question = e.target.value; }} onKeyDown={enter(() => void ask(askRef.current))} />{btnEl(t('memoria.overview.ask.btn'), 'search', 'primary', askRef, () => void ask(askRef.current))}</div>
       <div className="mm-answer" hidden={!ans}>{ans}</div>

@@ -43,31 +43,41 @@ export function MvuSettings() {
       <Field label={t('mvu.set.white')} hint={t('mvu.set.whiteHint')}><input className="inp" defaultValue={c.white} spellCheck={false} onChange={e => set({ white: e.target.value })} /></Field>
       <Field label={t('mvu.set.black')} hint={t('mvu.set.blackHint')}><input className="inp" defaultValue={c.black} spellCheck={false} onChange={e => set({ black: e.target.value })} /></Field>
     </> : null}
-    <Check label={t('mvu.set.notifyErr')} on={c.notifyErr} onChange={v => set({ notifyErr: v })} />
-    <Check label={t('mvu.set.notifyInit')} on={c.notifyInit} onChange={v => set({ notifyInit: v })} />
+    <div className="col" style={{ gap: 8 }}>
+      <Check label={t('mvu.set.notifyErr')} on={c.notifyErr} onChange={v => set({ notifyErr: v })} />
+      <Check label={t('mvu.set.notifyInit')} on={c.notifyInit} onChange={v => set({ notifyInit: v })} />
+    </div>
     <details className="api-doc"><summary>{t('mvu.set.cleanupSec')}</summary>
-      <Check label={t('mvu.set.cleanup')} hint={t('mvu.set.cleanupHint')} on={c.cleanup} onChange={v => set({ cleanup: v })} />
-      <div className="row wrap">
-        <Field label={t('mvu.set.keepRecent')}><input className="inp" type="number" min={1} defaultValue={c.keepRecent} onChange={e => set({ keepRecent: num(e.target.value, 1, 10000) })} /></Field>
-        <Field label={t('mvu.set.snapEvery')} hint={t('mvu.set.snapEveryHint')}><input className="inp" type="number" min={1} defaultValue={c.snapEvery} onChange={e => set({ snapEvery: num(e.target.value, 1, 10000) })} /></Field>
-        <Field label={t('mvu.set.restoreRecent')} hint={t('mvu.set.restoreRecentHint')}><input className="inp" type="number" min={1} defaultValue={c.restoreRecent} onChange={e => set({ restoreRecent: num(e.target.value, 1, 10000) })} /></Field>
+      <div className="col" style={{ gap: 8 }}>
+        <Check label={t('mvu.set.cleanup')} hint={t('mvu.set.cleanupHint')} on={c.cleanup} onChange={v => set({ cleanup: v })} />
+        <div className="row wrap">
+          <Field label={t('mvu.set.keepRecent')}><input className="inp" type="number" min={1} defaultValue={c.keepRecent} onChange={e => set({ keepRecent: num(e.target.value, 1, 10000) })} /></Field>
+          <Field label={t('mvu.set.snapEvery')} hint={t('mvu.set.snapEveryHint')}><input className="inp" type="number" min={1} defaultValue={c.snapEvery} onChange={e => set({ snapEvery: num(e.target.value, 1, 10000) })} /></Field>
+          <Field label={t('mvu.set.restoreRecent')} hint={t('mvu.set.restoreRecentHint')}><input className="inp" type="number" min={1} defaultValue={c.restoreRecent} onChange={e => set({ restoreRecent: num(e.target.value, 1, 10000) })} /></Field>
+        </div>
       </div>
     </details>
     <details className="api-doc"><summary>{t('mvu.set.more')}</summary>
-      <Check label={t('mvu.set.toChat')} hint={t('mvu.set.toChatHint')} on={c.toChat} onChange={v => set({ toChat: v })} />
-      <Check label={t('mvu.set.sendas')} hint={t('mvu.set.sendasHint')} on={c.sendas} onChange={v => set({ sendas: v })} />
-      <Check label={t('mvu.set.legacy')} hint={t('mvu.set.legacyHint')} on={c.legacy} onChange={v => set({ legacy: v })} />
+      <div className="col" style={{ gap: 8 }}>
+        <Check label={t('mvu.set.toChat')} hint={t('mvu.set.toChatHint')} on={c.toChat} onChange={v => set({ toChat: v })} />
+        <Check label={t('mvu.set.sendas')} hint={t('mvu.set.sendasHint')} on={c.sendas} onChange={v => set({ sendas: v })} />
+        <Check label={t('mvu.set.legacy')} hint={t('mvu.set.legacyHint')} on={c.legacy} onChange={v => set({ legacy: v })} />
+      </div>
     </details>
   </div>;
 }
 
 const short = (s: string, n = 6000) => s.length > n ? s.slice(0, n) + '\n…' : s;
 /** 장면 패널: 지금 변수 · 카드가 정한 설정 · 손으로 하는 일 */
-export function MvuPanel({ chat }: { chat: Chat; msgs: Msg[] }) {
-  useEvents('mvu:updated', 'mvu:changed');
+export function MvuPanel({ chat, msgs }: { chat: Chat; msgs: Msg[] }) {
+  useEvents('mvu:updated', 'mvu:changed', 'tr:toggled');
   const [busy, setBusy] = useState(false);
+  const [showRaw, setShowRaw] = useState(false);
   if (!A.usesMvu(chat)) return <p className="hint">{t('mvu.panel.none')}</p>;
-  const E = A.eff(chat), d = A.latestData(chat), card = E.card;
+  const E = A.eff(chat), dRaw = A.latestData(chat), card = E.card;
+  const lastTr = [...(msgs || [])].reverse().find(m => { const s = m.swipes?.[m.sw]; return s?.showTr && s?.thDataTr?.data; });
+  const trData = lastTr ? (lastTr.swipes[lastTr.sw].thDataTr?.data as typeof dRaw) : null;
+  const d = !showRaw && trData ? trData : dRaw;
   const cardBits = [card.mode && t('mvu.panel.cardMode', { mode: t(card.mode === 'extra' ? 'mvu.set.modeExtra' : 'mvu.set.modeInline') }), card.auto !== undefined && t(card.auto ? 'mvu.panel.cardAutoOn' : 'mvu.panel.cardAutoOff'), card.toChat !== undefined && t('mvu.set.toChat'), (card.white || card.black) && t('mvu.panel.cardFilter')].filter(Boolean);
   const go = (fn: () => Promise<unknown>) => async () => { if (busy || cur.busy) return; setBusy(true); try { await fn(); } catch (e) { toast(String((e as Error)?.message || e), 'err'); } finally { setBusy(false); } };
   const repair = async () => {
@@ -81,6 +91,7 @@ export function MvuPanel({ chat }: { chat: Chat; msgs: Msg[] }) {
   return <div className="col mvu-panel">
     <small className="hint">{E.mode === 'extra' ? t('mvu.panel.modeExtra') : t('mvu.panel.modeInline')}</small>
     {cardBits.length ? <small className="hint">{t('mvu.panel.card', { what: cardBits.join(' · ') })}</small> : null}
+    {trData ? <div className="row wrap"><Btn label={showRaw ? t('chat.msgMenu.showTr') : t('chat.msgMenu.original')} ic="lang" cls="ghost" onClick={() => setShowRaw(v => !v)} /></div> : null}
     {d ? <pre className="mvu-vars" style={{ maxHeight: 320, overflow: 'auto', whiteSpace: 'pre-wrap', fontSize: '0.85em' }}>{short(formatVar(d, 'stat_data') || '{}')}</pre> : <p className="hint">{t('mvu.panel.empty')}</p>}
     <div className="row wrap">
       <Btn label={t('mvu.panel.redo')} ic="refresh" cls="ghost" title={t('mvu.panel.redoHint')} onClick={go(Run.reprocessLast)} />

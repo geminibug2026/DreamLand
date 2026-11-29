@@ -16,6 +16,6 @@ function LorePage({ arg }: { arg?: unknown }) {
     trail={(b, redraw) => <LoreSwitch b={b} after={redraw} />}
     paged={{ id: 'lore', text: b => b.name + ' ' + (b.description || ''), placeholder: t('lore.page.search') }}
     empty={t('lore.page.empty')}
-    actions={[{ ic: 'sliders', title: t('lore.global.title'), onclick: () => loreSettingsDialog() }, { ic: 'import', title: t('lore.page.import'), onclick: draw => void importDialog('.json', draw) }]}
+    actions={[{ ic: 'layers', title: t('loreSets.title'), onclick: draw => void import('../lore/Sets').then(m => m.openLoreSets(null, draw)) }, { ic: 'sliders', title: t('lore.global.title'), onclick: () => loreSettingsDialog() }, { ic: 'import', title: t('lore.page.import'), onclick: draw => void importDialog('.json', draw) }]}
     editor={(b, api) => <LoreEditor b={b} api={editorApi(api, 'lore')} />} />;
 }

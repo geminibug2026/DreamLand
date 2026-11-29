@@ -122,7 +122,7 @@ function SettingsPage() {
     <div className="card" data-gd="data"><h3 className="form-sec">{t('settings.data.section')}</h3><p className="hint">{t('settings.data.hint')}</p>
       <div className="row wrap">
         <Btn label={t('settings.data.export')} ic="import" onClick={async () => download(`dreamland-backup-${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify(await S.exportAll()))} />
-        <Btn label={t('settings.data.exportLight')} ic="note" cls="ghost" title={t('settings.data.exportLightHint')} onClick={async () => download(`dreamland-backup-text-${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify(await S.exportAll({ assets: false })))} />
+        <Btn label={t('settings.data.exportLight')} ic="note" title={t('settings.data.exportLightHint')} onClick={async () => download(`dreamland-backup-text-${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify(await S.exportAll({ assets: false })))} />
         <Btn label={t('settings.data.restore')} ic="upload" onClick={async () => { const [f] = await pickFiles({ accept: '.json' }); if (!f) return; try { await S.importAll(JSON.parse(await f.text()), false); toast(t('settings.data.restored'), 'ok'); await Promise.race([getMirror()?.flush().catch(() => { }), new Promise(r => setTimeout(r, 15000))]); setTimeout(() => location.reload(), 300); } catch (e) { toast(errMsg(e), 'err'); } }} />
         <Btn label={t('settings.data.wipe')} ic="trash" cls="danger" onClick={async () => { if (!(await confirmBox(t('settings.data.wipeConfirm'), t('settings.data.wipeOk'), true))) return; for (const c of S.conns) await Secrets.del(c.id).catch(() => { }); for (const s of STORES) await DB.clear(s as Parameters<typeof DB.clear>[0]); location.reload(); }} />
       </div></div>

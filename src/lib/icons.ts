@@ -21,6 +21,8 @@ export const I: Record<string, string> = {
   // 읽어 주기 · 전화: 멈춤 · 앞뒤 문장 · 글자 크기 · 소리 결
   pause: 'M8 5v14M16 5v14', skipBack: 'M6 5v14M19 5l-9 7 9 7z', skipFwd: 'M18 5v14M5 5l9 7-9 7z', textSize: 'M3 19l5-13 5 13M5 14h6M14 19l3.5-8 3.5 8M15.3 16h4.4', wave: 'M3 12h2M7 8v8M11 5v14M15 9v6M19 11v2',
   device: 'M8 2.5h8a2 2 0 0 1 2 2v15a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2v-15a2 2 0 0 1 2-2zM10.5 5h3M11 18.5h2',
+  warn: 'M12 3l10 18H2zM12 10v5M12 18v.5', shuffle: 'M3 7h4l10 10h4M3 17h4l3-3M14 10l3-3h4M18 4l3 3-3 3M18 14l3 3-3 3',
+  layers: 'M12 3l9 5-9 5-9-5zM3 13l9 5 9-5M3 17l9 5 9-5', place: 'M12 21s7-6 7-11a7 7 0 0 0-14 0c0 5 7 11 7 11zM12 12a2 2 0 1 0 0-4 2 2 0 0 0 0 4z',
 };
 export const icon = (name: string, size = 18) => { const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('width', String(size)); s.setAttribute('height', String(size)); s.classList.add('ic'); s.innerHTML = `<path d="${I[name] || I.sparkle}" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>`; return s; };
 export const btn = (label?: string | null, { ic, cls = '', onclick, title, type }: { ic?: string; cls?: string; onclick?: (e: MouseEvent) => unknown; title?: string; type?: string } = {}) => h<HTMLButtonElement>(`button.btn${cls ? '.' + cls.split(' ').join('.') : ''}`, { onclick, title: title || (label ? null : ''), type: type || 'button' }, ic && icon(ic), label && h('span', label));

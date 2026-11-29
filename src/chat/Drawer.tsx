@@ -66,7 +66,8 @@ function Body({ c }: { c: Room }) {
       <div className="members">{chars.map(ch => <div key={ch.id} className={'member' + (muted(ch) ? ' muted' : '')}><Avatar o={ch} cls="xs" /><span>{ch.name}</span>
         {chars.length > 1 && <IconBtn ic={muted(ch) ? 'eyeoff' : 'eye'} title={t('chat.drawer.mute')} onClick={() => { const mu = new Set(c.muted || []); if (!mu.delete(ch.id)) mu.add(ch.id); c.muted = [...mu]; saveChat(); drawDrawer(); }} />}
         {chars.length > 1 && <IconBtn ic="x" title={t('chat.drawer.removeChar')} onClick={async () => { c.charIds = c.charIds.filter(i => i !== ch.id); await S.save('chats', c, true); drawMain(); drawDrawer(); drawSide(); }} />}</div>)}</div>
-      <div className="row"><Btn label={t('chat.drawer.invite')} ic="plus" cls="ghost" onClick={e => menu(e.currentTarget, S.chars.filter(x => !c.charIds.includes(x.id)).map(x => ({ label: x.name, onclick: async () => { c.charIds.push(x.id); await S.save('chats', c, true); drawMain(); drawDrawer(); drawSide(); } })))} /></div>
+      <div className="row wrap"><Btn label={t('chat.drawer.invite')} ic="plus" cls="ghost" onClick={e => menu(e.currentTarget, S.chars.filter(x => !c.charIds.includes(x.id)).map(x => ({ label: x.name, onclick: async () => { c.charIds.push(x.id); await S.save('chats', c, true); drawMain(); drawDrawer(); drawSide(); } })))} />
+        {chars.some(ch => Array.isArray((ch as { fieldAlts?: unknown[] }).fieldAlts) && (ch as { fieldAlts?: unknown[] }).fieldAlts!.length > 0) ? <Btn label={t('cardExtras.altSwitchBtn')} ic="shuffle" cls="ghost" onClick={() => void import('../editors/CardExtras').then(m => m.openFieldAltPicker(c, () => drawDrawer()))} /> : null}</div>
       {chars.length > 1 && <Sel label={t('chat.drawer.order')} value={c.groupOrder || ''} opts={[['natural', t('chat.drawer.orderNatural')], ['list', t('chat.drawer.orderList')], ['pooled', t('chat.drawer.orderPooled')], ['smart', t('threads.order.smart')], ['manual', t('chat.drawer.orderManual')]]} onChange={v => { c.groupOrder = v; saveChat(); drawDrawer(); }} />}
       {chars.length > 1 && c.mode !== 'talk' && c.groupOrder !== 'manual' && <>
         <label className="check"><input type="checkbox" defaultChecked={!!c.groupAuto?.on} onChange={e => { c.groupAuto = { delay: 5, max: 5, ...c.groupAuto, on: e.target.checked }; saveChat(); drawDrawer(); }} /><i /><span>{t('chat.drawer.groupAuto')}</span></label>
@@ -97,15 +98,19 @@ function Body({ c }: { c: Room }) {
     <Sec g="story" title={t('chat.drawer.loreSec')} ic="book" open={false}>
       <LoreLinker holder={c} save={saveChat} fixed={() => S.lore.filter(b => globals.has(b.id) || charBooks.has(b.id)).map(b => [b, globals.has(b.id) ? t('chat.drawer.loreGlobal') : t('chat.drawer.loreChar')])} />
       {hits.length ? <div className="hits"><small className="hint">{t('chat.drawer.loreHits', { count: hits.length })}</small>{hits.map((e, i) => <span className="chip static" key={i}>{e.name || e.keys?.[0] || e.book}</span>)}</div> : null}
-      <Btn label={t('awake.open')} ic="eye" cls="ghost" onClick={() => emit('lore:awake', c)} />
+      <div className="row wrap">
+        <Btn label={t('loreSets.title')} ic="layers" cls="ghost" onClick={() => void import('../lore/Sets').then(m => m.openLoreSets(c, () => drawDrawer()))} />
+        <Btn label={t('awake.open')} ic="eye" cls="ghost" onClick={() => emit('lore:awake', c)} />
+      </div>
     </Sec>
     <Sec g="story" title={t('chat.drawer.varsSec')} ic="code" open={false}>
       <textarea className="inp" rows={3} placeholder={t('chat.drawer.varsPh')} defaultValue={Object.entries(c.vars || {}).filter(([, v]) => !v || typeof v !== 'object').map(([k, v]) => `${k}=${v}`).join('\n')} onChange={e => { const keep = Object.fromEntries(Object.entries(c.vars || {}).filter(([, v]) => v && typeof v === 'object')); c.vars = { ...keep, ...Object.fromEntries(e.target.value.split('\n').map(l => l.split('=')).filter(p => p[0].trim()).map(p => [p[0].trim(), p.slice(1).join('=')])) }; saveChat(); }} />
       <small className="hint">{t('chat.drawer.varsHint')}</small>
     </Sec>
-    <Sec g="look" title={t('chat.drawer.bgSec')} ic="image" open={false}><div className="row">
+    <Sec g="look" title={t('chat.drawer.bgSec')} ic="image" open={false}><div className="row wrap">
       <Btn label={t('chat.drawer.pickImage')} ic="upload" cls="ghost" onClick={async () => { const [f] = await pickFiles({ accept: 'image/*' }); if (!f) return; c.bg = await shrinkImage(await readDataURL(f), 1920, 'image/jpeg', 0.85); await S.save('chats', c, true); drawMain(); }} />
       <Btn label={t('extras.bg.open')} ic="shelf" cls="ghost" onClick={() => emit('xt:bgshelf', c)} />
+      <Btn label={t('locPins.title')} ic="place" cls="ghost" onClick={() => void import('../extras/LocPins').then(m => m.openLocPins(c, () => drawMain()))} />
       {c.bg && <Btn label={t('chat.drawer.clear')} cls="ghost" onClick={async () => { c.bg = ''; await S.save('chats', c, true); drawMain(); }} />}</div></Sec>
     {X.panels.map((p, i) => { try { if (groupOf(p) !== tab) return null; return <Sec key={i} g={tab} title={p.title || ''} ic={p.icon || 'sparkle'} open={!!p.open}><Dom node={p.render(c, cur.msgs)} /></Sec>; } catch (e) { console.warn('[확장 패널]', p.owner, e); return null; } })}
     <Btn label={t('chat.drawer.inspect')} ic="search" cls="ghost wide" onClick={inspector} />
