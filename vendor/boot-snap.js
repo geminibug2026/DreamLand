@@ -15,10 +15,16 @@
     // 숨길 때 아주 옅게(완전히 숨기면 브라우저가 그림을 칠해 두지 않아, 보이는 순간 그림 자리가 한두 장면 비었다) — 다 되면 몇 장면 뒤에 드러낸다
     o.style.opacity = '0.01';
     var wait = 1, shown = false, show = function () { if (--wait !== 0 || shown) return; shown = true; var n = 0, f = function () { if (++n < 4) requestAnimationFrame(f); else o.style.opacity = ''; }; requestAnimationFrame(f); };
-    var have = {}, ls = document.querySelectorAll('link[rel="stylesheet"]');
-    for (var i = 0; i < ls.length; i++) have[ls[i].href] = 1;
+    var have = {}, bundled = {}, ls = document.querySelectorAll('link[rel="stylesheet"]');
+    for (var i = 0; i < ls.length; i++) {
+      have[ls[i].href] = 1;
+      var bd = ls[i].getAttribute('data-bundled');
+      if (bd) bd.split(/\s+/).forEach(function (n) { if (n) bundled[n] = 1; });
+    }
     if (S.css && S.css.length) for (var j = 0; j < S.css.length; j++) {
-      var c = S.css[j]; if (!c || !c.h || have[c.h] || !/^https?:\/\//.test(c.h)) continue; have[c.h] = 1;
+      var c = S.css[j]; if (!c || !c.h || have[c.h] || !/^https?:\/\//.test(c.h)) continue;
+      var cm = /\/css\/([^/?#]+)(?:\?|$)/.exec(c.h); if (cm && bundled[cm[1]]) continue;
+      have[c.h] = 1;
       var l = document.createElement('link'); l.rel = 'stylesheet'; l.href = c.h;
       if (c.d) for (var k in c.d) l.setAttribute('data-' + k.replace(/[A-Z]/g, function (m) { return '-' + m.toLowerCase(); }), c.d[k]);
       wait++; l.onload = l.onerror = show; document.head.appendChild(l);

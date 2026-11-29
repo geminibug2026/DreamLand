@@ -1,1 +1,0 @@
-export{t as shelf}from"./shelf-DLeMacB1.js";

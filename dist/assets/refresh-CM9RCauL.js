@@ -1,1 +1,0 @@
-import{Ox as e,vb as t,xb as n}from"./boot-CWAYnu6e.js";var r=e=>e instanceof Error?e.message:String(e),i=()=>{n.page===`home`?e(`chars`,null):t()};export{i as n,r as t};

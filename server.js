@@ -828,6 +828,7 @@ const server = http.createServer(async (req, res) => {
     const file = path.resolve(ROOT, '.' + rel);
     const inData = (() => { const r = path.relative(DATA_DIR, file); return !r.startsWith('..') && !path.isAbsolute(r); })();
     if (!file.startsWith(ROOT + path.sep) || inData || path.basename(file).toLowerCase() === 'server.js' || /^data([\\/]|$)/i.test(path.relative(ROOT, file)) || /(^|[\\/])\./.test(path.relative(ROOT, file)) || /\.(bat|cmd|sh|md)$/i.test(file)) return send(res, 403, 'forbidden', 'text/plain');
+    if (rel === '/css/_boot.css') return await sendBootCss(req, res, url.searchParams.get('v'));
     if (!(await exists(file)) || (await isDir(file))) return send(res, 404, 'not found', 'text/plain');
     if (file === path.join(ROOT, 'dist', 'index.html')) await sendIndex(req, res, file);
     else await sendStatic(req, res, file, url.searchParams.get('v'));
@@ -954,6 +955,8 @@ async function stxApi(req, res, url) {
 // 빌드된 dist/assets/ 의 파일은 이름에 내용의 지문이 들어 있어 바뀌지 않는다: 오래 들고 있게 한다.
 // 나머지(index.html · css · 그림)는 매번 바뀌었는지만 묻고(ETag) 그대로면 304 로 끝낸다. 글자 파일은 gzip 으로 줄여 보낸다 (줄인 것은 기억해 둔다).
 const gzMemo = new Map();
+// 같은 기기(Termux localhost 등 127.0.0.1 / ::1) 접속은 루프백 대역폭이 매우 커서 gzip 압축 · 해제가 오히려 첫 로딩 CPU 병목이 된다 — LAN 원격 접속에서만 압축한다
+const isLoopback = req => { const ip = req.socket?.remoteAddress || ''; return ip === '127.0.0.1' || ip === '::1' || ip === '::ffff:127.0.0.1'; };
 // css/ · vendor/ 파일의 판 번호(내용 지문). 앱 첫 문서(index.html)를 보낼 때 그 파일 주소 뒤에 ?v=판번호 를 붙이고,
 // 그 번호가 지금 파일 내용과 같으면 브라우저가 오래 들고 있게 한다 — 새로 고칠 때마다 CSS 수십 개를 "바뀌었나요" 하고 다시 묻지 않게.
 // 파일을 고치면 번호가 바뀌어 새 주소가 되니 바로 새것을 받는다
@@ -964,11 +967,60 @@ async function fileVer(file) {
   const v = require('crypto').createHash('sha1').update(await fsp.readFile(file)).digest('hex').slice(0, 10);
   verMemo.set(file, { mtime: st.mtimeMs, size: st.size, v }); return v;
 }
+// 첫 화면 렌더링을 막는 CSS 16개를 서버에서 한 파일(/css/_boot.css)로 합쳐 보낸다 — HTTP/1.1 6연결 제한의 직렬 왕복을 1번으로 줄인다
+const BOOT_CSS_RE = /^[ \t]*<link\s+rel="stylesheet"\s+href="(css\/[^"?#]+)"([^>]*)>[ \t]*\r?\n?/gm;
+let bootCssMemo = null;
+async function buildBootCss(refs, vers) {
+  const key = refs.map(r => `${r}:${vers.get(r) || ''}`).join('|');
+  if (bootCssMemo && bootCssMemo.key === key) return bootCssMemo;
+  const parts = await Promise.all(refs.map(async r => {
+    const f = path.join(ROOT, r), [st, raw] = await Promise.all([fsp.stat(f).catch(() => null), fsp.readFile(f, 'utf8').catch(() => '')]);
+    return { r, raw, mtime: st ? st.mtimeMs : 0 };
+  }));
+  const buf = Buffer.from(parts.map(p => `/* ${p.r} */\n${p.raw}`).join('\n'));
+  const ver = require('crypto').createHash('sha1').update(buf).digest('hex').slice(0, 10);
+  const newest = parts.reduce((m, p) => Math.max(m, p.mtime), 0);
+  bootCssMemo = { key, ver, etag: `W/"bcss-${ver}"`, buf, gz: null, newest, names: refs.map(r => r.slice(4)) };
+  return bootCssMemo;
+}
+async function getBootCss() {
+  const idx = path.join(ROOT, 'dist', 'index.html');
+  const html = await fsp.readFile(idx, 'utf8').catch(() => '');
+  const refs = [...html.matchAll(BOOT_CSS_RE)].map(m => m[1]);
+  if (!refs.length) return null;
+  const vers = new Map(await Promise.all(refs.map(async r => [r, await fileVer(path.join(ROOT, r))])));
+  return buildBootCss(refs, vers);
+}
+async function sendBootCss(req, res, ver) {
+  const b = await getBootCss();
+  if (!b) return send(res, 404, 'not found', 'text/plain');
+  const settled = Date.now() - b.newest > 30000;
+  const head = { 'Content-Type': MIME['.css'], 'Cache-Control': ver && ver === b.ver && settled ? 'public, max-age=31536000, immutable' : 'no-cache', ETag: b.etag, Vary: 'Accept-Encoding', ...SEC_HEADERS };
+  if (req.headers['if-none-match'] === b.etag) { res.writeHead(304, head); return res.end(); }
+  let body = b.buf;
+  if (!isLoopback(req) && body.length > 1024 && /\bgzip\b/.test(String(req.headers['accept-encoding'] || ''))) {
+    if (!b.gz) b.gz = await new Promise((ok, no) => zlib.gzip(body, { level: 1 }, (e, out) => e ? no(e) : ok(out)));
+    body = b.gz; head['Content-Encoding'] = 'gzip';
+  }
+  head['Content-Length'] = body.length;
+  res.writeHead(200, head);
+  res.end(req.method === 'HEAD' ? undefined : body);
+}
 async function sendIndex(req, res, file) {
   let html = await fsp.readFile(file, 'utf8');
+  const bootLinks = [...html.matchAll(BOOT_CSS_RE)], bootRefs = bootLinks.map(m => m[1]), hasSb = bootLinks.some(m => /data-sb=/.test(m[2]));
   const refs = [...new Set([...html.matchAll(/\s(?:href|src)="((?:css|vendor)\/[^"?#]+)"/g)].map(m => m[1]))];
   const cssDir = path.join(ROOT, 'css'), names = (await fsp.readdir(cssDir).catch(() => [])).filter(f => f.endsWith('.css'));
   const vers = new Map(await Promise.all([...new Set([...refs, ...names.map(f => 'css/' + f)])].map(async r => [r, await fileVer(path.join(ROOT, r))])));
+  if (bootRefs.length > 1) {
+    const b = await buildBootCss(bootRefs, vers);
+    let inserted = false;
+    html = html.replace(BOOT_CSS_RE, () => {
+      if (inserted) return '';
+      inserted = true;
+      return `<link rel="stylesheet" href="css/_boot.css?v=${b.ver}" data-bundled="${b.names.join(' ')}"${hasSb ? ' data-sb="1"' : ''}>\n`;
+    });
+  }
   html = html.replace(/(\s(?:href|src)=")((?:css|vendor)\/[^"?#]+)(")/g, (m, a, r, z) => vers.get(r) ? `${a}${r}?v=${vers.get(r)}${z}` : m);
   // 앱이 나중에 붙이는 CSS(기능마다 따로)도 같은 번호로 부르게 알려 준다 (src/addons/parts.tsx 의 cssHref)
   const list = names.filter(f => vers.get('css/' + f)).map(f => `${f}:${vers.get('css/' + f)}`).join(',');
@@ -990,7 +1042,7 @@ async function sendStatic(req, res, file, ver) {
   if (req.headers['if-none-match'] === etag) { res.writeHead(304, head); return res.end(); }
   let body = await fsp.readFile(file);
   if (body.length !== st.size) { head['Cache-Control'] = 'no-store'; delete head.ETag; }   // 읽는 사이에 바뀌었다 (쓰는 중): 들고 있지 않게
-  if (/^(text\/|application\/(json|javascript)|image\/svg)/.test(type) && body.length > 1024 && body.length < 16 * 1024 * 1024 && /\bgzip\b/.test(String(req.headers['accept-encoding'] || ''))) {
+  if (!isLoopback(req) && /^(text\/|application\/(json|javascript)|image\/svg)/.test(type) && body.length > 1024 && body.length < 16 * 1024 * 1024 && /\bgzip\b/.test(String(req.headers['accept-encoding'] || ''))) {
     const memo = gzMemo.get(file);
     if (memo && memo.etag === etag) body = memo.gz;
     else { const gz = await new Promise((ok, no) => zlib.gzip(body, { level: 1 }, (e, b) => e ? no(e) : ok(b))); if (body.length === st.size) gzMemo.set(file, { etag, gz }); body = gz; }
@@ -1028,8 +1080,9 @@ server.listen(PORT, HOST, () => {
   if (LAN) console.log(`  접속 키  →  ${LAN_KEY}   (다른 기기에서 처음 열 때 한 번 입력)`);
   if (LAN) for (const list of Object.values(os.networkInterfaces())) for (const n of list || []) if (n.family === 'IPv4' && !n.internal) console.log(`  같은 공유기의 기기에서  →  http://${n.address}:${PORT}`);
   console.log('  (이 창을 닫으면 서버가 종료됩니다)\n');
-  // 첫 요청 때 CSS · vendor 파일 수십 개를 한꺼번에 읽느라 늦어지지 않게 판 번호를 미리 재어 둔다
-  fsp.readdir(path.join(ROOT, 'css')).then(ns => Promise.all(ns.filter(f => f.endsWith('.css')).map(f => fileVer(path.join(ROOT, 'css', f))))).catch(() => { });
+  // 첫 요청 때 CSS · vendor 파일 수십 개를 한꺼번에 읽느라 늦어지지 않게 판 번호와 묶음 CSS 를 미리 준비해 둔다
+  fsp.readdir(path.join(ROOT, 'css')).then(ns => Promise.all(ns.filter(f => f.endsWith('.css')).map(f => fileVer(path.join(ROOT, 'css', f))))).then(() => getBootCss()).catch(() => { });
+  Promise.all(['boot-guard.js', 'boot-look.js', 'boot-snap.js'].map(f => fileVer(path.join(ROOT, 'vendor', f)))).catch(() => { });
   staleBuild().then(w => { if (w) console.log(w); }, () => { });
   if (process.argv.includes('--open')) {
     const cmd = process.platform === 'win32' ? `start "" "${u}"` : process.platform === 'darwin' ? `open "${u}"` : process.platform === 'android' ? `termux-open-url "${u}"` : `xdg-open "${u}"`;

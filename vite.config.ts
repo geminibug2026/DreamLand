@@ -10,7 +10,8 @@ import { dirname, join, relative, resolve } from 'node:path';
 // 메시지 화면 틀(vendor/frame.html)의 판 번호: 틀 주소에 붙여 브라우저가 오래 들고 있게 한다 (틀이 바뀌면 번호도 바뀐다)
 const frameV = createHash('sha1').update(readFileSync(new URL('./vendor/frame.html', import.meta.url))).digest('hex').slice(0, 10);
 
-// 켤 때 반드시 읽는 코드(시작 파일에서 정적 import 로 닿는 모듈 전부)는 한 파일로 묶는다 — 수십 개 조각으로 나뉘어 있으면 휴대폰에서 조각마다 받기 · 준비하는 데 시간이 든다.
+// 켤 때 반드시 읽는 코드(시작 파일에서 정적 import 로 닿는 모듈 전부)는 묶어 둔다 — 수십 개 조각으로 나뉘어 있으면 휴대폰에서 조각마다 받기 · 준비하는 데 시간이 든다.
+// node_modules(React 등)는 별도 vendor 묶음으로 분리해 git pull 뒤에도 브라우저 HTTP · V8 바이트코드 캐시가 깨지지 않게 한다.
 // 처음 열 때 받는 화면 · 기능(동적 import)은 지금처럼 따로 둔다
 type Ctx = { getModuleInfo(id: string): { importedIds: readonly string[]; isEntry: boolean } | null };
 const normId = (p: string) => p.split('\\').join('/');
@@ -42,5 +43,5 @@ export default defineConfig({
   base: '/dist/',
   define: { __FRAME_V__: JSON.stringify(frameV) },
   publicDir: false,
-  build: { outDir: 'dist', emptyOutDir: true, rollupOptions: { input: 'index.html', output: { codeSplitting: { groups: [{ name: bootGroup }] } } } },
+  build: { outDir: 'dist', emptyOutDir: true, rollupOptions: { input: 'index.html', output: { codeSplitting: { groups: [{ name: 'vendor', test: /[/\\]node_modules[/\\](react|react-dom|scheduler)[/\\]/, priority: 20 }, { name: bootGroup, priority: 10 }] } } } },
 });

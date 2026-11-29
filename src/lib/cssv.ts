@@ -4,5 +4,7 @@ const vers = new Map<string, string>();
 if (typeof document !== 'undefined') for (const p of (document.documentElement.dataset.cssv || '').split(',')) { const i = p.lastIndexOf(':'); if (i > 0) vers.set(p.slice(0, i), p.slice(i + 1)); }
 /** 'regex.css' → 'css/regex.css?v=…' */
 export const cssHref = (file: string) => `css/${file}${vers.has(file) ? '?v=' + vers.get(file) : ''}`;
-/** 이미 걸려 있는 그 파일의 link (판 번호가 붙어 있어도 찾는다) */
-export const cssLink = (file: string) => document.querySelector<HTMLLinkElement>(`link[rel="stylesheet"][href$="css/${file}"], link[rel="stylesheet"][href*="css/${file}?"]`);
+/** 이미 걸려 있는 그 파일의 link (판 번호가 붙어 있거나 _boot.css 에 묶여 있어도 찾는다) */
+export const cssLink = (file: string) =>
+  document.querySelector<HTMLLinkElement>(`link[rel="stylesheet"][href$="css/${file}"], link[rel="stylesheet"][href*="css/${file}?"]`)
+  || document.querySelector<HTMLLinkElement>(`link[rel="stylesheet"][data-bundled~="${file}"]`);
