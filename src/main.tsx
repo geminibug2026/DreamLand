@@ -12,7 +12,6 @@ import { setMirror } from './datafolder/instance';
 import { hydrateFromServer } from './datafolder/hydrate';
 import { toast } from './ui';
 import { Boundary } from './ui/Boundary';
-import { lazyWarm } from './lib/lazy';
 import { Rail, openPalette } from './Shell';
 import { t, initLang } from './i18n';
 
@@ -90,20 +89,17 @@ await start({
         }).catch(e => { console.error('[화면]', name, e); if (ticket === opening) toast(t('shell.pageLoadFail'), 'err'); });
       });
     }
-    // 켠 뒤 한가할 때 나머지 코드를 모두 미리 받아 둔다 — 아래 탭 화면 → 화면 안의 늦게 받는 부품 → 그 밖의 창 · 기능 차례로.
-    // 켤 때는 첫 화면에 필요한 것만 싣고(빠르게 뜨게), 탭 · 창을 처음 열 때는 이미 받아 둔 것이라 빈 칸 · 깜빡임 없이 바로 그린다.
-    // 누르는 중(0.6초 안)이면 잠깐 미룬다 (받는 동안 누른 것이 굼뜨지 않게)
+    // 켠 뒤 한가할 때 아래 고정 탭(프리셋 등)만 천천히 미리 받아 둔다 — 수백 개 창 · 무거운 도구(700KB 수식 파서 등)까지 켠 직후 한꺼번에 받아 폰이 드득거리지 않게
     const tabs = new Set(NAV.filter(n => n[3]).map(n => n[0]));
     const rest: (() => Promise<unknown>)[] = [...fetchPage].filter(([f]) => tabs.has(pageName(f))).map(([, load]) => load);
-    const idle = (f: () => void) => { const w = window as unknown as { requestIdleCallback?: (f: () => void, o?: { timeout: number }) => number }; if (w.requestIdleCallback) w.requestIdleCallback(f, { timeout: 400 }); else setTimeout(f, 30); };
+    const idle = (f: () => void) => { const w = window as unknown as { requestIdleCallback?: (f: () => void, o?: { timeout: number }) => number }; if (w.requestIdleCallback) w.requestIdleCallback(f, { timeout: 1500 }); else setTimeout(f, 120); };
     let touched = 0; addEventListener('pointerdown', () => { touched = performance.now(); }, { capture: true, passive: true });
-    let more = true;
     const warm = () => {
       const next = rest.shift();
-      if (!next) { if (lazyWarm.length) { rest.push(...lazyWarm.splice(0)); warm(); return; } if (more) { more = false; rest.push(...[...fetchPage].filter(([f]) => !tabs.has(pageName(f))).map(([, load]) => load), ...lazyWarm.splice(0)); void import('virtual:dl-warm').then(m => { rest.push(...m.default, ...lazyWarm.splice(0)); warm(); }, () => { }); } return; }
-      idle(() => { if (performance.now() - touched < 600) { rest.unshift(next); setTimeout(warm, 600); return; } next().catch(() => { }).finally(warm); });
+      if (!next) return;
+      idle(() => { if (performance.now() - touched < 900) { rest.unshift(next); setTimeout(warm, 900); return; } next().catch(() => { }).finally(() => setTimeout(warm, 350)); });
     };
-    setTimeout(warm, 900);
+    setTimeout(warm, 2000);
   },
 });
 // 서버 터미널에 이 브라우저가 붙었다고 한 줄 남긴다 (새 버전이 열렸는지 확인용)

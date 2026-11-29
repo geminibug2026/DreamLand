@@ -103,7 +103,7 @@ export function Dom({ node }: { node: Node | null | undefined }) {
 /** 화면에 처음 그린 뒤 한 단계씩 오른다 (0 → n). 단계마다 그 화면이 실제로 그려진 다음(rAF 뒤의 작업)에, 끊어 그릴 수 있게(transition) 올린다.
  *  화면 아래쪽(첫 화면 밖)을 다음 화면부터 붙여, 누른 뒤 첫 화면이 바로 뜨게 한다 (홈 · 프리셋) */
 export function useStages(n: number) {
-  const [k, setK] = useState(0);
+  const [k, setK] = useState(() => (typeof document !== 'undefined' && document.documentElement.classList.contains('dl-snapping') ? n : 0));
   useEffect(() => {
     if (k >= n) return; let tm = 0;
     const raf = requestAnimationFrame(() => { tm = window.setTimeout(() => startTransition(() => setK(x => Math.min(n, x + 1)))); });

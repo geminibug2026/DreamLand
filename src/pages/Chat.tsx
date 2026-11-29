@@ -18,6 +18,7 @@ import { S, emit, on } from '../lib/core';
 import { toast } from '../ui';
 import { Assets } from '../lib/assets';
 import { Illust } from '../lib/illust';
+import { warmThumbsFor } from '../lib/blobUrl';
 import { Memory } from '../lib/memlite';
 import { t } from '../i18n';
 
@@ -27,7 +28,7 @@ beforeGo.fn = (page, arg) => {
   const chat = S.get('chats', (typeof arg === 'string' && arg) || S.settings.lastChat); if (!chat) return null;
   const have = runs.get(chat.id)?.msgs || S.msgsCached(chat.id);
   if (have && chat.charIds.every(id => !S.get('chars', id) || !String(S.get('chars', id)!.avatar || '').startsWith('dlav:')) && Illust.tailIds(have).every(id => Illust.shown(id) || Illust.missing(id))) return null;
-  return Promise.all([S.msgsFast(chat.id).then(list => Illust.warm(Illust.tailIds(list))), S.holdAvatars(chat.charIds)]);   // 끝쪽 삽화도 먼저 꺼내 풀어 둔다
+  return Promise.all([S.msgsFast(chat.id).then(list => Illust.warm(Illust.tailIds(list))), S.holdAvatars(chat.charIds), warmThumbsFor(chat.charIds.map(id => S.get('chars', id)?.avatar))]);   // 끝쪽 삽화 · 머리 초상도 먼저 꺼내 풀어 둔다
 };
 
 // 오른쪽 서랍은 처음 열 때 코드를 받는다 (켤 때 싣지 않게). 한 번 열면 그 뒤로는 늘 그려 둔다 (닫혀도 안의 상태가 남게)

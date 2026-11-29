@@ -1776,15 +1776,18 @@ async function streamChatRaw(conn: Conn | null | undefined, Pin: Params, message
   if (num(P.maxTokens)) body[official ? 'max_completion_tokens' : 'max_tokens'] = +P.maxTokens + room;
   if (num(P.temperature)) body.temperature = +P.temperature;
   if (num(P.topP)) body.top_p = +P.topP;
-  if (num(P.freqPen)) body.frequency_penalty = +P.freqPen;
-  if (num(P.presPen)) body.presence_penalty = +P.presPen;
+  const penKey = `${conn.provider}|${model}`;
+  if (!noPenalty.has(penKey)) {
+    if (num(P.freqPen)) body.frequency_penalty = +P.freqPen;
+    if (num(P.presPen)) body.presence_penalty = +P.presPen;
+  }
   if (num(P.seed)) body.seed = +P.seed;
   if (P.stop?.length) body.stop = P.stop.slice(0, 4);
   if (def.samplers) { // 표준 밖의 샘플러는 받아 주는 곳에만 보낸다
     if (num(P.topK)) body.top_k = +P.topK;
     if (num(P.minP)) body.min_p = +P.minP;
     if (num(P.topA)) body.top_a = +P.topA;
-    if (num(P.repPen)) body.repetition_penalty = +P.repPen;
+    if (!noPenalty.has(penKey) && num(P.repPen)) body.repetition_penalty = +P.repPen;
     Object.assign(body, moreSamplers(P));
   }
   Object.assign(body, logitBiasOf(P));
@@ -1805,14 +1808,25 @@ async function streamChatRaw(conn: Conn | null | undefined, Pin: Params, message
   if (conn.provider === 'openrouter') { headers['X-Title'] = 'Dreamland'; headers['HTTP-Referer'] = location.origin; }
   const url = kind === 'azure' ? base.replace(/\/openai(\/v1)?$/, '') + '/openai/v1/chat/completions' : base + '/chat/completions';
   let res: Response;
-  try { res = await call(conn, url, { headers, body, signal }); }
-  catch (e) {
-    // 생각할 몫을 얹었더니 그 모델의 최대 출력보다 크다(400 등) · 잔액으로 감당할 수 없다(OpenRouter 402): 얹지 않은 원래 한도로 한 번 더
-    const mk = official ? 'max_completion_tokens' : 'max_tokens', st = (e as { status?: number }).status;
-    if (body.stream_options && [400, 422].includes(st as number) && /stream_options|include_usage/i.test(String((e as Error).message || ''))) { delete body.stream_options; res = await call(conn, url, { headers, body, signal }); }
-    else {
-      if (!room || !num(P.maxTokens) || body[mk] === +P.maxTokens || ![400, 402, 413, 422].includes(st as number) || !/max_(completion_)?tokens|max.?output|maximum|too (large|many|high)|exceed|limit|afford|fewer/i.test(String((e as Error).message || ''))) throw e;
-      body[mk] = +P.maxTokens; res = await call(conn, url, { headers, body, signal });
+  for (let tries = 0; ; tries++) {
+    try { res = await call(conn, url, { headers, body, signal }); break; }
+    catch (e) {
+      // 모델이 거절하는 선택 필드(패널티 · stream_options · 생각 몫을 얹은 max_tokens)는 빼고 다시 한 번 보낸다
+      const mk = official ? 'max_completion_tokens' : 'max_tokens', st = (e as { status?: number }).status, msg = String((e as Error).message || '');
+      if (tries < 3 && [400, 422].includes(st as number) && (body.frequency_penalty !== undefined || body.presence_penalty !== undefined || body.repetition_penalty !== undefined) && /penalty|frequency_penalty|presence_penalty|repetition_penalty/i.test(msg)) {
+        noPenalty.add(penKey);
+        delete body.frequency_penalty; delete body.presence_penalty; delete body.repetition_penalty;
+        continue;
+      }
+      if (tries < 3 && body.stream_options && [400, 422].includes(st as number) && /stream_options|include_usage/i.test(msg)) {
+        delete body.stream_options;
+        continue;
+      }
+      if (tries < 3 && room && num(P.maxTokens) && body[mk] !== +P.maxTokens && [400, 402, 413, 422].includes(st as number) && /max_(completion_)?tokens|max.?output|maximum|too (large|many|high)|exceed|limit|afford|fewer/i.test(msg)) {
+        body[mk] = +P.maxTokens;
+        continue;
+      }
+      throw e;
     }
   }
   if (!stream) {
@@ -1887,11 +1901,18 @@ function gemSchema(v: unknown): unknown {
   if (!v || typeof v !== 'object') return v;
   const o: Obj = {}; for (const [k, x] of Object.entries(v as Obj)) if (k !== '$schema' && k !== 'additionalProperties') o[k] = gemSchema(x); return o;
 }
-/** 생각을 적게 하라는 요청을 거절한 모델 (이번 실행 동안은 다시 보내지 않는다) */
+/** 생각을 적게 하라는 요청이나 패널티 설정을 거절한 모델 (이번 실행 동안은 다시 보내지 않는다) */
 const noLowThink = new Set<string>();
+const noPenalty = new Set<string>();
 export async function quickCall(system: string, user: string, { maxTokens = 1500, signal, conn, lowThink = false, temp }: { maxTokens?: number; signal?: AbortSignal; conn?: Conn | null; lowThink?: boolean; temp?: number } = {}): Promise<string> {
   const c = conn || S.conn(), key = `${c?.provider}|${c?.model}`, low = lowThink && !noLowThink.has(key);
-  const P: Params = { ...S.preset().params, stream: false, maxTokens, prefill: '', stop: [], ...(low ? { lowThink: true } : {}), ...(temp != null ? { temperature: temp } : {}) };
+  // 보조 호출(번역 · 장기기억 · 요약 등)은 본 대화 프리셋의 패널티 · 샘플러 · 로짓 바이어스를 물려받지 않는다 (예: 청사과 패널티가 번역용 Gemini 3.7 Flash 에 그대로 넘어가 'Penalty is not enabled for this model' 오류가 나던 문제 방지)
+  const baseP = S.preset().params || {};
+  const P: Params = {
+    stream: false, maxTokens, prefill: '', stop: [],
+    ...(temp != null ? { temperature: temp } : num(baseP.temperature) ? { temperature: baseP.temperature } : {}),
+    ...(low ? { lowThink: true } : baseP.effort ? { effort: baseP.effort } : {}),
+  };
   const msgs: PromptList = [{ role: 'system', content: system }, { role: 'user', content: user }];
   let r: StreamResult;
   try { r = await streamChat(c, P, msgs, { signal, label: 'helper' }); }

@@ -55,6 +55,7 @@ export function shownUrl(src?: string | null): string {
   if (fulls.size && (u = fullHit(avKey(src)))) return u;
   const b = dataToBlob(src); u = b ? URL.createObjectURL(b) : src;
   memo.set(src, u);
+  if (u.startsWith('blob:')) { const k = 'm:' + avKey(src); const im = new Image(); im.src = u; void (typeof im.decode === 'function' ? im.decode() : Promise.resolve()).then(() => holdDecoded(k, im), () => { }); }
   if (memo.size > 160) { const [k, v] = memo.entries().next().value as [string, string]; memo.delete(k); if (v.startsWith('blob:')) setTimeout(() => URL.revokeObjectURL(v), 60000); }
   return u;
 }
@@ -122,7 +123,7 @@ const keep = async (k: string, b: Blob, shown = true) => {
 // 최근에 화면에 걸었던 초상의 열쇠만 적어 두고(localStorage 'dl-thumbk' — 글자 몇 개), 켤 때 첫 화면을 그리기 전에 그 작은 그림들을
 // 저장소(dreamland-thumbs)에서 한꺼번에 꺼내 미리 풀어 둔다 (boot.ts 가 잠깐 기다린다) — 그림 자체는 저장 칸(localStorage)에 넣지 않는다.
 // 켤 때 덮어 보여 주는 지난번 화면(lib/bootsnap.ts)에 넣을 아주 작은 그림(글자)은 이번 실행 동안만 메모리에 만들어 둔다
-const RK = 'dl-thumbk', RMAX = 48, QPX = 224, QBYTES = 40000;
+const RK = 'dl-thumbk', RMAX = 64, QPX = 224, QBYTES = 40000;
 let recent: string[] | null = null, rSave = 0;
 const recentList = () => { if (recent) return recent; try { const v = JSON.parse(localStorage.getItem(RK) || '[]'); recent = Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string').slice(-RMAX) : []; } catch { recent = []; } return recent; };
 const recentWrite = () => { try { localStorage.setItem(RK, JSON.stringify(recentList())); } catch { /* 없어도 그만 */ } };
@@ -136,6 +137,29 @@ export const thumbsWarm: Promise<void> = (async () => {
   await Promise.all(got.map((b, i) => b && !thumbs.has(keys[i]) ? keep(keys[i], b, false) : null));
   notify();
 })().catch(() => { });
+/** 첫 화면 핵심 초상(홈 성도 가운데 · 위성 · 최근 대화 · 대화방 머리)을 그리기 전에 직접 꺼내 풀어 둔다 — 아래쪽 카드 50장에 밀려 dl-thumbk 에서 빠지거나, 120KB 미만 원본이 미디코드 상태로 깜빡이지 않게 */
+export async function warmThumbsFor(srcs: (string | null | undefined)[]): Promise<void> {
+  const seen = new Set<string>(), jobs: Promise<unknown>[] = [];
+  for (const src of srcs) {
+    if (!src) continue;
+    const p = isAvTok(src) ? tokParts(src) : null;
+    const k = p ? p.key + '@' + THUMB_PX : (src.startsWith('data:') ? keyOf(src) : '');
+    if (!k || seen.has(k)) continue; seen.add(k);
+    if (thumbs.has(k)) { touchDecoded(k); continue; }
+    if (!p && (src.length < THUMB_MIN || !src.startsWith('data:'))) {
+      const u = shownUrl(src);
+      if (u) jobs.push((async () => { try { const im = new Image(); im.src = u; await im.decode(); holdDecoded('m:' + avKey(src), im); } catch { /* 무시 */ } })());
+      continue;
+    }
+    jobs.push((async () => {
+      const hit = await tget(k);
+      if (hit) { if (!thumbs.has(k)) await keep(k, hit, false); return; }
+      if (p) await makeTok(k, p.id).catch(() => { });
+      else await make(k, src).catch(() => { });
+    })());
+  }
+  if (jobs.length) { await Promise.all(jobs); notify(); }
+}
 const quick = new Map<string, string>();
 const quickMap = () => quick;
 const blobKey = new Map<string, string>();   // blob 주소 → 그 그림의 열쇠

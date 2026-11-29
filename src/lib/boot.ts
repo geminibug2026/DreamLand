@@ -3,7 +3,7 @@
 // 기능은 src/features/*.tsx 가 shell.pages 안에서 등록한다
 import { watchBootSnap } from './bootsnap';
 import { wireNotify } from './notify';
-import { thumbsWarm } from './blobUrl';
+import { thumbsWarm, warmThumbsFor } from './blobUrl';
 import { S, h, on, Vault, Secrets, debounce, isNetFail, hasStoredSettings } from './core';
 import { PROVIDERS } from './engine';
 import { go, preloadPage, route } from './router';
@@ -72,10 +72,18 @@ export async function start(opts: Shell = {}) {
     const last = S.settings.lastPage, target = S.chars.length && last && !String(last).startsWith('ext-') ? last : 'home';
     // 열릴 첫 화면의 코드 · 기본 탭을 바로 미리 받기 시작한다
     preloadPage(target);
-    // 초상 · (대화 화면이면) 끝쪽 삽화를 미리 꺼내 풀어 둔다 — 홈 · 대화로 이동해도 초상이 빈 칸으로 깜빡이지 않게 항상 기다린다 (길어도 400ms)
-    const lastC = target === 'chat' ? S.get('chats', S.settings.lastChat) : undefined;
-    const illWarm = lastC ? S.msgsFast(lastC.id).then(async list => (await import('./illust')).Illust.warm((await import('./illust')).Illust.tailIds(list))).catch(() => { }) : Promise.resolve();
-    await Promise.race([Promise.all([thumbsWarm, illWarm]), new Promise(r => setTimeout(r, 400))]); pm('thumbs');
+    // 핵심 초상(현재 대화방 · 홈 성도 가운데 + 위성 · 최근 대화)과 (대화 화면이면) 끝쪽 삽화를 첫 화면을 그리기 전에 미리 꺼내 풀어 둔다
+    const lastC = S.get('chats', S.settings.lastChat) || [...S.chats].sort((a, b) => b.updatedAt - a.updatedAt)[0];
+    const lastUse = new Map<string, number>(); for (const c of S.chats) for (const id of c.charIds) { const v = lastUse.get(id); if (v === undefined || c.updatedAt > v) lastUse.set(id, c.updatedAt); }
+    const topChars = [...S.chars].sort((a, b) => (lastUse.get(b.id) || b.createdAt) - (lastUse.get(a.id) || a.createdAt)).slice(0, 6);
+    const topChats = [...S.chats].sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 8);
+    const priorityAvatars: (string | undefined)[] = [
+      ...(lastC?.charIds || []).map(id => S.get('chars', id)?.avatar),
+      ...topChars.map(c => c.avatar),
+      ...topChats.map(c => S.get('chars', c.charIds[0])?.avatar),
+    ];
+    const illWarm = target === 'chat' && lastC ? S.msgsFast(lastC.id).then(async list => (await import('./illust')).Illust.warm((await import('./illust')).Illust.tailIds(list))).catch(() => { }) : Promise.resolve();
+    await Promise.race([Promise.all([warmThumbsFor(priorityAvatars), thumbsWarm, illWarm]), new Promise(r => setTimeout(r, 600))]); pm('thumbs');
     go(target, target === 'chat' ? S.settings.lastChat : undefined); pm('go'); watchBootSnap(); wireNotify();
     // 키 보호: 서버가 있으면 키를 서버 파일로 옮기고 브라우저에는 꼬리표만 남긴다
     const baseOf = (c: { provider: string }) => (PROVIDERS as Record<string, { base?: string } | undefined>)[c.provider]?.base || '';

@@ -1,0 +1,1 @@
+export{n as openInsights}from"./insights-ClV4gmM0.js";

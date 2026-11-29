@@ -1,0 +1,1 @@
+export{vt as cfg,Tt as translate}from"./boot-CWAYnu6e.js";

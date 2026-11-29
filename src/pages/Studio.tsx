@@ -9,8 +9,9 @@ import { t } from '../i18n';
 
 const FallbackStudioTab = lazyComp(() => import('../studio/FallbackTabs').then(m => m.FallbackStudioTab));
 
-// 화면을 떠났다 돌아와도 남는 탭
-let tab = '번역';
+// 화면을 떠났다 돌아오거나 새로고침해도 마지막으로 보던 탭을 유지한다 (덮개와 같은 탭이 열리게)
+const TAB_KEY = 'dl-studio-tab';
+let tab = (() => { try { return localStorage.getItem(TAB_KEY) || '번역'; } catch { return '번역'; } })();
 const TAB_ORDER = ['번역', '장기기억', '삽화', '에셋', '보조 연결', '일정', '표정', '벡터 검색'];   // 자주 여는 장기기억은 번역 바로 뒤
 
 export const page = { name: 'studio', Component: Studio };
@@ -54,7 +55,7 @@ function Studio() {
     const p = panes.get(n);
     if (!p) panes.set(n, { n: 0, warm: false, ver: ver.current });
     else { if (again || p.ver !== ver.current) { p.n++; p.ver = ver.current; } p.warm = false; }
-    tab = n; re();
+    tab = n; try { localStorage.setItem(TAB_KEY, n); } catch { /* 무시 */ } re();
   };
 
   const views: Record<string, () => ReactNode> = {

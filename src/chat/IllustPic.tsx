@@ -10,5 +10,5 @@ export function IllustPic({ id, alt, onClick, imgRef, w, h }: { id: string; alt:
   const wait = !!src && src !== GONE && ready !== src && Illust.fresh(id);
   useEffect(() => { if (!wait) return; let on = true; const im = new Image(); im.src = src; void im.decode().catch(() => { }).finally(() => { if (on) setReady(src); }); return () => { on = false; }; }, [wait, src]);
   // 크기를 아는 그림은 풀리기 전에도 제 높이를 차지한다 (높이 0 이었다가 늘어나며 화면이 흔들리지 않게)
-  return src && src !== GONE && !wait ? <img ref={imgRef} src={src} alt={alt} decoding="async" onClick={onClick} className={ready === src ? 'ill-in' : undefined} style={known ? { aspectRatio: `${w} / ${h}`, objectFit: 'cover' } : undefined} /> : <span className={'ill-wait' + (src === GONE ? ' gone' : '')} style={{ aspectRatio: `${w} / ${h}` }} role="img" aria-label={alt} />;
+  return src && src !== GONE && !wait ? <img ref={imgRef} src={src} alt={alt} decoding="sync" onClick={onClick} className={ready === src ? 'ill-in' : undefined} style={known ? { aspectRatio: `${w} / ${h}`, objectFit: 'cover' } : undefined} /> : <span className={'ill-wait' + (src === GONE ? ' gone' : '')} style={{ aspectRatio: `${w} / ${h}` }} role="img" aria-label={alt} />;
 }
