@@ -2,7 +2,7 @@
 // 다음에 켤 때 vendor/boot-snap.js 가 앱 코드보다 먼저 그 모양을 덮어 보여 준다. 진짜 화면이 다 그려지면 걷어 낸다 (같은 모양이라 바뀌는 게 보이지 않는다).
 // 보이는 칸 근처만 남긴다 (긴 대화 · 목록도 작게). 그림(blob:) · 상태창(iframe) 같은 건 자리만 둔다.
 import { route } from './router';
-import { quickOfBlob } from './blobUrl';
+import { QUICK_PX, dbRefOfBlob, quickBigOfBlob, quickOfBlob } from './blobUrl';
 
 const KEEP_ID = new Set(['app', 'rail', 'page']), BAND = 240, MAX = 1_200_000;   // 화면에 보이는 삽화 두세 장(덮개용 사본)이 들어갈 만큼
 type Css = { h: string; d?: Record<string, string> };
@@ -43,7 +43,8 @@ function snap(): { html: string; ready: { sel: string; n: number; pic?: number }
     d.className = (el.getAttribute('class') || '') + ' dl-snap-hole'; d.style.cssText = `display:block;width:${Math.round(r?.width || 0)}px;height:${Math.round(r?.height || 0)}px`; el.replaceWith(d);
   }
   for (const img of clone.querySelectorAll('img')) {
-    const s = img.getAttribute('src') || '', q = s.startsWith('blob:') ? quickOfBlob(s) : undefined;
+    const s = img.getAttribute('src') || '', q = s.startsWith('blob:') ? quickOfBlob(s) : undefined, ref = s.startsWith('blob:') ? dbRefOfBlob(s) : undefined;
+    if (ref) img.setAttribute('data-snap-db', ref);   // 켤 때 저장소에서 같은 그림(선명한 것)을 꺼내 건다 — 작은 사본은 꺼내지 못할 때만
     if (q) { img.setAttribute('src', q); img.removeAttribute('srcset'); continue; }   // 초상: 적어 둔 작은 그림으로 (lib/blobUrl.ts)
     if (s.startsWith('blob:') || (s.startsWith('data:') && s.length > 60000)) {
       const r = back.get(img)?.getBoundingClientRect(); img.removeAttribute('src'); img.removeAttribute('srcset'); img.setAttribute('data-snap-img', '');
@@ -51,8 +52,17 @@ function snap(): { html: string; ready: { sel: string; n: number; pic?: number }
     }
   }
   // 배경으로 건 초상(blob): 적어 둔 작은 그림이 있으면 그것으로, 없으면 뺀다 (다시 켜면 그 주소는 없다)
+  // 칸이 작은 사본(QUICK_PX)보다 크면(홈 가운데 초상 등) 큰 사본으로 — 큰 사본도 없으면 덮개가 저장소에서 같은 그림을 꺼내 건다(data-snap-db).
+  // 작은 사본을 늘려 흐리게 덮었다가 진짜 화면의 선명한 그림으로 바뀌며 깜빡이지 않게
+  const dpr = devicePixelRatio || 1;
   for (const el of clone.querySelectorAll<HTMLElement>('[style*="blob:"]')) {
-    const st = (el.getAttribute('style') || '').replace(/url\((["']?)(blob:[^"')]+)\1\)/g, (_m, _q, u: string) => { const d = quickOfBlob(u); return d ? `url("${d}")` : 'none'; });
+    const r = back.get(el)?.getBoundingClientRect(), big = !!r && Math.max(r.width, r.height) * dpr > QUICK_PX * 1.15;
+    let needDb = false;
+    const st = (el.getAttribute('style') || '').replace(/url\((["']?)(blob:[^"')]+)\1\)/g, (_m, _q, u: string) => {
+      const d = big ? quickBigOfBlob(u) : quickOfBlob(u), ref = dbRefOfBlob(u);
+      if (ref && !d) { el.setAttribute('data-snap-db', ref); needDb = true; }
+      return d ? `url("${d}")` : needDb ? 'none' : (big && quickOfBlob(u) ? `url("${quickOfBlob(u)}")` : 'none');
+    });
     if (/blob:/.test(st)) el.removeAttribute('style'); else el.setAttribute('style', st);
   }
   // 같은 이름(id)이 둘이 되지 않게: 앱 틀(#app · #rail · #page) 말고는 뗀다 (확장 · 앱이 id 로 찾는 것이 덮개를 잡지 않게)
@@ -67,7 +77,7 @@ function snap(): { html: string; ready: { sel: string; n: number; pic?: number }
   // 진짜 화면이 다 그려졌다고 볼 때: 대화는 메시지가 하나라도 뜨면, 다른 화면은 보이던 요소의 절반 넘게 생기면
   const ready: { sel: string; n: number; pic?: number } = page === 'chat' && clone.querySelector('.msgs > article.msg') ? { sel: '.msgs > article.msg', n: 1 } : { sel: '#page *', n: Math.max(1, Math.round(clone.querySelectorAll('#page *').length * 0.5)) };
   // 덮개에 초상이 있으면, 진짜 화면에도 그만큼 초상이 걸린 뒤에 바꿔 끼운다 (바꾸는 순간 초상이 빈 칸으로 보이지 않게)
-  const pics = clone.querySelectorAll('#page [style*="data:image"], #page img[src^="data:image"]').length; if (pics) ready.pic = pics;
+  const pics = clone.querySelectorAll('#page [style*="data:image"], #page img[src^="data:image"], #page [data-snap-db]:not([style*="data:image"]):not([src^="data:image"])').length; if (pics) ready.pic = pics;
   // 나중에 붙은 기능 css(삽화 · 장기기억 등)도 적어 둔다 — 켤 때 덮개보다 먼저 붙여서 덮개가 지금 모양 그대로 보이게 (vendor/boot-snap.js)
   const css: Css[] = [];
   for (const l of document.head.querySelectorAll<HTMLLinkElement>('link[rel="stylesheet"]')) {

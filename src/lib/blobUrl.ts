@@ -139,6 +139,12 @@ export const thumbsWarm: Promise<void> = (async () => {
 const quick = new Map<string, string>();
 const quickMap = () => quick;
 const blobKey = new Map<string, string>();   // blob 주소 → 그 그림의 열쇠
+// blob 주소 → 그 그림이 브라우저 저장소 어디에 있나 ('t:' 작은 초상 · 'p:' 삽화 사본). 켤 때 덮개(vendor/boot-snap.js)가 저장소에서 같은 그림을 꺼내
+// 진짜 화면과 똑같은 선명한 그림으로 보여 준다 — 작은 사본(흐린 것)을 보였다가 진짜 그림으로 바뀌며 깜빡이지 않게
+const dbRefs = new Map<string, string>();
+export const snapDbRef = (u: string, ref: string) => { dbRefs.set(u, ref); };
+/** 덮개에 적을 저장소 열쇠 (없으면 undefined) */
+export const dbRefOfBlob = (u: string) => { const k = blobKey.get(u); return k ? 't:' + k : dbRefs.get(u); };
 /** 그림의 아주 작은 사본(webp 그림 글자). 초상 일꾼이 화면 밖에서 만든다 — 일꾼을 못 쓰면 여기서 (켠 뒤 한동안 끊기던 것) */
 async function tinyOf(b: Blob, px: number, q: number): Promise<string | null> {
   const r = await avJob({ tiny: b, px, q });
@@ -153,7 +159,16 @@ async function tinyOf(b: Blob, px: number, q: number): Promise<string | null> {
 async function quickPut(k: string, b: Blob) {
   const m = quickMap(); if (m.has(k)) return;
   try { const url = await tinyOf(b, QPX, 0.75); if (url && url.length <= QBYTES) m.set(k, url); } catch { /* 못 만들면 덮개에 그 초상만 빠진다 */ }
+  // 큰 칸(홈 가운데 성도 초상 등)용: 진짜 화면이 거는 작은 그림과 같은 크기(THUMB_PX)의 사본. 224 사본을 크게 늘려 덮었다가
+  // 진짜 화면의 선명한 그림으로 바뀌면 흐린 것 → 선명한 것으로 깜빡여 보였다. 너무 크면 화질을 낮춰 한 번 더 (그래도 크면 덮개가 저장소에서 꺼낸다)
+  if (quickBig.has(k)) return;
+  try { for (const q of [0.8, 0.6]) { const url = await tinyOf(b, THUMB_PX, q); if (url && url.length <= QBIG) { quickBig.set(k, url); break; } } } catch { /* 덮개가 저장소에서 꺼낸다 */ }
 }
+const quickBig = new Map<string, string>(), QBIG = 150000;
+/** 큰 칸용 사본 (THUMB_PX — 없으면 undefined) */
+export const quickBigOfBlob = (u: string) => { const k = blobKey.get(u); return k ? quickBig.get(k) : undefined; };
+/** 작은 사본이 덮을 수 있는 칸 크기 (화소) — 이보다 큰 칸은 큰 사본이나 저장소의 그림으로 */
+export const QUICK_PX = QPX;
 /** blob 그림 주소의 아주 작은 사본 (켤 때 덮개용 — 없으면 undefined) */
 export const quickOfBlob = (u: string) => { const k = blobKey.get(u); return (k ? quickMap().get(k) : undefined) || byUrl.get(u); };
 // 초상이 아닌 그림(삽화 등)도 덮개에 넣을 작은 사본을 한가할 때 만들어 둔다 (이번 실행 동안만, 최근 12장).

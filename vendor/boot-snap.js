@@ -24,14 +24,48 @@
       wait++; l.onload = l.onerror = show; document.head.appendChild(l);
     }
     document.body.insertBefore(o, app.nextSibling);
-    var im = o.querySelectorAll('img[src]');
+    // 삽화 · 초상: 떠날 때 걸려 있던 그림 그대로(브라우저 저장소의 사본 — 진짜 화면이 거는 것과 같은 그림)를 꺼내 건다.
+    // 작은 사본(흐린 것)으로 덮었다가 진짜 화면의 선명한 그림으로 바뀌거나, 삽화 자리가 빈 채로 보였다가 뒤늦게 뜨지 않게. 꺼내지 못하면 작은 사본(있으면)
+    var urls = [], dbs = { p: ['dreamland-pics', 'pic'], t: ['dreamland-thumbs', 't'] }, want = { p: [], t: [] };
+    var db = o.querySelectorAll('[data-snap-db]');
+    for (var d = 0; d < db.length; d++) { var ref = db[d].getAttribute('data-snap-db') || '', kind = ref.charAt(0); if (want[kind] && ref.charAt(1) === ':') want[kind].push([db[d], ref.slice(2)]); }
+    var paint = function (el, b) {
+      var u = URL.createObjectURL(b); urls.push(u);
+      var g = el.tagName === 'IMG' ? el : new Image();
+      if (el.tagName === 'IMG') { el.removeAttribute('srcset'); el.src = u; el.removeAttribute('data-snap-img'); } else g.src = u;
+      var put = function () { if (el.tagName !== 'IMG') el.style.backgroundImage = 'url("' + u + '")'; show(); };
+      if (g.decode) g.decode().then(put, put); else put();
+    };
+    var fromDb = function (kind) {
+      var list = want[kind]; if (!list.length) return; wait += list.length;
+      var miss = function (it) { var el = it[0]; if (el.tagName === 'IMG' && el.getAttribute('src') && el.decode) el.decode().then(show, show); else show(); };
+      var fail = function () { for (var i = 0; i < list.length; i++) miss(list[i]); };
+      try {
+        var r = indexedDB.open(dbs[kind][0]);
+        r.onupgradeneeded = function () { try { r.transaction.abort(); } catch (e) { } };   // 없는 저장소: 만들지 않는다
+        r.onerror = r.onblocked = fail;
+        r.onsuccess = function () {
+          var x = r.result;
+          try {
+            var st = x.transaction(dbs[kind][1], 'readonly').objectStore(dbs[kind][1]);
+            list.forEach(function (it) { var q = st.get(it[1]); q.onsuccess = function () { var b = q.result; if (b && b.size) paint(it[0], b); else miss(it); }; q.onerror = function () { miss(it); }; });
+          } catch (e) { fail(); }
+          setTimeout(function () { try { x.close(); } catch (e) { } }, 0);
+        };
+      } catch (e) { fail(); }
+    };
+    fromDb('p'); fromDb('t');
+    var im = o.querySelectorAll('img[src]:not([data-snap-db])');
     for (var q = 0; q < im.length; q++) { im[q].setAttribute('decoding', 'sync'); if (im[q].decode) { wait++; im[q].decode().then(show, show); } }   // 칠할 때 그림을 미루지 말고 함께 (빈 자리로 한 장면 보였다가 채워지지 않게)
-    setTimeout(function () { if (wait > 0) { wait = 1; show(); } }, 300);
+    var dbi = o.querySelectorAll('img[data-snap-db]'); for (var q2 = 0; q2 < dbi.length; q2++) dbi[q2].setAttribute('decoding', 'sync');
+    // 저장소에서 그림을 꺼내는 중이면 조금 더 (길어도 0.7초) — 먼저 드러내면 흐린 작은 사본 · 빈 삽화 자리가 보였다가 바뀐다
+    setTimeout(function () { if (wait > 0) { wait = 1; show(); } }, want.p.length + want.t.length ? 700 : 300);
     show();
     R.classList.add('dl-snapping');
     var gone = false, t0 = Date.now();
     var done = function () {
       if (gone) return; gone = true; R.classList.remove('dl-snapping'); if (o.parentNode) o.parentNode.removeChild(o); window.__dlSnap = null;
+      setTimeout(function () { for (var i = 0; i < urls.length; i++) URL.revokeObjectURL(urls[i]); }, 1000);
       removeEventListener('pointerdown', done, true); removeEventListener('keydown', done, true);
     };
     window.__dlSnap = { page: S.page, done: done };

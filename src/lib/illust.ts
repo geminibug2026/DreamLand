@@ -4,7 +4,7 @@ import { S, DB, uid, now, msgText, emit, on, bytesToDataURL, shrinkImage } from 
 import { quickCall, streamChat, splitThink, PROVIDERS } from './engine';
 import { unzip } from './assets';
 import { parseLoose } from '../memoria/loose';
-import { quickFor } from './blobUrl';
+import { quickFor, snapDbRef } from './blobUrl';
 import * as SB from '../scenebook/prompts';
 import { orientation, sizeFor, LOOKS, withLook, parsePlanText, looksLikeLinePlan, cameraIssue, cameraClashes, isCountTag, splitTags, tagKey, tidyTags, withoutConflicts, readingOrder, spelled } from '../scenebook/framing';
 import { compilePage, cutMode, pageFormat, pageRules, pageSize, placementOf, readPage, sceneLimit, type Page } from '../scenebook/comic';
@@ -319,7 +319,7 @@ async function keepNext() {
 }
 function show(id: string, b: Blob | null, data: string, save: boolean) {
   if (urls.has(id)) return;
-  if (b) { const u = URL.createObjectURL(b); urls.set(id, u); quickFor(u, b); if (save) keep(id, b); } else if (data) urls.set(id, data);
+  if (b) { const u = URL.createObjectURL(b); urls.set(id, u); quickFor(u, b); snapDbRef(u, 'p:' + id); if (save) keep(id, b); } else if (data) urls.set(id, data);
 }
 /** 지운 그림의 사본을 치운다: 앱을 연 뒤 한 번, 한가할 때 (열쇠만 읽으므로 가볍다) */
 let tidied = false;
