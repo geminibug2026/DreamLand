@@ -7,8 +7,7 @@ import { openModal, reactNode } from '../addons/parts';
 import { langLabel } from '../translate/lang';
 import { cfg, parseArgs, translate, translateMsg } from '../translate/logic';
 import { watchChat } from '../translate/chat';
-import { lazyComp } from '../lib/lazy';
-const TranslateStudio = lazyComp(() => import('../translate/Studio').then(m => m.TranslateStudio));   // 번역 설정 화면은 처음 열 때 받는다 (켤 때 싣지 않게)
+import { TranslateStudio } from '../translate/Studio';   // 기능 화면의 기본 첫 탭(번역, ~6KB): 누르자마자 기다림 없이 바로 그린다
 import { toast } from '../ui';
 import { S } from '../lib/core';
 import { X } from '../lib/hooks';
@@ -52,7 +51,7 @@ function setup() {
   watchChat();
 
   X.studio = X.studio.filter(t => t.owner !== 'translate');
-  X.studio.push({ owner: 'translate', title: '번역', preload: () => TranslateStudio.preload(), render: () => reactNode('translate-studio', 'div.trx', <TranslateStudio />) });
+  X.studio.push({ owner: 'translate', title: '번역', render: () => reactNode('translate-studio', 'div.trx', <TranslateStudio />) });
 }
 
 export const feature: FeatureDef = { name: 'translate', setup };

@@ -1,0 +1,1 @@
+import{Ax as e,Cb as t,bb as n}from"./boot-BYxBlstD.js";var r=e=>e instanceof Error?e.message:String(e),i=()=>{t.page===`home`?e(`chars`,null):n()};export{i as n,r as t};

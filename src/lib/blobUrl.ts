@@ -101,10 +101,17 @@ const ask = (k: string, tok: boolean, run: () => Promise<void>) => {
     tasks.set(k, { k, tok, at, seq: n, run: () => run().finally(end) }); pump();
   });
 };
-// 준비된 작은 그림: 미리 풀어 두고 건다 (바로 쓰는 그림에서 바꿔 끼울 때 한 번 빈 칸이 보이지 않게)
+// 준비된 작은 그림: 미리 풀어 두고 건다 (바로 쓰는 그림에서 바꿔 끼울 때 한 번 빈 칸이 보이지 않게).
+// 최근 48장의 Image 객체를 쥐고 있어, 탭(홈 ↔ 대화 ↔ 기능)을 오가며 DOM 이 내려갔다 올라와도 모바일 브라우저가 디코드 캐시를 버리지 않게 한다
+const decodedImgs = new Map<string, HTMLImageElement>(), DECODED_MAX = 48;
+const holdDecoded = (k: string, im: HTMLImageElement) => {
+  decodedImgs.delete(k); decodedImgs.set(k, im);
+  while (decodedImgs.size > DECODED_MAX) decodedImgs.delete(decodedImgs.keys().next().value as string);
+};
+const touchDecoded = (k: string) => { const im = decodedImgs.get(k); if (im) { decodedImgs.delete(k); decodedImgs.set(k, im); } };
 const keep = async (k: string, b: Blob, shown = true) => {
   const u = URL.createObjectURL(b); blobKey.set(u, k);
-  try { const im = new Image(); im.src = u; await im.decode(); } catch { /* 못 풀어도 건다 */ }
+  try { const im = new Image(); im.src = u; await im.decode(); holdDecoded(k, im); } catch { /* 못 풀어도 건다 */ }
   thumbs.set(k, u); state.delete(k);
   if (shown) noteRecent(k);
   setTimeout(() => void quickPut(k, b), shown ? 300 : 2500);   // 덮개용 아주 작은 그림 (미리 꺼낸 것은 한가할 때)
@@ -124,7 +131,7 @@ addEventListener('pagehide', () => { if (rSave) { clearTimeout(rSave); rSave = 0
 try { localStorage.removeItem('dl-thumbq'); } catch { /* 예전 판이 적어 둔 그림 글자 (이제 쓰지 않는다) */ }
 /** 켤 때: 최근 초상들을 미리 꺼내 풀어 둔다 (첫 화면이 기다릴 수 있게 Promise) */
 export const thumbsWarm: Promise<void> = (async () => {
-  const keys = recentList().slice(-24); if (!keys.length) return;
+  const keys = recentList().slice(-36); if (!keys.length) return;
   const got = await Promise.all(keys.map(k => thumbs.has(k) ? Promise.resolve(undefined) : tget(k)));
   await Promise.all(got.map((b, i) => b && !thumbs.has(keys[i]) ? keep(keys[i], b, false) : null));
   notify();
@@ -179,8 +186,10 @@ async function makeTok(k: string, id: string) {
 export function thumbUrl(src?: string | null): string {
   if (!src) return '';
   const p = isAvTok(src) ? tokParts(src) : null;
+  // 꼬리표(dlav:)와 data: 원본이 같은 그림 열쇠를 쓰므로 이미 만들어 둔 작은 그림이 있으면 먼저 돌려준다 (대화 Av.hold 전환 때 주소가 바뀌며 깜빡이지 않게)
+  const k = p ? p.key + '@' + THUMB_PX : (src.startsWith('data:') ? keyOf(src) : '');
+  if (k) { const t = thumbs.get(k); if (t) { touchDecoded(k); noteRecent(k); return t; } }
   if (!p && (src.length < THUMB_MIN || !src.startsWith('data:'))) return isAvTok(src) ? '' : shownUrl(src);
-  const k = p ? p.key + '@' + THUMB_PX : keyOf(src), t = thumbs.get(k); if (t) { noteRecent(k); return t; }
   const s = state.get(k);
   if (s === 'orig') return shownUrl(src);
   if (s === 'gone') return p ? fulls.get(p.key) || '' : '';

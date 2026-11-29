@@ -420,15 +420,8 @@ html.dl-app .modal-wrap { padding-top: max(20px, env(safe-area-inset-top, 0px));
 /* 어두운 바탕(게임 화면 · 홈 표지 · 사진 보기)에서는 포인트 색을 원래 밝기 그대로 글자에 쓴다 (밝은 테마의 진한 글자용 포인트 색은 어두운 바탕에서 안 보인다) */
 .gs, html.gs-on .modal-wrap:has(.gm) .modal, .hm-hero, .hm .hm-core, .hm-pt, .hm-im, .hm-hero .emb, .hm-im .emb, .hm-pt .emb, .dk-port, .dk-port .emb, .dk-sky, .as-film, .ast-lb, .call-side { --accent-ink: var(--accent); --bad-ink: var(--bad); }
 
-/* 화면 · 기능 탭 코드를 처음 받는 동안 (0.12초 안에 뜨면 보이지 않고, Termux 처럼 조금 걸릴 때만 은은하게 드러난다 — 빈 바탕처럼 보이지 않게) */
-@keyframes dl-spin { to { transform: rotate(360deg); } }
-@keyframes dl-wait-in { to { opacity: 1; } }
-.dl-spin { display: inline-block; width: 22px; height: 22px; border-radius: 50%; border: 2px solid color-mix(in srgb, var(--line) 85%, transparent); border-top-color: var(--accent); animation: dl-spin .75s linear infinite; }
-.page-wait, .dl-lazy-wait { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; min-height: 160px; padding: 40px 16px; text-align: center; font-size: .92rem; opacity: 0; animation: dl-wait-in .18s ease .12s forwards; }
-.page-wait p { margin: 0; }
-/* 앱을 처음 켤 때(지난 화면 덮개가 없는 상태에서 JS 를 받고 푸는 동안): 0.22초 이상 비어 있을 때만 가운데에 은은한 로딩 고리 */
-html:not(.dl-snapping) #page:empty { display: grid; place-items: center; }
-html:not(.dl-snapping) #page:empty::after { content: ""; width: 26px; height: 26px; border-radius: 50%; border: 2px solid color-mix(in srgb, var(--line) 85%, transparent); border-top-color: var(--accent); opacity: 0; animation: dl-spin .75s linear infinite, dl-wait-in .2s ease .22s forwards; }
+/* 화면 코드를 처음 받는 동안 (느린 연결에서만 보인다) */
+.page-wait { padding: 48px 16px; text-align: center; font-size: .92rem; }
 
 /* ── 확장 · 스크립트 목록 (확장 화면): 모든 목록이 같은 꼴 ──
    첫 줄: 아이콘 · 이름 · 덧말(판 · 만든이 · 상태) · 스위치 / 그 아래 설명은 줄 전체 너비로 / 맨 아래 작은 할 일 단추.

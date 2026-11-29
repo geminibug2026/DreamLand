@@ -9,6 +9,7 @@ import { Emblems } from './lib/emblems';
 import { tint } from './lib/tone';
 import type { Char } from './types';
 import { shownUrl, thumbUrl, thumbSub, thumbVer } from './lib/blobUrl';
+import { avKey, isAvTok, tokParts } from './lib/avkey';
 
 export function Icon({ name, size = 18 }: { name: string; size?: number }) {
   return <svg viewBox="0 0 24 24" width={size} height={size} className="ic"><path d={I[name] || I.sparkle} fill="none" stroke="currentColor" strokeWidth={1.7} strokeLinecap="round" strokeLinejoin="round" /></svg>;
@@ -52,19 +53,20 @@ export function Art({ o, tag = 'div', children, ...rest }: { o?: { avatar?: stri
 }
 /** 큰 초상 주소. 작은 그림을 걸어 둔 채 원본이 오면, 원본이 다 풀린(decode) 뒤에 바꾼다 —
  *  안 풀린 큰 그림으로 바로 바꾸면 휴대폰에서 그 자리가 잠깐 비어 깜빡인다 (캐릭터 정보 창이 올라온 뒤 깜빡이던 것). 다른 그림으로 바뀔 때는 바로 건다 */
+const artIdOf = (s?: string | null) => !s ? '' : isAvTok(s) ? (tokParts(s)?.key || s) : s.startsWith('data:') ? avKey(s) : s;
 function useDecodedArt(src?: string | null): string {
-  const u = useArt(src);
-  const [held, setHeld] = useState<{ src?: string | null; u: string }>(() => ({ src, u }));
-  const same = held.src === src;
+  const u = useArt(src), key = artIdOf(src);
+  const [held, setHeld] = useState<{ key: string; u: string }>(() => ({ key, u }));
+  const same = held.key === key;
   useEffect(() => {
-    if (!same) { setHeld({ src, u }); return; }
+    if (!same) { setHeld({ key, u }); return; }
     if (!u || u === held.u) return;
-    if (!held.u) { setHeld({ src, u }); return; }   // 앞에 걸린 그림이 없으면 기다릴 것 없이
+    if (!held.u) { setHeld({ key, u }); return; }   // 앞에 걸린 그림이 없으면 기다릴 것 없이
     let live = true; const im = new Image(); im.src = u;
-    const done = () => { if (live) setHeld({ src, u }); };
+    const done = () => { if (live) setHeld({ key, u }); };
     (typeof im.decode === 'function' ? im.decode() : Promise.resolve()).then(done, done);
     return () => { live = false; };
-  }, [src, u, same, held.u]);
+  }, [key, u, same, held.u]);
   return !same ? u : held.u || u;
 }
 /** 작게 그리는 자리(목록 · 동그라미)용: 큰 초상은 줄인 그림으로. 쓰는 컴포넌트는 useThumbs() 를 불러 준비되면 다시 그린다 */

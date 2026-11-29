@@ -3,10 +3,10 @@ import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from 'reac
 import * as libHooks from '../lib/hooks';
 import { on } from '../lib/core';
 import { Host, PageHead } from '../studio/parts';
+import { JobsTable } from '../reach/jobs';
 import { lazyComp } from '../lib/lazy';
 import { t } from '../i18n';
 
-const JobsTable = lazyComp(() => import('../reach/jobs').then(m => m.JobsTable));
 const FallbackStudioTab = lazyComp(() => import('../studio/FallbackTabs').then(m => m.FallbackStudioTab));
 
 // 화면을 떠났다 돌아와도 남는 탭
@@ -15,9 +15,8 @@ const TAB_ORDER = ['번역', '장기기억', '삽화', '에셋', '보조 연결'
 
 export const page = { name: 'studio', Component: Studio };
 
-/** 기능 화면을 열기 직전(또는 누르기 시작할 때): 지금 열릴 탭의 코드만 먼저 받는다 (모든 탭을 한꺼번에 받아 연결을 막지 않게) */
+/** 기능 화면을 열기 직전: 지금 열릴 탭의 코드를 미리 받는다 */
 export function preloadStudioTab(name = tab): Promise<unknown> | void {
-  if (name === '보조 연결') return JobsTable.preload();
   const ext = libHooks.X.studio.find(x => x.title === name);
   if (ext?.preload) return ext.preload();
 }
@@ -76,21 +75,16 @@ function Studio() {
   useEffect(() => {
     // 보이는 탭에서 고친 설정은 그 탭에는 이미 반영돼 있다. 숨은 탭만 다음에 열 때 새로 그린다
     const off = on('settings', () => { ver.current++; const a = panes.get(tab); if (a && !a.warm) a.ver = ver.current; });
-    // 지금 열린 탭부터 먼저 받고, 나머지 탭 코드는 한가할 때 하나씩 차례로 받는다 (한꺼번에 10개를 쏘아 Termux HTTP/1.1 연결을 막지 않게)
+    // 탭 코드만 한가할 때 받아 둔다 (네트워크 · 해석만). 숨은 탭을 미리 그려 두지는 않는다 — 탭은 누를 때 그린다
     let alive = true;
-    const queue = libHooks.X.studio.filter(x => x.title !== tab && x.owner !== 'memoria' && x.preload).map(x => x.preload!);
-    const step = () => {
-      if (!alive || !queue.length) return;
-      const fn = queue.shift()!;
-      idle(() => { if (!alive) return; void Promise.resolve(fn()).catch(() => { }).finally(step); });
-    };
-    void Promise.resolve(preloadStudioTab(tab)).catch(() => { }).finally(() => { if (alive) idle(step); });
+    void Promise.resolve(preloadStudioTab(tab)).catch(() => { });
+    idle(() => { if (alive) for (const x of libHooks.X.studio) void x.preload?.(); });
     return () => { alive = false; off(); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   return <section className="pagebox st-page"><PageHead eyebrow="features" title={t('studio.title')} />
-    <div className="tabs">{names.map(n => <button key={n} data-tab={n} className={'tab' + (n === tab ? ' on' : '')} onPointerDown={() => void preloadStudioTab(n)} onMouseEnter={() => void preloadStudioTab(n)} onClick={() => { if (n !== tab) show(n); }}>{tabLabel(n)}</button>)}</div>
+    <div className="tabs">{names.map(n => <button key={n} data-tab={n} className={'tab' + (n === tab ? ' on' : '')} onPointerDown={() => void preloadStudioTab(n)} onClick={() => { if (n !== tab) show(n); }}>{tabLabel(n)}</button>)}</div>
     {names.filter(n => panes.has(n)).map(n => { const p = panes.get(n)!; return <Pane key={n + ':' + p.n} mode={n === tab ? 'shown' : p.warm ? 'warm' : 'kept'} make={views[n]} />; })}
   </section>;
 }

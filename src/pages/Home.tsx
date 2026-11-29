@@ -195,22 +195,23 @@ function Home() {
 
   const size = Math.min(SIZES.length - 1, S.settings.homeCols ?? 1);
   // 캐릭터 격자 쪽 나누기: 한 쪽 개수는 사용자가 고른다 (실리태번처럼 10 ~ 1000, 기본 50)
-  // 한 쪽에 수백~1000장을 켜도 처음에는 48장만 그리고 스크롤이 가까워지면 48장씩 이어 그려 프레임 끊김을 막는다
+  // 기본 10~50장은 한 번에 그려 불필요한 재렌더를 없애고, 100~1000장 같은 대량 쪽에서만 60장씩 점진 렌더링한다
   const grid = useRef<HTMLDivElement | null>(null);
   const pg = usePaged(list, { id: 'home-v2', perPage: 50, sizes: [10, 25, 50, 100, 250, 500, 1000], resetKey: [dq, view.sort, view.tag, view.fav, view.folder].join('|') });
+  const bigPage = pg.rows.length > 80;
   const pageKey = `${pg.page}|${pg.perPage}|${pg.rows.length}|${dq}|${view.sort}|${view.tag}|${view.fav}|${view.folder}`;
-  const [win, setWin] = useState({ key: pageKey, n: 48 });
-  const shown = win.key === pageKey ? win.n : 48;
+  const [win, setWin] = useState({ key: pageKey, n: 60 });
+  const shown = bigPage ? (win.key === pageKey ? win.n : 60) : pg.rows.length;
   const ioRef = useRef<IntersectionObserver | null>(null);
   const moreRef = useCallback((el: HTMLDivElement | null) => {
-    ioRef.current?.disconnect(); ioRef.current = null; if (!el) return;
+    ioRef.current?.disconnect(); ioRef.current = null; if (!el || !bigPage) return;
     ioRef.current = new IntersectionObserver(es => {
-      if (es.some(e => e.isIntersecting)) setWin(cur => ({ key: pageKey, n: (cur.key === pageKey ? cur.n : 48) + 48 }));
+      if (es.some(e => e.isIntersecting)) setWin(cur => ({ key: pageKey, n: (cur.key === pageKey ? cur.n : 60) + 60 }));
     }, { rootMargin: '900px 0px' });
     ioRef.current.observe(el);
-  }, [pageKey, shown]);
+  }, [bigPage, pageKey, shown]);
   useEffect(() => () => ioRef.current?.disconnect(), []);
-  const visibleRows = stage > 3 ? pg.rows.slice(0, shown) : pg.rows.slice(0, 12);
+  const visibleRows = stage > 3 ? (bigPage ? pg.rows.slice(0, shown) : pg.rows) : pg.rows.slice(0, 12);
   const set = (patch: Partial<typeof view>) => { Object.assign(view, patch); redraw(); };
   const addFolder = async () => { const fo = await newFolder(); if (fo) set({ folder: fo.id }); };
 

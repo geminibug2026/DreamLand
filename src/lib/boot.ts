@@ -72,12 +72,10 @@ export async function start(opts: Shell = {}) {
     const last = S.settings.lastPage, target = S.chars.length && last && !String(last).startsWith('ext-') ? last : 'home';
     // 열릴 첫 화면의 코드 · 기본 탭을 바로 미리 받기 시작한다
     preloadPage(target);
-    // 초상 · 삽화 미리 꺼내기는 홈 · 대화 화면으로 열 때만 기다린다 (기능 · 설정 같은 화면에서는 최대 300ms 를 허비하지 않게)
-    if (target === 'home' || target === 'chat') {
-      const lastC = target === 'chat' ? S.get('chats', S.settings.lastChat) : undefined;
-      const illWarm = lastC ? S.msgsFast(lastC.id).then(async list => (await import('./illust')).Illust.warm((await import('./illust')).Illust.tailIds(list))).catch(() => { }) : Promise.resolve();
-      await Promise.race([Promise.all([thumbsWarm, illWarm]), new Promise(r => setTimeout(r, 300))]); pm('thumbs');
-    }
+    // 초상 · (대화 화면이면) 끝쪽 삽화를 미리 꺼내 풀어 둔다 — 홈 · 대화로 이동해도 초상이 빈 칸으로 깜빡이지 않게 항상 기다린다 (길어도 400ms)
+    const lastC = target === 'chat' ? S.get('chats', S.settings.lastChat) : undefined;
+    const illWarm = lastC ? S.msgsFast(lastC.id).then(async list => (await import('./illust')).Illust.warm((await import('./illust')).Illust.tailIds(list))).catch(() => { }) : Promise.resolve();
+    await Promise.race([Promise.all([thumbsWarm, illWarm]), new Promise(r => setTimeout(r, 400))]); pm('thumbs');
     go(target, target === 'chat' ? S.settings.lastChat : undefined); pm('go'); watchBootSnap(); wireNotify();
     // 키 보호: 서버가 있으면 키를 서버 파일로 옮기고 브라우저에는 꼬리표만 남긴다
     const baseOf = (c: { provider: string }) => (PROVIDERS as Record<string, { base?: string } | undefined>)[c.provider]?.base || '';

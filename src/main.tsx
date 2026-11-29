@@ -81,10 +81,8 @@ await start({
       registerPage(name, (root, arg) => {
         if (got) return mount(root, arg, got);
         drop(); const ticket = ++opening;
-        const wait = document.createElement('div'); wait.className = 'page-wait'; wait.setAttribute('role', 'status'); wait.setAttribute('aria-busy', 'true');
-        const sp = document.createElement('span'); sp.className = 'dl-spin';
-        const tx = document.createElement('p'); tx.className = 'dim'; tx.textContent = t('shell.pageLoading');
-        wait.append(sp, tx); root.append(wait);
+        const wait = document.createElement('p'); wait.className = 'page-wait dim'; root.append(wait);
+        setTimeout(() => { if (wait.isConnected) wait.textContent = t('shell.pageLoading'); }, 300);   // 금방 뜨면 아무것도 보이지 않게
         load().then(m => {
           if (!m.page) throw new Error('no page in ' + file);
           got = m.page.Component; if (m.page.name !== name) registerPage(m.page.name, (r, a) => mount(r, a, got!));

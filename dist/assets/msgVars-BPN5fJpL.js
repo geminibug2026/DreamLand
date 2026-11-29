@@ -1,1 +1,0 @@
-export{mf as migrateVars,hf as setVarsOf,gf as swipesVars,_f as varsOf}from"./boot-jTodEYhH.js";
