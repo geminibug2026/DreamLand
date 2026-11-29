@@ -12,7 +12,7 @@
 //
 // 변수(설정 › 변수 및 비밀): RELAY_KEY(필수) · API_1 … · STUDIO_1 … · WAIT_SEC · FALLBACK_MODEL · MODELS · VERTEX_LOCATION · HOP_REGIONS
 // src/openai.js 는 relay/vercel/lib/openai.js 와 같은 파일이다 (relay/check-copies.mjs 로 확인)
-import { openai, hop, keyCount, studioCount, bad } from './openai.js';
+import { openai, keepAlive, hop, keyCount, studioCount, bad } from './openai.js';
 
 const HINTS = ['enam', 'wnam', 'weur', 'eeur', 'sam', 'oc', 'apac', 'apac-ne', 'apac-se', 'afr', 'me'];
 const CORS = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*', 'Access-Control-Allow-Methods': 'GET, POST, OPTIONS', 'Access-Control-Max-Age': '86400' };
@@ -47,11 +47,15 @@ async function serve(request, env, region) {
   const loc = (rest.match(/\/locations\/([a-z0-9-]+)\//) || [])[1] || 'global';
   const host = loc === 'global' ? 'https://aiplatform.googleapis.com' : `https://${loc}-aiplatform.googleapis.com`;
   const headers = new Headers(); for (const k of PASS) { const v = request.headers.get(k); if (v) headers.set(k, v); }
-  let up;
-  try { up = await fetch(host + rest + url.search, { method: request.method, headers, body: request.method === 'GET' || request.method === 'HEAD' ? undefined : request.body }); }
-  catch (e) { return json(502, { error: 'relay could not reach Vertex AI: ' + (e && e.message || e) }); }
-  const out = new Headers(CORS); out.set('Content-Type', up.headers.get('content-type') || 'application/octet-stream'); out.set('Cache-Control', 'no-store'); out.set('X-Relay-Region', region);
-  return new Response(up.body, { status: up.status, headers: out });
+  // Cloudflare 는 100초 안에 답을 시작하지 않으면 524 로 끊는다: 8초 안에 구글이 답하지 않으면 200 으로 먼저 열고 신호를 보내며 기다린다 (빨리 온 429 · 오류는 원래 상태 코드 그대로)
+  const body = request.method === 'GET' || request.method === 'HEAD' ? undefined : await request.arrayBuffer();
+  return keepAlive(async () => {
+    let up;
+    try { up = await fetch(host + rest + url.search, { method: request.method, headers, body }); }
+    catch (e) { return json(502, { error: 'relay could not reach Vertex AI: ' + (e && e.message || e) }); }
+    const out = new Headers(CORS); out.set('Content-Type', up.headers.get('content-type') || 'application/octet-stream'); out.set('Cache-Control', 'no-store'); out.set('X-Relay-Region', region);
+    return new Response(up.body, { status: up.status, headers: out });
+  }, /:streamGenerateContent/.test(rest) || url.searchParams.get('alt') === 'sse', region);
 }
 
 /** 지역마다 하나씩 뜨는 일꾼 */

@@ -175,7 +175,7 @@ async function errorOf(r) { const t = await r.text().catch(() => ''); try { cons
 /** parts: 암호를 뗀 길 (['v1','models'] · ['v1','chat','completions']). authed: 길에 든 암호가 이미 맞았는지 */
 const FAST_MS = 8000, PING_MS = 5000;
 /** 오래 걸리는 답을 25초 제한에 걸리지 않게 감싼다. 빨리 끝나면 원래 상태 코드 그대로, 늦어지면 200 으로 먼저 열고 기다린다 */
-async function keepAlive(run, stream, region) {
+export async function keepAlive(run, stream, region) {
   const job = run().catch(e => fail(500, '중계 안에서 오류가 났어요: ' + String(e && e.message || e)));
   const early = await Promise.race([job, new Promise(r => setTimeout(() => r(null), FAST_MS))]);
   if (early) return early;
@@ -334,8 +334,12 @@ async function handle(req) {
   if (!/^\/v1(beta1)?\/(projects|publishers)\//.test(rest)) return sbJson(404, { error: 'Use /v1/chat/completions (OpenAI-compatible) or a Vertex AI path.' });
   const loc = (rest.match(/\/locations\/([a-z0-9-]+)\//) || [])[1] || 'global', host = loc === 'global' ? 'https://aiplatform.googleapis.com' : `https://${loc}-aiplatform.googleapis.com`;
   const headers = new Headers(); for (const k of ['authorization', 'x-goog-api-key', 'x-goog-user-project', 'content-type', 'accept']) { const v = req.headers.get(k); if (v) headers.set(k, v); }
-  let up; try { up = await fetch(host + rest + search, { method: req.method, headers, body: req.method === 'GET' || req.method === 'HEAD' ? undefined : await req.arrayBuffer() }); }
-  catch (e) { return sbJson(502, { error: 'relay could not reach Vertex AI: ' + (e && e.message || e) }); }
-  const out = new Headers(SB_CORS); out.set('Content-Type', up.headers.get('content-type') || 'application/octet-stream'); out.set('Cache-Control', 'no-store'); out.set('X-Relay-Region', here);
-  return new Response(up.body, { status: up.status, headers: out });
+  // Supabase 는 150초 안에 답을 시작하지 않으면 504 로 끊는다: 8초 안에 구글이 답하지 않으면 200 으로 먼저 열고 신호를 보내며 기다린다 (빨리 온 429 · 오류는 원래 상태 코드 그대로)
+  const body = req.method === 'GET' || req.method === 'HEAD' ? undefined : await req.arrayBuffer();
+  return keepAlive(async () => {
+    let up; try { up = await fetch(host + rest + search, { method: req.method, headers, body }); }
+    catch (e) { return sbJson(502, { error: 'relay could not reach Vertex AI: ' + (e && e.message || e) }); }
+    const out = new Headers(SB_CORS); out.set('Content-Type', up.headers.get('content-type') || 'application/octet-stream'); out.set('Cache-Control', 'no-store'); out.set('X-Relay-Region', here);
+    return new Response(up.body, { status: up.status, headers: out });
+  }, /:streamGenerateContent/.test(rest) || sp.get('alt') === 'sse', here);
 }

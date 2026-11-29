@@ -1147,7 +1147,9 @@ const relayAt = new Map<string, number>();
 export const relayList = (conn: Conn): string[] => String(conn.baseUrl || '').split(/[\s,]+/).map(x => x.trim().replace(/\/+$/, '')).filter(Boolean);
 const relayIdx = (conn: Conn, n: number) => { let i = relayAt.get(conn.id); if (i == null) { try { i = +(localStorage.getItem('dreamland.relayAt.' + conn.id) || 0) || 0; } catch { i = 0; } relayAt.set(conn.id, i); } return n ? i % n : 0; };
 const relayBase = (conn: Conn) => { const l = relayList(conn); return l.length ? l[relayIdx(conn, l.length)] : ''; };
-const relayNext = (conn: Conn, n: number) => { const i = (relayIdx(conn, n) + 1) % n; relayAt.set(conn.id, i); try { localStorage.setItem('dreamland.relayAt.' + conn.id, String(i)); } catch { /* 저장 못 해도 이번 창에서는 기억한다 */ } return i; };
+const relaySet = (conn: Conn, i: number) => { relayAt.set(conn.id, i); try { localStorage.setItem('dreamland.relayAt.' + conn.id, String(i)); } catch { /* 저장 못 해도 이번 창에서는 기억한다 */ } return i; };
+const relayNext = (conn: Conn, n: number) => relaySet(conn, (relayIdx(conn, n) + 1) % n);
+const hostOf = (u: string) => { try { return new URL(u).host; } catch { return u; } };
 /** Vertex 요청 주소와 인증 헤더 */
 async function vertexTarget(conn: Conn, publisher: string, model: string, method: string): Promise<{ url: string; headers: Record<string, string> }> {
   if (!conn.serviceAccount?.trim()) {
@@ -1209,6 +1211,7 @@ async function call(conn: Conn, url: string, opts: CallOpts): Promise<Response> 
   const regions = vertex && regionOf(url) && String(conn.regions || '').trim() ? regionList(conn) : [], rkey = regions.length ? regionKey(conn, url) : '';
   if (regions.length) url = startRegion(conn, url, relays);
   let tried = new Set<string>([regionOf(url)]), busyErr: unknown = null, busyUrl = url;
+  const slowHosts = new Set<string>();   // 첫 답을 기다리다 끊은 중계(504 · 524)의 호스트 — 같은 곳의 다른 지역도 똑같이 끊는다
   for (let i = 0; ; ) {
     try { const r = await callOnce(conn, url, opts); if (regions.length) regionGood.set(rkey, { r: regionOf(url), at: Date.now() }); return r; }
     catch (e0) {
@@ -1217,6 +1220,16 @@ async function call(conn: Conn, url: string, opts: CallOpts): Promise<Response> 
       if (st === 429 && !opts.signal?.aborted && relays.length > 1 && hops < relays.length - 1) {   // 다음 중계(다른 지역)로: 기다리지 않고 바로
         const from = relays[relayIdx(conn, relays.length)], to = relays[relayNext(conn, relays.length)]; hops++;
         if (url.startsWith(from)) { url = to + url.slice(from.length); core.emit('conn:hop', { conn: conn.name, n: hops, of: relays.length - 1 }); continue; }
+      }
+      // 중계가 끊었다(502 · 504 · 520~524): 다른 중계로. 시간 초과(504 · 524)는 그 곳(Vercel · Cloudflare …)의 제한이라 같은 호스트의 다른 지역은 건너뛴다
+      const own = st === 504 && /DEADLINE_EXCEEDED/i.test(String((e as Error).message || ''));   // 구글이 직접 낸 504 — 중계 탓이 아니다
+      const gate = !own && (st === 502 || st === 504 || (st != null && st >= 520 && st <= 524)), slow = gate && (st === 504 || st === 524);
+      if (gate && relays.length && !opts.signal?.aborted) {
+        const n = relays.length, at = relayIdx(conn, n), from = relays[at];
+        if (slow) slowHosts.add(hostOf(from));
+        let k = 0; for (let j = 1; j < n && !k; j++) { const r = relays[(at + j) % n]; if (!(slow ? slowHosts.has(hostOf(r)) : r === from)) k = j; }
+        if (k && hops < n - 1 && url.startsWith(from)) { const to = relays[relaySet(conn, (at + k) % n)]; hops++; url = to + url.slice(from.length); core.emit('conn:hop', { conn: conn.name, n: hops, of: n - 1, status: st }); continue; }
+        if (slow) e = Object.assign(new Error(tr('engine.err.relayTimeout', { status: st })), { status: st });
       }
       // 다른 리전으로: 429(붐빔)면 다음 리전, 옮겨 간 리전에 그 모델이 없다(404)고 하면 하루 동안 그 리전을 건너뛰고 다음으로
       const here = regionOf(url), moved = here !== regions[0];
@@ -1656,7 +1669,7 @@ async function streamChatRaw(conn: Conn | null | undefined, Pin: Params, message
     const eat = (jIn: unknown) => {
       let j = jIn as GemJson;
       if (Array.isArray(j)) j = j[0] || {};
-      if (j.error) throw new Error(tr('engine.err.apiStatus', { status: j.error.code || '', body: j.error.message || JSON.stringify(j.error) }));
+      if (j.error) throw Object.assign(new Error(tr('engine.err.apiStatus', { status: j.error.code || '', body: j.error.message || JSON.stringify(j.error) })), !text && Number(j.error.code) >= 400 ? { status: Number(j.error.code) } : {});   // 중계가 먼저 200 으로 열고 보낸 오류: 아직 글이 없으면 상태 코드를 달아 재시도 · 대체 연결이 알아보게
       const c = j.candidates?.[0];
       for (const p of c?.content?.parts || []) { if (p.functionCall && p.functionCall.name === st?.tool?.name) tool = JSON.stringify(p.functionCall.args ?? {}); else if (p.thought) putThink(p.text); else put(p.text); }
       if (c?.finishReason) finish = c.finishReason;

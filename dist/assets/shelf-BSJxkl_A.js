@@ -1,0 +1,1 @@
+export{t as shelf}from"./shelf-CaITf8nM.js";

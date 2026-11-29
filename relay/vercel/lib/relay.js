@@ -3,7 +3,7 @@
 //
 // 주소 모양:  https://<프로젝트>.vercel.app/<지역>/<RELAY_KEY>/v1/projects/…   (지역을 빼면 iad1)
 // 환경 변수:  RELAY_KEY  (필수) 남이 내 중계를 쓰지 못하게 하는 암호
-import { openai, keyCount, studioCount, bad } from './openai.js';
+import { openai, keepAlive, keyCount, studioCount, bad } from './openai.js';
 
 const PASS = ['authorization', 'x-goog-api-key', 'x-goog-user-project', 'content-type', 'accept'];
 const CORS = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*', 'Access-Control-Allow-Methods': 'GET, POST, OPTIONS', 'Access-Control-Max-Age': '86400' };
@@ -29,9 +29,14 @@ export async function relay(request, region) {
   const loc = (rest.match(/\/locations\/([a-z0-9-]+)\//) || [])[1] || 'global';
   const host = loc === 'global' ? 'https://aiplatform.googleapis.com' : `https://${loc}-aiplatform.googleapis.com`;
   const headers = new Headers(); for (const k of PASS) { const v = request.headers.get(k); if (v) headers.set(k, v); }
-  let up;
-  try { up = await fetch(host + rest + (q.toString() ? '?' + q : ''), { method: request.method, headers, body: request.method === 'GET' || request.method === 'HEAD' ? undefined : request.body, duplex: 'half' }); }
-  catch (e) { return json(502, { error: 'relay could not reach Vertex AI: ' + (e && e.message || e) }); }
-  const out = new Headers(CORS); out.set('Content-Type', up.headers.get('content-type') || 'application/octet-stream'); out.set('Cache-Control', 'no-store');
-  return new Response(up.body, { status: up.status, headers: out });
+  // Vercel Edge 는 25초 안에 답을 시작하지 않으면 504(FUNCTION_INVOCATION_TIMEOUT)로 끊는다. 입력이 길거나 생각이 긴 모델은 구글의 첫 글자가 그보다 늦으므로
+  // 8초 안에 구글이 답하지 않으면 200 으로 먼저 열고 신호를 보내며 기다린다 (OpenAI 길과 같은 방법). 빨리 온 429 · 오류는 원래 상태 코드 그대로
+  const body = request.method === 'GET' || request.method === 'HEAD' ? undefined : await request.arrayBuffer();
+  return keepAlive(async () => {
+    let up;
+    try { up = await fetch(host + rest + (q.toString() ? '?' + q : ''), { method: request.method, headers, body }); }
+    catch (e) { return json(502, { error: 'relay could not reach Vertex AI: ' + (e && e.message || e) }); }
+    const out = new Headers(CORS); out.set('Content-Type', up.headers.get('content-type') || 'application/octet-stream'); out.set('Cache-Control', 'no-store');
+    return new Response(up.body, { status: up.status, headers: out });
+  }, /:streamGenerateContent/.test(rest) || q.get('alt') === 'sse', region);
 }
