@@ -465,3 +465,6 @@ html.dl-app .modal-wrap { padding-top: max(20px, env(safe-area-inset-top, 0px));
 .page-crash small, .msg-broken-box small { color: var(--dim); overflow-wrap: anywhere; } .page-crash .row { justify-content: center; gap: 8px; }
 .msg.msg-broken { display: block; } .msg-broken-box { display: flex; flex-direction: column; gap: 6px; padding: 12px 14px; border: 1px dashed var(--line); border-radius: 10px; background: var(--surface2); }
 .msg-broken-box pre { margin: 0; max-height: 220px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: .85em; }
+/* 삽화: 숨기는 규칙만은 처음부터 — 삽화 css 가 늦게 붙는 동안(처음 켤 때 · 지난 화면 덮개) 원래 그림과 꾸민 칸이 함께 보여 같은 그림이 두 장 뜨지 않게 */
+.illust.sb-off, .illust.sb-moved { display: none; }
+.illust[data-sbr] > :is(img, figcaption) { display: none; }

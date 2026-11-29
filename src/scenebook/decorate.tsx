@@ -108,7 +108,16 @@ let timer = 0;
 // (React 가 관리하는 요소를 옮기면, 그림을 지우거나 바꿀 때 React 가 그 요소를 못 찾아 대화 화면이 깨진다)
 const moved = new WeakMap<HTMLElement, HTMLElement>(), origin = new WeakMap<HTMLElement, HTMLElement>();
 // 답변을 받는 중이 아니면 다음 화면을 그리기 전에 꾸민다 (꾸미기 전 모습이 한 번 비쳤다가 바뀌며 흔들리지 않게)
-export function schedule() { if (timer) return; const run = () => { timer = 0; try { decorate(); } catch (e) { console.warn('[삽화]', e); } }; if (cur().busy) timer = window.setTimeout(run, 400); else { timer = -1; onFrame(run); } }
+// 삽화 css(f-scenebook.css)는 기능이 켜질 때 붙는다. 처음 켤 때는 늦게 오므로 붙은 뒤에 꾸민다 — 원래 그림과 우리 칸이 함께 보이거나 모양 없는 칸이 비치지 않게
+let cssWait = false, cssGiveUp = false;
+const cssReady = () => { const l = document.querySelector<HTMLLinkElement>('link[data-sb]'); return cssGiveUp || !l || !!l.sheet; };
+function afterCss() {
+  if (cssWait) return; cssWait = true;
+  const l = document.querySelector<HTMLLinkElement>('link[data-sb]'), go = (give: boolean) => { if (!cssWait) return; cssWait = false; if (give) cssGiveUp = true; schedule(); };
+  l?.addEventListener('load', () => go(false), { once: true }); l?.addEventListener('error', () => go(true), { once: true });
+  setTimeout(() => go(true), 4000);   // 못 받으면 그대로 꾸민다
+}
+export function schedule() { if (timer) return; if (!cssReady()) { afterCss(); return; } const run = () => { timer = 0; try { decorate(); } catch (e) { console.warn('[삽화]', e); } }; if (cur().busy) timer = window.setTimeout(run, 400); else { timer = -1; onFrame(run); } }
 function decorate() {
   sweep();
   const { chat, msgs } = cur(); if (!chat || !msgs) return;
