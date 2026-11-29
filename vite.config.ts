@@ -13,14 +13,15 @@ const frameV = createHash('sha1').update(readFileSync(new URL('./vendor/frame.ht
 // 켤 때 반드시 읽는 코드(시작 파일에서 정적 import 로 닿는 모듈 전부)는 한 파일로 묶는다 — 수십 개 조각으로 나뉘어 있으면 휴대폰에서 조각마다 받기 · 준비하는 데 시간이 든다.
 // 처음 열 때 받는 화면 · 기능(동적 import)은 지금처럼 따로 둔다
 type Ctx = { getModuleInfo(id: string): { importedIds: readonly string[]; isEntry: boolean } | null };
+const normId = (p: string) => p.split('\\').join('/');
 let boot: Set<string> | null = null;
 function bootGroup(id: string, ctx: Ctx): string | null {
   if (!boot) {
     boot = new Set(); const main = [...MAIN].find(m => ctx.getModuleInfo(m)); const stack = main ? [main] : [];
-    while (stack.length) { const m = stack.pop()!; if (boot.has(m)) continue; boot.add(m); for (const d of ctx.getModuleInfo(m)?.importedIds || []) stack.push(d); }
-    if (main) boot.delete(main);
+    while (stack.length) { const m = stack.pop()!; const k = normId(m); if (boot.has(k)) continue; boot.add(k); for (const d of ctx.getModuleInfo(m)?.importedIds || []) stack.push(d); }
+    if (main) boot.delete(normId(main));
   }
-  return boot.has(id) ? 'boot' : null;
+  return boot.has(normId(id)) ? 'boot' : null;
 }
 // 'virtual:dl-warm': 소스의 모든 동적 import 대상 목록 (켠 뒤 한가할 때 main.tsx 가 차례로 받아 둔다 — 탭 · 창을 처음 열 때 기다리거나 깜빡이지 않게)
 const SRC = fileURLToPath(new URL('./src', import.meta.url));
@@ -31,7 +32,8 @@ function warmList(): string[] {
   walk(SRC); return [...out].sort();
 }
 const warmPlugin = { name: 'dl-warm', resolveId: (id: string) => id === 'virtual:dl-warm' ? '\0dl-warm' : null, load: (id: string) => id === '\0dl-warm' ? `export default [${warmList().map(p => `() => import(${JSON.stringify(p)})`).join(',\n')}];` : null };
-const MAIN = new Set([fileURLToPath(new URL('./src/main.tsx', import.meta.url))]);
+const mainPath = fileURLToPath(new URL('./src/main.tsx', import.meta.url));
+const MAIN = new Set([mainPath, normId(mainPath)]);
 
 // index.html → dist/index.html. 서버는 / 에서 dist/index.html 을 연다 (dist/ 는 저장소에 함께 넣는다)
 export default defineConfig({

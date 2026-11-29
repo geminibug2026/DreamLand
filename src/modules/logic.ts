@@ -4,7 +4,7 @@
 import { S, DB, uid, now, on, download, newLore, newEntry, newRegex } from '../lib/core';
 import { X } from '../lib/hooks';
 import { Assets } from '../lib/assets';
-import { worldToLore, stRegexToRegex } from '../lib/cards';
+
 import { chatApi } from '../chat/actions';
 import { route } from '../lib/router';
 import type { Chat, Lore, Regex } from '../lib/types';
@@ -332,7 +332,7 @@ function foreignRegex(scripts: unknown, notes: string[]) {
 }
 
 /** 파일 내용 → 가져오기 계획 { source, module, lore, regex, assets, notes }. 모듈로 읽을 수 없으면 오류를 던진다 */
-export function readPack(j: unknown, base = ''): Plan {
+export async function readPack(j: unknown, base = ''): Promise<Plan> {
   const notes: string[] = [], title = text(base, 120).replace(/\.[^.]+$/, '').replace(/\.dreamland-module$/i, '').trim();
   const meta = (o: Obj | null | undefined, fallback?: string) => ({ name: text(o?.name, 120).trim() || fallback || title || t('modules.fallback.imported'), description: text(o?.description, 4000), author: text(o?.author ?? o?.creator, 120), version: text(o?.version, 40), quick: [] as Quick[], css: '' });
   const done = (p: { source: string; module: Plan['module']; lore: unknown[]; regex: unknown[]; assets: Plan['assets']; notes: string[] }) => p as unknown as Plan;
@@ -354,11 +354,11 @@ export function readPack(j: unknown, base = ''): Plan {
   if (plain(j) && foreignLoreList(j.data)) { const m = meta(j, title || t('modules.fallback.importedLore')); return done({ source: t('modules.source.lore'), module: m, lore: foreignLore(j.data, m.name, notes), regex: [], assets: [], notes }); }
   if (plain(j) && j.type === 'regex' && Array.isArray(j.data)) { const m = meta(j, title || t('modules.fallback.importedRegex')); return done({ source: t('modules.source.regex'), module: m, lore: [], regex: foreignRegex(j.data, notes), assets: [], notes }); }
   if (plain(j) && plain(j.entries) || (plain(j) && Array.isArray(j.entries) && j.entries.length)) {
-    const b = worldToLore(j, title || t('modules.fallback.lore')) as Obj, m = meta({ name: b.name, description: b.description });
+    const { worldToLore } = await import('../lib/cards'), b = worldToLore(j, title || t('modules.fallback.lore')) as Obj, m = meta({ name: b.name, description: b.description });
     return done({ source: t('modules.source.stLore'), module: m, lore: [cleanBook(b, m.name)], regex: [], assets: [], notes });
   }
   const scripts = (Array.isArray(j) ? j : [j]).filter(r => plain(r) && typeof r.findRegex === 'string');
-  if (scripts.length) return done({ source: t('modules.source.stRegex'), module: meta({}, title || t('modules.fallback.importedRegex')), lore: [], regex: scripts.slice(0, 2000).map(r => cleanRegex(stRegexToRegex(r))), assets: [], notes });
+  if (scripts.length) { const { stRegexToRegex } = await import('../lib/cards'); return done({ source: t('modules.source.stRegex'), module: meta({}, title || t('modules.fallback.importedRegex')), lore: [], regex: scripts.slice(0, 2000).map(r => cleanRegex(stRegexToRegex(r))), assets: [], notes }); }
   throw new Error(t('modules.err.notModule'));
 }
 

@@ -48,7 +48,7 @@ async function importDialog() {
     if (f.size > 300e6) throw new Error(t('modules.imp.tooBig'));
     const raw = await f.text(); let j: unknown;
     try { j = JSON.parse(raw); } catch { throw new Error(raw.charCodeAt(0) === 111 && raw.charCodeAt(1) === 0 ? t('modules.imp.zipped') : t('modules.imp.notJson')); }
-    await Mods.load(); plan = Mods.readPack(j, f.name);
+    await Mods.load(); plan = await Mods.readPack(j, f.name);
   } catch (e) { return toast(errMsg(e), 'err'); }
   previewDialog(plan);
 }

@@ -4,7 +4,8 @@ import type { ComponentType } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { flushSync } from 'react-dom';
 import { DB, emit, on } from './lib/core';
-import { go, registerPage, route } from './lib/router';
+import { go, registerPage, registerPreload, route } from './lib/router';
+import { preloadStudioTab } from './pages/Studio';
 import { start, NAV } from './lib/boot';
 import { installMirror, type MirrorDb } from './datafolder/mirror';
 import { setMirror } from './datafolder/instance';
@@ -17,10 +18,10 @@ import { t, initLang } from './i18n';
 
 /** 화면 파일(src/pages/*.tsx)은 이것을 page 라는 이름으로 내보낸다. 파일을 두기만 하면 등록된다 */
 export interface PageDef { name: string; Component: ComponentType<{ arg?: unknown }> }
-// 자주 여는 홈 · 대화는 처음부터 싣고, 나머지 화면은 처음 열 때 불러온다 (켤 때 읽고 푸는 코드를 줄인다).
+// 자주 여는 홈 · 대화 · 기능(가벼운 껍데기)은 처음부터 싣고, 나머지 화면은 처음 열 때 불러온다 (켤 때 읽고 푸는 코드를 줄인다).
 // 화면 이름은 파일 이름에서 (QuickReplies → qr). 불러온 화면이 다른 이름을 내보내면 그 이름으로도 등록한다
-const eager = Object.values(import.meta.glob<{ page?: PageDef }>(['./pages/Home.tsx', './pages/Chat.tsx'], { eager: true })).map(m => m.page).filter((p): p is PageDef => !!p);
-const lazyPages = import.meta.glob<{ page?: PageDef }>(['./pages/*.tsx', '!./pages/Home.tsx', '!./pages/Chat.tsx', '!./pages/cfRelay.tsx']);
+const eager = Object.values(import.meta.glob<{ page?: PageDef }>(['./pages/Home.tsx', './pages/Chat.tsx', './pages/Studio.tsx'], { eager: true })).map(m => m.page).filter((p): p is PageDef => !!p);
+const lazyPages = import.meta.glob<{ page?: PageDef }>(['./pages/*.tsx', '!./pages/Home.tsx', '!./pages/Chat.tsx', '!./pages/Studio.tsx', '!./pages/cfRelay.tsx']);
 const pageName = (file: string) => { const b = file.replace(/^.*\/|\.tsx$/g, ''); return b === 'QuickReplies' ? 'qr' : b.toLowerCase(); };
 const names = new Set([...eager.map(p => p.name), ...Object.keys(lazyPages).map(pageName)]);
 
@@ -55,11 +56,13 @@ addEventListener('vite:preloadError', ev => {
 const railRoot = createRoot(document.getElementById('rail')!);
 let railUp = false;
 
-await initLang();
+const langReady = initLang();
 
 await start({
   // 비어 있는 브라우저(처음 열었거나 브라우저 데이터를 지웠을 때): 앱을 그리기 전에 서버 자료 폴더의 자료를 그대로 가져온다 — 같은 서버면 같은 자료
   before: () => hydrateFromServer(),
+  // 언어 사전(ko.js) 받기는 저장소 읽기와 나란히 끝낸다
+  ready: () => langReady,
   // 자료 폴더 거울: 브라우저 저장소에 쓰는 모든 것을 서버의 data/store 에도 보낸다. 불러온 직후, 무엇이든 저장하기 전에 한 번 (파일로 열었으면 감싸지 않는다)
   loaded: () => { if (/^https?:$/.test(location.protocol)) setMirror(installMirror(DB as unknown as MirrorDb, { toast: (m, k) => toast(m, k) })); },
   rail: () => { if (!railUp) { railUp = true; flushSync(() => railRoot.render(<Rail />)); } else emit('rail'); },
@@ -68,16 +71,20 @@ await start({
     for (const f of feats) try { void Promise.resolve(f.prefetch?.()).catch(() => { }); } catch { /* setup 에서 다시 읽는다 */ }
     for (const f of feats) try { const t0 = performance.now(); await f.setup(); const ms = performance.now() - t0; if (ms > 2) performance.measure('dl:f:' + f.name, { start: t0, duration: ms }); } catch (e) { console.error('[기능]', f.name, e); toast(t('shell.featureFail', { name: f.name }), 'err'); }
     for (const { name, Component } of eager) registerPage(name, (root, arg) => mount(root, arg, Component));
+    registerPreload('studio', () => preloadStudioTab());
     const fetchPage = new Map<string, () => Promise<unknown>>();   // 미리 받기도 같은 길로: 받아 둔 화면은 열 때 기다리지 않고 바로 그린다
     for (const [file, load0] of Object.entries(lazyPages)) {
       const name = pageName(file); let got: ComponentType<{ arg?: unknown }> | null = null;
       const load = () => load0().then(m => { if (!got && m.page) got = m.page.Component; return m; });
       fetchPage.set(file, load);
+      registerPreload(name, () => { if (!got) return load().catch(() => { }); });
       registerPage(name, (root, arg) => {
         if (got) return mount(root, arg, got);
         drop(); const ticket = ++opening;
-        const wait = document.createElement('p'); wait.className = 'page-wait dim'; root.append(wait);
-        setTimeout(() => { if (wait.isConnected) wait.textContent = t('shell.pageLoading'); }, 300);   // 금방 뜨면 아무것도 보이지 않게
+        const wait = document.createElement('div'); wait.className = 'page-wait'; wait.setAttribute('role', 'status'); wait.setAttribute('aria-busy', 'true');
+        const sp = document.createElement('span'); sp.className = 'dl-spin';
+        const tx = document.createElement('p'); tx.className = 'dim'; tx.textContent = t('shell.pageLoading');
+        wait.append(sp, tx); root.append(wait);
         load().then(m => {
           if (!m.page) throw new Error('no page in ' + file);
           got = m.page.Component; if (m.page.name !== name) registerPage(m.page.name, (r, a) => mount(r, a, got!));

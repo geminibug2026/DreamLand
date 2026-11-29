@@ -993,7 +993,7 @@ async function sendStatic(req, res, file, ver) {
   if (/^(text\/|application\/(json|javascript)|image\/svg)/.test(type) && body.length > 1024 && body.length < 16 * 1024 * 1024 && /\bgzip\b/.test(String(req.headers['accept-encoding'] || ''))) {
     const memo = gzMemo.get(file);
     if (memo && memo.etag === etag) body = memo.gz;
-    else { const gz = await new Promise((ok, no) => zlib.gzip(body, { level: 6 }, (e, b) => e ? no(e) : ok(b))); if (body.length === st.size) gzMemo.set(file, { etag, gz }); body = gz; }
+    else { const gz = await new Promise((ok, no) => zlib.gzip(body, { level: 1 }, (e, b) => e ? no(e) : ok(b))); if (body.length === st.size) gzMemo.set(file, { etag, gz }); body = gz; }
     head['Content-Encoding'] = 'gzip';
   }
   head['Content-Length'] = body.length;
@@ -1028,6 +1028,8 @@ server.listen(PORT, HOST, () => {
   if (LAN) console.log(`  접속 키  →  ${LAN_KEY}   (다른 기기에서 처음 열 때 한 번 입력)`);
   if (LAN) for (const list of Object.values(os.networkInterfaces())) for (const n of list || []) if (n.family === 'IPv4' && !n.internal) console.log(`  같은 공유기의 기기에서  →  http://${n.address}:${PORT}`);
   console.log('  (이 창을 닫으면 서버가 종료됩니다)\n');
+  // 첫 요청 때 CSS · vendor 파일 수십 개를 한꺼번에 읽느라 늦어지지 않게 판 번호를 미리 재어 둔다
+  fsp.readdir(path.join(ROOT, 'css')).then(ns => Promise.all(ns.filter(f => f.endsWith('.css')).map(f => fileVer(path.join(ROOT, 'css', f))))).catch(() => { });
   staleBuild().then(w => { if (w) console.log(w); }, () => { });
   if (process.argv.includes('--open')) {
     const cmd = process.platform === 'win32' ? `start "" "${u}"` : process.platform === 'darwin' ? `open "${u}"` : process.platform === 'android' ? `termux-open-url "${u}"` : `xdg-open "${u}"`;

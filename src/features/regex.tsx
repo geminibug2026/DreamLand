@@ -6,7 +6,6 @@ import { X } from '../lib/hooks';
 import { regexScripts } from '../lib/engine';
 import { go, route } from '../lib/router';
 import { G, Scope, applySet, everything, regexScopeHooks, scOwner, setAllow, sets, type Entry, type Sc } from '../lib/regex-scope';
-import { scopedRegex } from '../lib/cards';
 import { chatApi } from '../chat/actions';
 import type { Chat } from '../lib/types';
 import { t, tn } from '../i18n';
@@ -19,7 +18,7 @@ const redrawChat = () => { try { if (route.page === 'chat' && !chatApi.current()
 function askEmbedded(chat?: Chat | null) {
   if (!chat || route.page !== 'chat' || document.querySelector('.rx-ask')) return;
   const a = (S.settings.regexAllow || {}) as AllowMap;
-  const cid = arr(chat.charIds).find(id => a.chars?.[id] === 'ask' && scopedRegex(id).length), p = S.presetFor(chat);
+  const cid = arr(chat.charIds).find(id => a.chars?.[id] === 'ask' && S.regex.some(r => r.scope === id)), p = S.presetFor(chat);
   const sc: Sc | null = cid ? { kind: 'char', id: cid } : (p && a.presets?.[p.id] === 'ask' && arr(p.regex).length ? { kind: 'preset', id: p.id } : null);
   if (!sc) return;
   const n = Scope.list(sc).length, ch = sc.kind === 'char'; let answered = false;

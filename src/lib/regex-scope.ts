@@ -2,7 +2,7 @@
 // 화면(편집 창 · 디버거 · 목록)은 src/regex 가, 명령어 · 처음 쓸 때 묻는 창은 src/features/regexLib.tsx 가 맡는다.
 import * as core from './core';
 import { regexAllowed, type Regex, type Preset, type Chat } from './engine';
-import * as cards from './cards';
+
 import { t } from '../i18n';
 
 export type ScKind = 'global' | 'preset' | 'char';
@@ -19,7 +19,7 @@ interface ScopeStore {
 }
 const C0 = core as unknown as { S: ScopeStore; uid(): string; arr<T>(v: T | T[] | null | undefined): T[] };
 const S = C0.S, uid = () => C0.uid(), arr = <T>(v: T | T[] | null | undefined): T[] => C0.arr(v);
-const scopedRegex = (charId?: string) => (cards as unknown as { scopedRegex(id?: string): Regex[] }).scopedRegex(charId);
+const scopedRegex = (charId?: string) => (charId ? byOrder(S.regex.filter(r => r.scope === charId)) : []);
 
 /** 대화 화면을 다시 그리는 곳 (화면 쪽이 붙인다 — 옛 판의 redrawChat) */
 export const regexScopeHooks: { redrawChat: () => void } = { redrawChat: () => { } };

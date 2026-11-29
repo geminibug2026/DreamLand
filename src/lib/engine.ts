@@ -85,12 +85,22 @@ const Clock = (clock as unknown as { Clock: ClockApi }).Clock;
 const A = advanced as unknown as AdvancedApi;
 const AF = () => A.AF();
 
-// ── 토큰 추정 (정확한 토크나이저가 아니라 근사값) ──
+// ── 토큰 추정 (정확한 토크나이저가 아니라 근사값 · 긴 대화에서 매 턴 같은 본문을 다시 세지 않게 캐시) ──
+const TOK_CACHE = new Map<string, number>();
 export function tokens(text: string | null | undefined): number {
   if (!text) return 0;
+  if (text.length >= 24) {
+    const hit = TOK_CACHE.get(text);
+    if (hit !== undefined) return hit;
+  }
   let a = 0, w = 0;
   for (let i = 0; i < text.length; i++) text.charCodeAt(i) < 0x250 ? a++ : w++;
-  return Math.ceil(a / 3.8 + w / 1.4);
+  const n = Math.ceil(a / 3.8 + w / 1.4);
+  if (text.length >= 24) {
+    if (TOK_CACHE.size >= 4096) { let drop = 2048; for (const k of TOK_CACHE.keys()) { TOK_CACHE.delete(k); if (--drop <= 0) break; } }
+    TOK_CACHE.set(text, n);
+  }
+  return n;
 }
 
 // ── 주사위 ──
@@ -500,12 +510,27 @@ interface Item { e: LoreEntry; book: LoreBook }
  * books: 로어북들 · history: [{ content }] (오래된 것부터) · ctx: 매크로 문맥
  * opt: state(유지·쿨다운 기록) · count(대화 길이) · commit(실제 생성인지) · type(생성 종류) · char · persona · names(history 와 나란한 화자 이름)
  */
+/** 이 로어북 묶음이 실제로 훑을 최대 메시지 깊이 (2,000개 대화에서 앞의 안 보는 메시지까지 정규식 · 문자열 가공하지 않게) */
+function loreScanNeed(books: LoreBook[]): number {
+  const G: LoreSettings = S.settings.lore || {};
+  if ((Number(G.minActivations) || 0) > 0) return Math.min(LORE_MAX_DEPTH, Number(G.minDepthMax) || LORE_MAX_DEPTH);
+  let need = 0;
+  for (const b of books) {
+    const bd = +(b.scanDepth ?? 4) || 0; if (bd > need) need = bd;
+    for (const e of b.entries || []) {
+      if (e.enabled === false || e.scanDepth == null || (e.scanDepth as unknown) === '') continue;
+      const ed = +(e.scanDepth as Num) || 0; if (ed > need) need = ed;
+    }
+  }
+  return Math.min(LORE_MAX_DEPTH, Math.max(0, need));
+}
 export function scanLore(books: LoreBook[], history: { content?: string | null }[], ctx: Ctx, { state = {}, count = history.length, commit = false, type = 'normal', char = null, persona = null, names = null, diag }: ScanOpts = {}): LoreHit[] {
   const G: LoreSettings = S.settings.lore || {};
   const D: LoreDiag = diag || { hit: {}, skip: {}, used: {} }; D.chatId = ctx.chat?.id; D.commit = commit; D.at = Date.now(); diagLast = D; if (commit) diagReal = D;
   /** 항목에 걸린 물음: 'need' = 깨어난 뒤 물음도 참이어야 · 'wake' = 물음이 참이면 키워드 없이도. 답이 없으면 아니오 */
   const askOf = (e: LoreEntry) => (e.askMode === 'need' || e.askMode === 'wake') && String(e.ask || '').trim() ? e.askMode : '', askYes = (e: LoreEntry) => !!X.gate?.lore(e, ctx);
-  const texts = history.map((m, i) => (G.includeNames && names?.[i] ? names[i] + ': ' : '') + (m.content || ''));
+  const need = Math.min(history.length, loreScanNeed(books)), baseOff = history.length - need;
+  const texts = need ? history.slice(baseOff).map((m, i) => (G.includeNames && names?.[baseOff + i] ? names[baseOff + i] + ': ' : '') + (m.content || '')) : [];
   const mxk = (kIn: unknown) => { const k = String(kIn); return k.includes('{{') ? macro(k, ctx) : k; };
   const trig = LORE_TRIGGER[type] || [type];
   const card: [string, unknown][] = [['matchPersona', persona?.description], ['matchCharDesc', char?.description], ['matchCharPersonality', char?.personality], ['matchCharNote', char?.depthPrompt?.prompt], ['matchScenario', char?.scenario], ['matchCreatorNotes', char?.creatorNotes]];
@@ -738,8 +763,6 @@ function noteDue(chat: Chat, msgs: Msg[]): boolean {
   const f = Math.round(Number(chat.note.freq ?? 1)); if (!Number.isFinite(f) || f === 1) return true; if (f <= 0) return false;
   const n = msgs.filter(m => m.role === 'user' && !m.hidden).length; return n > 0 && n % f === 0;
 }
-/** 기록이 길어 잘려 나간 앞부분 가운데 고정한 메시지 — 고정한 것은 오래돼도 프롬프트에 남는다 */
-const pinnedBefore = (source: Msg[], history: PromptMsg[], start: number): PromptMsg[] => source.length === history.length ? history.slice(0, start).filter((_h, i) => source[i]?.pin === true) : [];
 /** 기록 가공 훅: 프롬프트에 싣기 전에 기록을 "이번에 말할 캐릭터가 보고 들은 것"으로 바꾼다 (귓속말 · 자리에 없던 동안 · 끊긴 말 — src/threads 가 건다). 메시지를 고치려면 원본이 아니라 복사본을 돌려줘야 한다 */
 export type HistoryLens = (source: Msg[], o: { chat: Chat; char: Char; chars: Char[]; type: string }) => Msg[];
 let historyLens: HistoryLens | null = null;
@@ -758,17 +781,25 @@ function buildTalkPrompt({ chat, char, chars, persona, preset, msgs, type = 'nor
   if (type === 'regen' || type === 'swipe') source = source.slice(0, -1);
   const live = liveDirect(source, type);   // 연출 지시는 그 지시로 쓰는 답변 한 번에만 지시문으로 실린다
   if ((S.settings.direct || {}).past !== 'note') source = source.filter(m => !m.direct || m === live);
-  const history: PromptMsg[] = source.map((m, i) => {
-    const depth = source.length - 1 - i, t = Clock.timeOf(chat, m);
-    if (m.direct && m.role === 'user') return { role: 'user', content: directText(msgText(m), m === live, mx) as string, src: 'history' };
+  // 기록은 필요한 자리만 가공한다 (2,000개 대화에서 128k 예산 밖 앞부분까지 매 턴 정규식을 돌리지 않게)
+  const formatted = new Map<number, PromptMsg>();
+  const formatAt = (i: number): PromptMsg => {
+    let hit = formatted.get(i); if (hit) return hit;
+    const m = source[i], depth = source.length - 1 - i, t = Clock.timeOf(chat, m);
+    if (m.direct && m.role === 'user') { hit = { role: 'user', content: directText(msgText(m), m === live, mx) as string, src: 'history' }; formatted.set(i, hit); return hit; }
     const stamp = clockMode === 'none' ? '' : new Date(t).toDateString() === today ? `[${hhmm(t)}] ` : `[${new Date(t).getMonth() + 1}/${new Date(t).getDate()} ${hhmm(t)}] `;
     let text = applyRegex(msgText(m), { who: m.role === 'user' ? 'user' : 'ai', target: 'prompt', depth, charId: m.charId, ctx });
-    if (m.role === 'system') return { role: 'system', content: `[${text}]`, src: 'history' };
+    if (m.role === 'system') { hit = { role: 'system', content: `[${text}]`, src: 'history' }; formatted.set(i, hit); return hit; }
     if (m.role === 'assistant' && !inCall && talkPhotos.history) { try { text = talkPhotos.history(m, text, chat); } catch (e) { console.warn('[사진 기록]', e); } }   // 보낸 사진을 제자리에 다시 적는다 (통화 중에는 싣지 않는다)
     if (m.role === 'assistant' && isGroup) text = text.split('\n').filter(l => l.trim()).map(l => `${m.name || char.name}: ${l}`).join('\n');
-    return { role: m.role, content: `${stamp}${text}`, src: 'history', images: m.images?.length ? m.images : undefined };
-  });
-  const lore = scanLore(loreBooksFor(chat, chars, persona), history, ctx, { state: (chat.loreState ||= {}) as LoreState, count: msgs.length, commit, type, char, persona, names: source.map(m => m.role === 'system' ? '' : m.role === 'user' ? ctx.user as string : (m.name || char.name)) });
+    hit = { role: m.role, content: `${stamp}${text}`, src: 'history', images: m.images?.length ? m.images : undefined };
+    formatted.set(i, hit); return hit;
+  };
+  const books = loreBooksFor(chat, chars, persona);
+  const tailLen = Math.min(source.length, Math.max(32, loreScanNeed(books))), tailFrom = source.length - tailLen;
+  const history: PromptMsg[] = [];
+  for (let i = tailFrom; i < source.length; i++) history.push(formatAt(i));
+  const lore = scanLore(books, history, ctx, { state: (chat.loreState ||= {}) as LoreState, count: msgs.length, commit, type, char, persona, names: source.slice(tailFrom).map(m => m.role === 'system' ? '' : m.role === 'user' ? ctx.user as string : (m.name || char.name)) });
   const card = (c: Char) => [`<character name="${c.name}">`, macro(c.description, { ...ctx, char: c.name }), c.personality && `Personality: ${macro(c.personality, { ...ctx, char: c.name })}`, c.scenario && `Situation: ${macro(c.scenario, { ...ctx, char: c.name })}`, c.mesExample && `How they talk:\n${macro(c.mesExample, { ...ctx, char: c.name }).replace(/<START>/gi, '').trim()}`, '</character>'].filter(Boolean).join('\n');
   const before: PromptMsg[] = [{ role: 'system', src: '대화 모드 지시문', content: `<instructions>\n${mx(M.talkPrompt || TALK_DEFAULT)}${inCall || inScene ? '' : '\n\n' + mx(TALK_LINES)}${isGroup ? `\nThis is a group chat. You write only ${char.name}'s messages; ${chars.filter(c => c.id !== char.id).map(c => c.name).join(', ')} write their own, so never speak for them.` : ''}\n</instructions>` },
     { role: 'system', src: '캐릭터 카드', content: [card(char), ...chars.filter(c => c.id !== char.id).map(card)].join('\n\n') }];
@@ -805,9 +836,13 @@ function buildTalkPrompt({ chat, char, chars, persona, preset, msgs, type = 'nor
   const tail: PromptMsg = { role: 'user', src: inCall ? '지금 상황' : '지금 상황 · 명령 안내', content: `<context>\n${situation}\n</context>${M.commands === false || type === 'impersonate' || inCall ? '' : '\n\n' + mx(TALK_COMMANDS.replace('{{clock_command}}', Clock.command(chat) ? '\n' + Clock.command(chat) : '').replace('{{call_command}}', !inCall && (S.settings as { call?: { aiCall?: boolean } }).call?.aiCall !== false ? TALK_CALL_COMMAND : '').replace('{{photo_command}}', inCall ? '' : talkPhotos.line ? talkPhotos.line(chat) : TALK_SELFIE_LINE))}` };
   const fixed = [...before, ...late, tail].reduce((n, m) => n + tokens(m.content) + 4, 0);
   const budget = Math.max(500, (P.contextSize || 128000) - (P.maxTokens || 4096) - fixed - (S.settings.format?.tokenPadding || 0));
-  let used = 0, start = history.length;
-  for (let i = history.length - 1; i >= 0; i--) { const t = tokens(history[i].content) + 4; if (used + t > budget && start < history.length) break; used += t; start = i; }
-  const out = [...before, ...pinnedBefore(source, history, start), ...history.slice(start), ...late, tail];   // 고정한 메시지는 잘려도 남긴다
+  let used = 0, start = source.length;
+  const kept: PromptMsg[] = [];
+  for (let i = source.length - 1; i >= 0; i--) { const pm = formatAt(i), t = tokens(pm.content) + 4; if (used + t > budget && start < source.length) break; used += t; start = i; kept.push(pm); }
+  kept.reverse();
+  const pinned: PromptMsg[] = [];
+  for (let i = 0; i < start; i++) if (source[i]?.pin === true) pinned.push(formatAt(i));
+  const out = [...before, ...pinned, ...kept, ...late, tail];   // 고정한 메시지는 잘려도 남긴다
   return { messages: out, total: out.reduce((n, m) => n + tokens(m.content) + 4, 0), lore, dropped: start, ctx, talk: true };
 }
 
@@ -869,19 +904,35 @@ export function buildPrompt({ chat, char, chars, persona, preset, msgs, type = '
   const live = liveDirect(source, type);   // 연출 지시는 그 지시로 쓰는 답변 한 번에만 지시문으로 실린다
   if ((S.settings.direct || {}).past !== 'note') source = source.filter(m => !m.direct || m === live);
   if (rz.addToPrompts) for (let i = source.length - 1; i >= 0 && withThink.size < (rz.maxAdditions ?? 1); i--) if (source[i].role === 'assistant' && source[i].swipes[source[i].sw]?.reasoning) withThink.add(source[i]);
-  const history: PromptMsg[] = source.map((m, i) => {
-    const depth = source.length - 1 - i;
+  const formatted = new Map<number, PromptMsg>();
+  const formatAt = (i: number): PromptMsg => {
+    let hit = formatted.get(i); if (hit) return hit;
+    const m = source[i], depth = source.length - 1 - i;
     let text = applyRegex(msgText(m), { who: m.role === 'user' ? 'user' : 'ai', target: 'prompt', depth, charId: m.charId, ctx });
-    if (m.direct && m.role === 'user') { const dt = directText(text, m === live, mx) as string; return R ? { role: 'system', content: dt, name: '', src: 'history' } : { role: 'user', content: dt, src: 'history', images: m.images?.length ? m.images : undefined }; }
+    if (m.direct && m.role === 'user') { const dt = directText(text, m === live, mx) as string; hit = R ? { role: 'system', content: dt, name: '', src: 'history' } : { role: 'user', content: dt, src: 'history', images: m.images?.length ? m.images : undefined }; formatted.set(i, hit); return hit; }
     if (withThink.has(m)) text = `${mx(rz.prefix)}${applyRegex(m.swipes[m.sw].reasoning, { who: 'reason', target: 'prompt', depth, charId: m.charId, ctx })}${mx(rz.suffix)}${mx(rz.separator)}${text}`;
-    if (R) return { role: m.role, content: text, name: m.role === 'system' ? '' : m.role === 'user' ? ctx.user : (m.name || char.name), src: 'history' };
+    if (R) { hit = { role: m.role, content: text, name: m.role === 'system' ? '' : m.role === 'user' ? ctx.user : (m.name || char.name), src: 'history' }; formatted.set(i, hit); return hit; }
     if (m.role === 'assistant' && isGroup && P.namesInGroup !== false) text = `${m.name || char.name}: ${text}`;
     if (m.role === 'system') text = `[${text}]`;
-    return { role: m.role === 'system' ? 'system' : m.role, content: text, src: 'history', images: m.images?.length ? m.images : undefined };
-  });
+    hit = { role: m.role === 'system' ? 'system' : m.role, content: text, src: 'history', images: m.images?.length ? m.images : undefined };
+    formatted.set(i, hit); return hit;
+  };
+  const takeBudget = (budget: number) => {
+    let used = 0, start = source.length;
+    const kept: PromptMsg[] = [];
+    for (let i = source.length - 1; i >= 0; i--) { const pm = formatAt(i), t = tokens(pm.content) + 4; if (used + t > budget && start < source.length) break; used += t; start = i; kept.push(pm); }
+    kept.reverse();
+    const pinned: PromptMsg[] = [];
+    for (let i = 0; i < start; i++) if (source[i]?.pin === true) pinned.push(formatAt(i));
+    return { start, hist: [...pinned, ...kept] };
+  };
 
-  // 2) 로어북
-  const lore = scanLore(loreBooksFor(chat, chars, persona), history, ctx, { state: (chat.loreState ||= {}) as LoreState, count: msgs.length, commit, type, char, persona, names: source.map(m => m.role === 'system' ? '' : m.role === 'user' ? ctx.user as string : (m.name || char.name)) });
+  // 2) 로어북 (필요한 깊이만큼 끝부분만 가공해 넘긴다)
+  const books = loreBooksFor(chat, chars, persona);
+  const tailLen = Math.min(source.length, Math.max(32, loreScanNeed(books))), tailFrom = source.length - tailLen;
+  const history: PromptMsg[] = [];
+  for (let i = tailFrom; i < source.length; i++) history.push(formatAt(i));
+  const lore = scanLore(books, history, ctx, { state: (chat.loreState ||= {}) as LoreState, count: msgs.length, commit, type, char, persona, names: source.slice(tailFrom).map(m => m.role === 'system' ? '' : m.role === 'user' ? ctx.user as string : (m.name || char.name)) });
   const at = (pos: string) => lore.filter(e => e.position === pos).map(e => e.text).join('\n');
   ctx.outlets = {};
   for (const e of lore) if (e.position === 'outlet') (ctx.outlets[(e.outlet || e.name) as string] ||= []).push(e.text);
@@ -939,9 +990,7 @@ export function buildPrompt({ chat, char, chars, persona, preset, msgs, type = '
     const cost = (m: PromptMsg) => tokens(m.content) + 4;
     const fixed = [...head, ...inject].reduce((s, m) => s + cost(m), 0) + tokens(jb) + tokens(bias);
     const budget = Math.max(500, (P.contextSize || 128000) - (P.maxTokens || 4096) - fixed - (F.tokenPadding || 0));
-    let used = 0, start = history.length;
-    for (let i = history.length - 1; i >= 0; i--) { const t = cost(history[i]); if (used + t > budget && start < history.length) break; used += t; start = i; }
-    const hist = [...pinnedBefore(source, history, start), ...history.slice(start)], cont = type === 'continue' && hist[hist.length - 1]?.role === 'assistant';
+    const { start, hist } = takeBudget(budget), cont = type === 'continue' && hist[hist.length - 1]?.role === 'assistant';
     for (const j of inject.sort((a, b) => +b.depth - +a.depth || ordOf(a.order) - ordOf(b.order))) {
       const d = cont && j.depth === 0 ? 1 : j.depth;
       hist.splice(Math.max(0, hist.length - +d), 0, { role: j.role, content: j.content, name: j.role === 'user' ? ctx.user : j.role === 'assistant' ? ctx.char : '', src: j.src });
@@ -991,13 +1040,7 @@ export function buildPrompt({ chat, char, chars, persona, preset, msgs, type = '
   // 5) 컨텍스트 예산에 맞춰 오래된 기록부터 제외
   const fixed = [...before, ...after, ...inject].reduce((n, m) => n + tokens(m.content) + 4, 0);
   const budget = Math.max(500, (P.contextSize || 128000) - (P.maxTokens || 4096) - fixed - (F.tokenPadding || 0));
-  let used = 0, start = history.length;
-  for (let i = history.length - 1; i >= 0; i--) {
-    const t = tokens(history[i].content) + 4;
-    if (used + t > budget && start < history.length) break;
-    used += t; start = i;
-  }
-  const hist = [...pinnedBefore(source, history, start), ...history.slice(start)];
+  const { start, hist } = takeBudget(budget);
   if (F.ccChatStart && hist.length) hist.unshift({ role: 'system', content: mx(F.ccChatStart), src: '대화 시작 표시' });
   for (const j of inject.sort((a, b) => +b.depth - +a.depth || ordOf(a.order) - ordOf(b.order))) {
     const idx = Math.max(0, hist.length - +j.depth);

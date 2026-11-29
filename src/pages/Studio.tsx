@@ -1,22 +1,26 @@
 // 기능: 번역 · 삽화 · 에셋 · 보조 연결 설정 + 기능 모듈이 꽂은 탭
 import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { Btn } from '../kit';
-import type { FormDefs, Opt } from '../studio/parts';
-import * as libIllust from '../lib/illust';
 import * as libHooks from '../lib/hooks';
-import * as libAssets from '../lib/assets';
-import { S, chatConns, on } from '../lib/core';
-import { Host, LForm, PageHead, textModal } from '../studio/parts';
+import { on } from '../lib/core';
+import { Host, PageHead } from '../studio/parts';
+import { lazyComp } from '../lib/lazy';
 import { t } from '../i18n';
-import { JobsTable } from '../reach/jobs';
 
-interface StudioSettings { illust: { backend: string } }
+const JobsTable = lazyComp(() => import('../reach/jobs').then(m => m.JobsTable));
+const FallbackStudioTab = lazyComp(() => import('../studio/FallbackTabs').then(m => m.FallbackStudioTab));
 
 // 화면을 떠났다 돌아와도 남는 탭
 let tab = '번역';
 const TAB_ORDER = ['번역', '장기기억', '삽화', '에셋', '보조 연결', '일정', '표정', '벡터 검색'];   // 자주 여는 장기기억은 번역 바로 뒤
 
 export const page = { name: 'studio', Component: Studio };
+
+/** 기능 화면을 열기 직전(또는 누르기 시작할 때): 지금 열릴 탭의 코드만 먼저 받는다 (모든 탭을 한꺼번에 받아 연결을 막지 않게) */
+export function preloadStudioTab(name = tab): Promise<unknown> | void {
+  if (name === '보조 연결') return JobsTable.preload();
+  const ext = libHooks.X.studio.find(x => x.title === name);
+  if (ext?.preload) return ext.preload();
+}
 
 /** 탭 제목은 식별자(한국어, 확장이 같은 제목으로 기본 탭을 대신함). 화면에는 아는 제목이면 번역해서 */
 const TAB_KEYS: Record<string, string> = { '번역': 'studio.tab.translate', '삽화': 'studio.tab.illust', '에셋': 'studio.tab.assets', '보조 연결': 'studio.tab.helpers', '일정': 'studio.tab.schedule', '표정': 'studio.tab.expressions', '벡터 검색': 'studio.tab.vectors', '장기기억': 'studio.tab.memoria', '읽어 주기': 'studio.tab.tts' };
@@ -40,7 +44,7 @@ const Pane = memo(function Pane({ mode, make }: { mode: Mode; make: () => ReactN
   return mode === 'shown' ? <div style={{ display: 'contents' }}>{body}</div> : <div className={mode === 'warm' ? 'st-warm' : undefined} hidden={mode === 'kept'} inert aria-hidden="true">{body}</div>;
 }, (a, b) => a.mode === b.mode);
 
-const idle = (f: () => void) => { const w = window as unknown as { requestIdleCallback?: (f: () => void, o?: { timeout: number }) => number }; if (w.requestIdleCallback) w.requestIdleCallback(f, { timeout: 3000 }); else setTimeout(f, 200); };
+const idle = (f: () => void) => { const w = window as unknown as { requestIdleCallback?: (f: () => void, o?: { timeout: number }) => number }; if (w.requestIdleCallback) w.requestIdleCallback(f, { timeout: 2500 }); else setTimeout(f, 180); };
 
 function Studio() {
   const [, bump] = useState(0), re = () => bump(x => x + 1);
@@ -53,68 +57,40 @@ function Studio() {
     else { if (again || p.ver !== ver.current) { p.n++; p.ver = ver.current; } p.warm = false; }
     tab = n; re();
   };
-  const st = S.settings as unknown as StudioSettings, sv = () => S.set({});
-  const { NAI_MODELS, PLAN_PROMPT, TRANSLATE_PROMPT } = libIllust, { ASSET_PROMPT } = libAssets;
-  const conns: Opt[] = [['', t('studio.connDefault')], ...chatConns().map(c => [c.id, `${c.name}${c.model ? ' · ' + c.model : ''}`] as const)];
-  const il = st.illust, nai = il.backend === 'nai', api = il.backend === 'openai' || il.backend === 'gemini', sd = il.backend === 'a1111';
-  const card = (defs: FormDefs, ...rest: ReactNode[]) => <div className="card"><LForm obj={st} defs={defs} onChange={sv} />{rest}</div>;
 
   const views: Record<string, () => ReactNode> = {
-    '번역': () => card([{ section: t('studio.tab.translate') },
-      { k: 'translate.auto', label: t('studio.tr.auto'), type: 'check' }, { k: 'translate.lang', label: t('studio.tr.lang'), half: true },
-      { k: 'translate.autoInput', label: t('studio.tr.autoInput'), type: 'check' }, { k: 'translate.inputLang', label: t('studio.tr.inputLang'), half: true },
-      { k: 'translate.context', label: t('studio.tr.context'), type: 'num', min: 0, max: 10, half: true }, { k: 'translate.maxTokens', label: t('studio.maxTokens'), type: 'num', half: true },
-      { k: 'helpers.translate', label: t('studio.tr.conn'), type: 'select', opts: conns },
-      { k: 'translate.prompt', label: t('studio.tr.prompt'), type: 'area', rows: 6, ph: TRANSLATE_PROMPT, hint: t('studio.tr.promptHint') }],
-      <p className="hint" key="h">{t('studio.tr.hint')}</p>),
-    '삽화': () => card([{ section: t('studio.tab.illust') },
-      { k: 'illust.auto', label: t('studio.il.auto'), type: 'check' },
-      { k: 'illust.mode', label: t('studio.il.mode'), type: 'select', opts: [['plan', t('studio.il.modePlan')], ['call', t('studio.il.modeCall')]], half: true }, { k: 'illust.every', label: t('studio.il.every'), type: 'num', min: 1, third: true }, { k: 'illust.maxScenes', label: t('studio.il.maxScenes'), type: 'num', min: 1, max: 6, third: true },
-      { k: 'illust.backend', label: t('studio.il.backend'), type: 'select', opts: [['nai', 'NovelAI'], ['openai', t('studio.il.openai')], ['gemini', t('studio.il.gemini')], ['a1111', 'Stable Diffusion WebUI']], half: true, live: true },
-      nai && { k: 'illust.naiKey', label: t('studio.il.naiKey'), type: 'password', half: true },
-      nai && { k: 'illust.model', label: t('studio.il.model'), type: 'select', opts: NAI_MODELS, half: true },
-      nai && { k: 'illust.sampler', label: t('studio.il.sampler'), type: 'select', opts: ['k_euler_ancestral', 'k_euler', 'k_dpmpp_2m', 'k_dpmpp_2m_sde', 'k_dpmpp_sde', 'k_dpmpp_2s_ancestral'], half: true },
-      api && { k: 'illust.connId', label: t('studio.il.connId'), type: 'select', opts: [['', t('studio.il.pick')], ...chatConns().map(c => [c.id, c.name] as const)], half: true },
-      api && { k: 'illust.imgModel', label: t('studio.il.imgModel'), ph: il.backend === 'gemini' ? 'gemini-3.1-flash-image' : 'gpt-image-1', half: true },
-      sd && { k: 'illust.a1111', label: t('studio.il.a1111'), half: true },
-      { k: 'illust.width', label: t('studio.il.width'), type: 'num', step: 64, third: true }, { k: 'illust.height', label: t('studio.il.height'), type: 'num', step: 64, third: true },
-      (nai || sd) && { k: 'illust.steps', label: t('studio.il.steps'), type: 'num', third: true },
-      (nai || sd) && { k: 'illust.scale', label: t('studio.il.scale'), type: 'num', step: 0.5, third: true },
-      { k: 'illust.style', label: t('studio.il.style'), ph: 'watercolor, soft lighting …' }, { k: 'illust.direction', label: t('studio.il.direction'), ph: t('studio.il.directionPh') }, { k: 'illust.world', label: t('studio.il.world'), ph: t('studio.il.worldPh') },
-      { k: 'illust.playerMode', label: t('studio.il.player'), type: 'select', opts: [['auto', t('studio.il.playerAuto')], ['always', t('studio.il.playerAlways')], ['never', t('studio.il.playerNever')]], half: true }, { k: 'illust.contextMessages', label: t('studio.il.context'), type: 'num', half: true }, { k: 'illust.negative', label: t('studio.il.negative') },
-      { k: 'illust.quality', label: t('studio.il.quality'), type: 'check' },
-      { k: 'helpers.illust', label: t('studio.il.conn'), type: 'select', opts: conns },
-      { k: 'illust.planPrompt', label: t('studio.il.planPrompt'), type: 'area', rows: 5, ph: PLAN_PROMPT.slice(0, 500) + ' …', hint: t('studio.il.planPromptHint') }],
-      <div className="row" key="a"><Btn label={t('studio.il.showDefault')} cls="ghost" ic="note" onClick={() => textModal(t('studio.il.defaultTitle'), 'regex-out', PLAN_PROMPT)} /></div>,
-      <div className="row" key="b"><Btn label={t('studio.il.refresh')} cls="ghost" ic="refresh" onClick={() => show(tab, true)} /></div>,
-      <p className="hint" key="h">{t('studio.il.hint')}</p>),
-    '에셋': () => card([{ section: t('studio.as.section') },
-      { k: 'assets.inject', label: t('studio.as.inject'), type: 'check' }, { k: 'assets.max', label: t('studio.as.max'), type: 'num', min: 1, max: 6, half: true },
-      { k: 'assets.random', label: t('studio.as.random'), type: 'check' },
-      { k: 'assets.prompt', label: t('studio.as.prompt'), type: 'area', rows: 5, ph: ASSET_PROMPT, hint: t('studio.as.promptHint') }],
-      <p className="hint" key="h">{t('studio.as.hint')}</p>),
+    '번역': () => <FallbackStudioTab kind="번역" refresh={() => show(tab, true)} />,
+    '삽화': () => <FallbackStudioTab kind="삽화" refresh={() => show(tab, true)} />,
+    '에셋': () => <FallbackStudioTab kind="에셋" refresh={() => show(tab, true)} />,
     // 일(작업 키) → 연결 · 모델 표. 작업 키 목록은 src/reach/jobs.tsx 의 JOBS 한 곳에서 나온다
     '보조 연결': () => <JobsTable />,
   };
   // 기능 모듈이 등록한 탭이 같은 이름의 기본 탭을 대신한다
-  for (const t of libHooks.X.studio) views[t.title] = () => <ExtTab render={() => t.render()} />;
+  for (const x of libHooks.X.studio) views[x.title] = () => <ExtTab render={() => x.render()} />;
   // 탭 순서는 옛 판과 같게 (기능이 등록되는 순서가 달라져도). 여기에 없는 탭은 등록된 순서대로 뒤에 온다
-  const rank = (t: string) => { const i = TAB_ORDER.indexOf(t); return i < 0 ? TAB_ORDER.length : i; };
-  const names = Object.keys(views).map((t, i) => [t, i] as const).sort((a, b) => rank(a[0]) - rank(b[0]) || a[1] - b[1]).map(x => x[0]);
+  const rank = (k: string) => { const i = TAB_ORDER.indexOf(k); return i < 0 ? TAB_ORDER.length : i; };
+  const names = Object.keys(views).map((k, i) => [k, i] as const).sort((a, b) => rank(a[0]) - rank(b[0]) || a[1] - b[1]).map(x => x[0]);
   if (!views[tab]) tab = names[0];
   if (!panes.has(tab)) panes.set(tab, { n: 0, warm: false, ver: ver.current });
 
   useEffect(() => {
     // 보이는 탭에서 고친 설정은 그 탭에는 이미 반영돼 있다. 숨은 탭만 다음에 열 때 새로 그린다
     const off = on('settings', () => { ver.current++; const a = panes.get(tab); if (a && !a.warm) a.ver = ver.current; });
-    // 탭 코드만 한가할 때 받아 둔다 (네트워크 · 해석만). 숨은 탭을 미리 그려 두지는 않는다 — 이 화면에 올 때마다 모든 탭을 그리느라 몇 초씩 버벅였다. 탭은 누를 때 그린다
-    let alive = true; idle(() => { if (alive) for (const x of libHooks.X.studio) void x.preload?.(); });
+    // 지금 열린 탭부터 먼저 받고, 나머지 탭 코드는 한가할 때 하나씩 차례로 받는다 (한꺼번에 10개를 쏘아 Termux HTTP/1.1 연결을 막지 않게)
+    let alive = true;
+    const queue = libHooks.X.studio.filter(x => x.title !== tab && x.owner !== 'memoria' && x.preload).map(x => x.preload!);
+    const step = () => {
+      if (!alive || !queue.length) return;
+      const fn = queue.shift()!;
+      idle(() => { if (!alive) return; void Promise.resolve(fn()).catch(() => { }).finally(step); });
+    };
+    void Promise.resolve(preloadStudioTab(tab)).catch(() => { }).finally(() => { if (alive) idle(step); });
     return () => { alive = false; off(); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   return <section className="pagebox st-page"><PageHead eyebrow="features" title={t('studio.title')} />
-    <div className="tabs">{names.map(n => <button key={n} data-tab={n} className={'tab' + (n === tab ? ' on' : '')} onClick={() => { if (n !== tab) show(n); }}>{tabLabel(n)}</button>)}</div>
+    <div className="tabs">{names.map(n => <button key={n} data-tab={n} className={'tab' + (n === tab ? ' on' : '')} onPointerDown={() => void preloadStudioTab(n)} onMouseEnter={() => void preloadStudioTab(n)} onClick={() => { if (n !== tab) show(n); }}>{tabLabel(n)}</button>)}</div>
     {names.filter(n => panes.has(n)).map(n => { const p = panes.get(n)!; return <Pane key={n + ':' + p.n} mode={n === tab ? 'shown' : p.warm ? 'warm' : 'kept'} make={views[n]} />; })}
   </section>;
 }

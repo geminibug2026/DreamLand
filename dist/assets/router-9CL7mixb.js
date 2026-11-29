@@ -1,1 +1,0 @@
-export{t as backFirst,n as beforeGo,r as go,i as pageNames,a as refresh,o as registerPage,s as route}from"./router-BiWTdUPT.js";

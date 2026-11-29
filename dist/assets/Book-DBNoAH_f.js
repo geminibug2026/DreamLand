@@ -1,0 +1,1 @@
+export{t as openDiary}from"./Book-CwiT36VN.js";

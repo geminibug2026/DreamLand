@@ -1,1 +1,0 @@
-var e=new Set,t=0;function n(){t=0;let n=[...e];e.clear();for(let e of n)try{e()}catch(e){console.warn(`[화면]`,e)}}function r(r){e.add(r),t||=requestAnimationFrame(n)}export{r as t};

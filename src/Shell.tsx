@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Avatar, Icon, Moon, mountInto, useEvents } from './kit';
 import type { Char, NavItem } from './types';
 import { menu, openModal } from './ui';
-import { go, route } from './lib/router';
+import { go, preloadPage, route } from './lib/router';
 import { S, emit } from './lib/core';
 import { navItems } from './lib/boot';
 import { startChat } from './chat/start';
@@ -11,7 +11,7 @@ import { t, useLang } from './i18n';
 
 function MoreGrid({ close }: { close: () => void }) {
   return <>{navItems().filter(n => !n[3]).map(([page, label, ic]) =>
-    <button key={page} onClick={() => { close(); go(page); }}><Icon name={ic} size={24} />{label}</button>)}
+    <button key={page} onPointerDown={() => preloadPage(page)} onMouseEnter={() => preloadPage(page)} onClick={() => { close(); go(page); }}><Icon name={ic} size={24} />{label}</button>)}
     <button onPointerDown={() => emit('phone:warm')} onClick={() => { close(); emit('phone:open'); }}><Icon name="device" size={24} />{t('phone.open')}</button></>;
 }
 function moreSheet() {
@@ -22,7 +22,7 @@ export function Rail() {
   useEvents('route', 'rail'); useLang();
   const page = route.page, items = navItems(), rest = items.filter(n => !n[5]);
   const tab = ([p, label, ic, main, en, top]: NavItem) =>
-    <button key={p} className={[main && 'main', top && 'top', page === p && 'on'].filter(Boolean).join(' ') || undefined} data-page={p} title={label} onClick={() => go(p)}>
+    <button key={p} className={[main && 'main', top && 'top', page === p && 'on'].filter(Boolean).join(' ') || undefined} data-page={p} title={label} onPointerDown={() => preloadPage(p)} onMouseEnter={() => preloadPage(p)} onClick={() => go(p)}>
       <Icon name={ic} size={21} /><span className="ko">{label}</span><span className="en">{en || label}</span>
     </button>;
   return <>

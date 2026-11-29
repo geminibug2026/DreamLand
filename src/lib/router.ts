@@ -4,8 +4,12 @@ import { S, emit } from './core';
 
 export type PageRender = (root: HTMLElement, arg?: unknown) => unknown;
 const pages: Record<string, PageRender> = {};
+const preloaders: Record<string, () => unknown> = {};
 export const route: { page: string; arg: unknown; from: string } = { page: '', arg: null, from: '' };
 export const registerPage = (name: string, render: PageRender) => { pages[name] = render; };
+export const registerPreload = (name: string, fn: () => unknown) => { preloaders[name] = fn; };
+/** 화면을 누르기 시작할 때 · 켤 때 그 화면(또는 안의 기본 탭)의 코드를 미리 받는다 */
+export const preloadPage = (name: string) => { try { void preloaders[name]?.(); } catch { /* 무시 */ } };
 /** 등록된 화면 이름들 (등불지기의 open 도구가 쓴다) */
 export const pageNames = () => Object.keys(pages);
 /** 화면을 바꾸기 전에 읽어 둘 것 (대화 화면이 꽂는다): 읽는 동안은 지금 화면을 그대로 두고, 다 읽으면 바꾼다 — 바뀐 화면이 빈 채로 한 번 보였다 채워지지 않게 */

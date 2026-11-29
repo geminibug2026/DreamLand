@@ -1,5 +1,5 @@
 // 홈: 오늘 밤의 창 · 이어서 · 캐릭터 목록(폴더 · 정렬 · 검색 · 카드 크기)
-import { memo, useDeferredValue, useEffect, useMemo, useReducer, useRef, useState, type DragEvent, type ReactNode } from 'react';
+import { memo, useCallback, useDeferredValue, useEffect, useMemo, useReducer, useRef, useState, type DragEvent, type ReactNode } from 'react';
 import { Btn, Emblem, Icon, IconBtn, InkName, useStages, useThumb } from '../kit';
 import type { Char, Folder } from '../types';
 import { charPicker, choiceBox, confirmBox, menu, promptBox, usePaged } from '../ui';
@@ -19,8 +19,20 @@ const importDialog = () => editors().then(m => m.importDialog());
 
 /** 통계: 캐릭터마다 대화방 · 메시지 수 · 처음 만난 날 · 함께한 날 · 마지막 대화 (저장된 숫자만 쓴다 — 메시지를 다시 읽지 않는다) */
 function showStats() {
-  const rows = S.chars.map(c => { const rooms = S.chats.filter(x => x.charIds.includes(c.id)); return { c, rooms: rooms.length, msgs: rooms.reduce((n, x) => n + (x.count || 0), 0), met: firstMet(c.id), days: daysTogether(c.id), last: rooms.reduce((n, x) => Math.max(n, x.updatedAt || 0), 0) }; })
-    .filter(r => r.rooms).sort((a, b) => b.msgs - a.msgs);
+  // 캐릭터 수 × 방 수 이중 순회 대신 한 번에 묶어 O(C + R) 로 집계한다 (캐릭터 수천 장이어도 즉시 열리게)
+  const byChar = new Map<string, { rooms: number; msgs: number; last: number }>();
+  for (const x of S.chats) {
+    const cnt = x.count || 0, upd = x.updatedAt || 0;
+    for (const cid of x.charIds) {
+      let s = byChar.get(cid);
+      if (!s) byChar.set(cid, s = { rooms: 0, msgs: 0, last: 0 });
+      s.rooms++; s.msgs += cnt; if (upd > s.last) s.last = upd;
+    }
+  }
+  const rows = S.chars.flatMap(c => {
+    const s = byChar.get(c.id);
+    return s ? [{ c, rooms: s.rooms, msgs: s.msgs, met: firstMet(c.id), days: daysTogether(c.id), last: s.last }] : [];
+  }).sort((a, b) => b.msgs - a.msgs);
   const total = S.chats.reduce((n, x) => n + (x.count || 0), 0), day = (ts: number) => ts ? new Date(ts).toLocaleDateString() : '—';
   openModal({ title: t('home.stats.title'), wide: true, body: <div className="stats">
     <div className="stats-top"><div><b>{S.chars.length.toLocaleString()}</b><span>{t('home.stats.chars')}</span></div><div><b>{S.chats.length.toLocaleString()}</b><span>{t('home.stats.rooms')}</span></div><div><b>{total.toLocaleString()}</b><span>{t('home.stats.msgs')}</span></div></div>
@@ -183,8 +195,22 @@ function Home() {
 
   const size = Math.min(SIZES.length - 1, S.settings.homeCols ?? 1);
   // 캐릭터 격자 쪽 나누기: 한 쪽 개수는 사용자가 고른다 (실리태번처럼 10 ~ 1000, 기본 50)
+  // 한 쪽에 수백~1000장을 켜도 처음에는 48장만 그리고 스크롤이 가까워지면 48장씩 이어 그려 프레임 끊김을 막는다
   const grid = useRef<HTMLDivElement | null>(null);
   const pg = usePaged(list, { id: 'home-v2', perPage: 50, sizes: [10, 25, 50, 100, 250, 500, 1000], resetKey: [dq, view.sort, view.tag, view.fav, view.folder].join('|') });
+  const pageKey = `${pg.page}|${pg.perPage}|${pg.rows.length}|${dq}|${view.sort}|${view.tag}|${view.fav}|${view.folder}`;
+  const [win, setWin] = useState({ key: pageKey, n: 48 });
+  const shown = win.key === pageKey ? win.n : 48;
+  const ioRef = useRef<IntersectionObserver | null>(null);
+  const moreRef = useCallback((el: HTMLDivElement | null) => {
+    ioRef.current?.disconnect(); ioRef.current = null; if (!el) return;
+    ioRef.current = new IntersectionObserver(es => {
+      if (es.some(e => e.isIntersecting)) setWin(cur => ({ key: pageKey, n: (cur.key === pageKey ? cur.n : 48) + 48 }));
+    }, { rootMargin: '900px 0px' });
+    ioRef.current.observe(el);
+  }, [pageKey, shown]);
+  useEffect(() => () => ioRef.current?.disconnect(), []);
+  const visibleRows = stage > 3 ? pg.rows.slice(0, shown) : pg.rows.slice(0, 12);
   const set = (patch: Partial<typeof view>) => { Object.assign(view, patch); redraw(); };
   const addFolder = async () => { const fo = await newFolder(); if (fo) set({ folder: fo.id }); };
 
@@ -277,7 +303,8 @@ function Home() {
       {folderBar}
       <div className={'hm-grid ' + SIZES[size][0]} ref={el => { grid.current = el; pg.listRef(el); }}>
 
-        {(stage > 3 ? pg.rows : pg.rows.slice(0, 12)).map(c => <Card key={c.id} c={c} name={c.name} sub={c.tags.slice(0, 2).join(' · ')} fav={!!c.fav} noPic={!c.avatar} av={c.avatar} sel={c.id === selId} drag={fs.length > 0} folder={folderName(c)} redraw={redraw} />)}
+        {visibleRows.map(c => <Card key={c.id} c={c} name={c.name} sub={c.tags.slice(0, 2).join(' · ')} fav={!!c.fav} noPic={!c.avatar} av={c.avatar} sel={c.id === selId} drag={fs.length > 0} folder={folderName(c)} redraw={redraw} />)}
+        {stage > 3 && shown < pg.rows.length ? <div ref={moreRef} style={{ gridColumn: '1 / -1', height: 1 }} aria-hidden="true" /> : null}
         {list.length ? null : term || view.tag || view.fav ? <div className="fx-empty hm-none"><SearchNone /><p>{t('home.none.search')}</p></div>
           : view.folder && view.folder !== '-' ? <div className="fx-empty hm-none folder-empty"><FolderNone /><p>{t('home.folder.empty')}</p></div>
           : !S.chars.length ? <div className="fx-empty hm-none"><ArchEmpty /><p>{t('home.none.chars')}</p></div> : null}
