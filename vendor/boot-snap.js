@@ -10,7 +10,24 @@
     var app = document.getElementById('app'); if (!app) return;
     var o = document.createElement('div'); o.id = 'dl-snap'; o.setAttribute('aria-hidden', 'true'); o.setAttribute('inert', '');
     o.innerHTML = S.html;
+    // 떠날 때 걸려 있던 기능 css(삽화 등 — 앱이 나중에 붙이는 것)를 먼저 붙이고, 덮개 속 그림(작은 사본)이 다 풀릴 때까지(길어도 0.3초) 덮개를 숨겨 둔다
+    // — 모양 없는 덮개 · 그림 자리가 빈 덮개가 잠깐 보였다가 바뀌지 않게
+    // 숨길 때 아주 옅게(완전히 숨기면 브라우저가 그림을 칠해 두지 않아, 보이는 순간 그림 자리가 한두 장면 비었다) — 다 되면 몇 장면 뒤에 드러낸다
+    o.style.opacity = '0.01';
+    var wait = 1, shown = false, show = function () { if (--wait !== 0 || shown) return; shown = true; var n = 0, f = function () { if (++n < 4) requestAnimationFrame(f); else o.style.opacity = ''; }; requestAnimationFrame(f); };
+    var have = {}, ls = document.querySelectorAll('link[rel="stylesheet"]');
+    for (var i = 0; i < ls.length; i++) have[ls[i].href] = 1;
+    if (S.css && S.css.length) for (var j = 0; j < S.css.length; j++) {
+      var c = S.css[j]; if (!c || !c.h || have[c.h] || !/^https?:\/\//.test(c.h)) continue; have[c.h] = 1;
+      var l = document.createElement('link'); l.rel = 'stylesheet'; l.href = c.h;
+      if (c.d) for (var k in c.d) l.setAttribute('data-' + k.replace(/[A-Z]/g, function (m) { return '-' + m.toLowerCase(); }), c.d[k]);
+      wait++; l.onload = l.onerror = show; document.head.appendChild(l);
+    }
     document.body.insertBefore(o, app.nextSibling);
+    var im = o.querySelectorAll('img[src]');
+    for (var q = 0; q < im.length; q++) { im[q].setAttribute('decoding', 'sync'); if (im[q].decode) { wait++; im[q].decode().then(show, show); } }   // 칠할 때 그림을 미루지 말고 함께 (빈 자리로 한 장면 보였다가 채워지지 않게)
+    setTimeout(function () { if (wait > 0) { wait = 1; show(); } }, 300);
+    show();
     R.classList.add('dl-snapping');
     var gone = false, t0 = Date.now();
     var done = function () {

@@ -101,7 +101,8 @@ function decorate() {
   document.documentElement.style.setProperty('--sb-w', figWidth(c) + 'px');   // 꾸미기 전의 그림 칸도 같은 너비로 시작한다
   document.documentElement.dataset.sbTools = c.imageTools === 'always' ? 'always' : 'tap';   // 터치 화면의 그림 위 도구: 한 번 누르면 · 항상
   let byId: Map<string, (typeof msgs)[number]> | null = null;   // 메시지가 수천 개여도 칸마다 처음부터 찾지 않게 (꾸밀 칸이 있을 때만 만든다)
-  for (const art of document.querySelectorAll<HTMLElement>('.msgs article.msg[data-id]')) {
+  const app = document.getElementById('app'); if (!app) return;   // 진짜 화면만 (켤 때 잠깐 덮는 지난 화면 #dl-snap 은 건드리지 않는다)
+  for (const art of app.querySelectorAll<HTMLElement>('.msgs article.msg[data-id]')) {
     // 원래 칸이 사라졌으면(그림을 지움) 문단 뒤의 우리 칸도 걷는다
     for (const cl of art.querySelectorAll<HTMLElement>('figure.illust.sb-inline')) if (!origin.get(cl)?.isConnected) cl.remove();
     const m = (byId ||= new Map(msgs.map(x => [x.id, x]))).get(art.dataset.id || ''), sw = m?.swipes?.[m.sw], main = art.querySelector<HTMLElement>('.msg-main');

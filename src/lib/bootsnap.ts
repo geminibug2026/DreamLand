@@ -5,7 +5,8 @@ import { route } from './router';
 import { quickOfBlob } from './blobUrl';
 
 const KEEP_ID = new Set(['app', 'rail', 'page']), BAND = 240, MAX = 1_200_000;   // 화면에 보이는 삽화 두세 장(덮개용 사본)이 들어갈 만큼
-function snap(): { html: string; ready: { sel: string; n: number; pic?: number } } | null {
+type Css = { h: string; d?: Record<string, string> };
+function snap(): { html: string; ready: { sel: string; n: number; pic?: number }; css: Css[] } | null {
   const app = document.getElementById('app'), page = route.page;
   if (!app || !page || document.documentElement.classList.contains('dl-snapping')) return null;
   const clone = app.cloneNode(true) as HTMLElement;
@@ -29,7 +30,13 @@ function snap(): { html: string; ready: { sel: string; n: number; pic?: number }
     };
     prune(l); if (chat) c.setAttribute('data-snap-end', '');   // 대화 칸: 덮개에서는 아래에 붙여 그린다 (스크롤 자리를 재느라 켜기를 늦추지 않게 — css/app.css)
   }
+  // 지금 안 보이는 것(display: none)은 덮개에서 뺀다 — 덮개를 그릴 때는 기능 css(삽화 등)가 아직 없어서, 숨겨 둔 것
+  // (문단 사이로 옮긴 삽화의 원래 칸 · 꾸미기 전 원래 그림 등)이 드러나 같은 그림이 두 번 보였다
+  for (const c of clone.querySelectorAll('*')) { const l = back.get(c); if (l && !l.getClientRects().length && getComputedStyle(l).display === 'none') c.remove(); }
   for (const el of clone.querySelectorAll('script, noscript, template')) el.remove();
+  // 메시지 번호(data-id)를 뗀다: 켜는 동안 기능(삽화 · 장기기억 · 번역 …)이 문서 전체에서 메시지 칸을 찾다가 덮개 속 칸까지 고치지 않게
+  // (삽화가 덮개 속 그림을 '주인 없는 칸'으로 보고 걷어 내 화면이 한 번 출렁였다)
+  for (const el of clone.querySelectorAll('[data-id]')) el.removeAttribute('data-id');
   // 다시 켜면 쓸 수 없는 것: 상태창 · 그림판 · 영상은 같은 크기의 빈자리로, blob 그림 · 큰 data 그림은 자리만
   for (const el of clone.querySelectorAll('iframe, canvas, video, audio, object, embed')) {
     const r = back.get(el)?.getBoundingClientRect(), d = document.createElement('div');
@@ -61,7 +68,14 @@ function snap(): { html: string; ready: { sel: string; n: number; pic?: number }
   const ready: { sel: string; n: number; pic?: number } = page === 'chat' && clone.querySelector('.msgs > article.msg') ? { sel: '.msgs > article.msg', n: 1 } : { sel: '#page *', n: Math.max(1, Math.round(clone.querySelectorAll('#page *').length * 0.5)) };
   // 덮개에 초상이 있으면, 진짜 화면에도 그만큼 초상이 걸린 뒤에 바꿔 끼운다 (바꾸는 순간 초상이 빈 칸으로 보이지 않게)
   const pics = clone.querySelectorAll('#page [style*="data:image"], #page img[src^="data:image"]').length; if (pics) ready.pic = pics;
-  return { html, ready };
+  // 나중에 붙은 기능 css(삽화 · 장기기억 등)도 적어 둔다 — 켤 때 덮개보다 먼저 붙여서 덮개가 지금 모양 그대로 보이게 (vendor/boot-snap.js)
+  const css: Css[] = [];
+  for (const l of document.head.querySelectorAll<HTMLLinkElement>('link[rel="stylesheet"]')) {
+    if (!l.href || l.media === 'print') continue;
+    const d: Record<string, string> = {}; for (const k in l.dataset) d[k] = l.dataset[k] || '';
+    css.push(Object.keys(d).length ? { h: l.href, d } : { h: l.href });
+  }
+  return { html, ready, css };
 }
 
 /** 지금 화면을 적어 둔다 (떠날 때) */
@@ -75,7 +89,7 @@ export function saveBootSnap() {
   try {
     const s = snap();
     if (!s) { localStorage.removeItem('dl-boot-snap'); return; }
-    const put = (html: string) => localStorage.setItem('dl-boot-snap', JSON.stringify({ v: 1, page: route.page, w: innerWidth, h: innerHeight, ts: Date.now(), html, ready: s.ready }));
+    const put = (html: string) => localStorage.setItem('dl-boot-snap', JSON.stringify({ v: 1, page: route.page, w: innerWidth, h: innerHeight, ts: Date.now(), html, ready: s.ready, css: s.css }));
     try { put(s.html); }
     catch { localStorage.removeItem('dl-boot-snap'); put(s.html.replace(/url\(&quot;data:image\/[^&]*&quot;\)|url\("data:image\/[^"]*"\)/g, 'none').replace(/ src="data:image\/[^"]*"/g, ' data-snap-img=""')); }   // 저장 칸이 모자라면 초상을 빼고
   } catch (e) { console.warn('[첫 화면 적기]', e); try { localStorage.removeItem('dl-boot-snap'); } catch { /* 없음 */ } }

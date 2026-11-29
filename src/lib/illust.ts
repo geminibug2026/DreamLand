@@ -147,7 +147,7 @@ export const BACKENDS: Record<string, string> = { nai: 'NovelAI', get openai() {
 /** core 의 기본값에 없는 삽화 설정 (처음 읽을 때 채워 넣는다) */
 export const ILLUST_EXTRA: Bag = { automatic: null, seed: -1, scheduler: 'karras', cfgRescale: 0, useCoords: true, useOrder: true, budgetGuard: true, transparent: false, analysisMode: 'quick',
   presets: [], references: [], library: [], characterVisuals: {}, history: [], placement: 'end', displayWidth: 400, compact: false, sdSampler: 'Euler a',
-  leanPrompt: false, autoSize: true, look: '', frame: 'soft', frameWide: '', frameInk: '', galleryHide: [], analysisTokens: 0,
+  leanPrompt: false, autoSize: true, look: '', frame: 'none', frameWide: '', frameInk: '', galleryHide: [], analysisTokens: 0,
   pageFormat: 'single', panelCount: 0, speechBubbles: false, cutLayout: 'story', imageTools: 'tap' };
 /** 그림 한 장에 얼려 두는 생성 설정 (키 · 이야기 · 인물 서재는 넣지 않는다) */
 export const RENDER_KEYS = ['backend', 'model', 'width', 'height', 'steps', 'scale', 'seed', 'sampler', 'scheduler', 'cfgRescale', 'style', 'negative', 'quality', 'budgetGuard', 'transparent', 'references', 'useCoords', 'useOrder', 'imgModel', 'connId', 'a1111', 'sdSampler'];
@@ -389,6 +389,8 @@ export const Illust = {
     for (const [k, v] of Object.entries(ILLUST_EXTRA)) if (c[k] === undefined) c[k] = clone(v);
     if (!['off', 'review', 'generate'].includes(c.automatic as string)) c.automatic = c.auto ? 'generate' : 'off';
     c.auto = c.automatic !== 'off';
+    // 대화 속 삽화는 테두리 상자 없이 (옛 기본값 'soft' 를 쓰던 설정은 한 번만 바꾼다 — 따로 고른 액자는 그대로)
+    if (!c.frameV2) { if (c.frame === 'soft') c.frame = 'none'; c.frameV2 = 1; }
     return c;
   },
   /** 설정 저장. 바뀌기 전 값은 최대 10개까지 보관한다 (키는 보관하지 않는다) */

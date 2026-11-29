@@ -1,0 +1,1 @@
+export{Gb as backFirst,Kb as beforeGo,qb as go,Jb as pageNames,Yb as refresh,Xb as registerPage,Zb as route}from"./boot-_XvYbIZb.js";
