@@ -149,14 +149,15 @@ async function quickPut(k: string, b: Blob) {
 }
 /** blob 그림 주소의 아주 작은 사본 (켤 때 덮개용 — 없으면 undefined) */
 export const quickOfBlob = (u: string) => { const k = blobKey.get(u); return (k ? quickMap().get(k) : undefined) || byUrl.get(u); };
-// 초상이 아닌 그림(삽화 등)도 덮개에 넣을 작은 사본을 한가할 때 만들어 둔다 (이번 실행 동안만, 최근 12장)
+// 초상이 아닌 그림(삽화 등)도 덮개에 넣을 작은 사본을 한가할 때 만들어 둔다 (이번 실행 동안만, 최근 12장).
+// 너비 720: 휴대폰 화면 폭(3배 화소)에서 480 은 두 배 넘게 늘어나 새로 고칠 때 삽화가 뿌옇게 보였다. 자잘한 그림도 담기게 상한 16만 자
 const byUrl = new Map<string, string>();
-export function quickFor(u: string, b: Blob, px = 480) {
+export function quickFor(u: string, b: Blob, px = 720) {
   setTimeout(async () => {
     if (byUrl.has(u)) return;
     try {
       const url = await tinyOf(b, px, 0.7);
-      if (!url || url.length > 90000) return;
+      if (!url || url.length > 160000) return;
       byUrl.set(u, url); while (byUrl.size > 12) byUrl.delete(byUrl.keys().next().value as string);
     } catch { /* 덮개에 그 그림만 빠진다 */ }
   }, 1500);

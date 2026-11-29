@@ -315,6 +315,11 @@ async function moveAside(kind, store, id, note) {   // _trash 또는 _conflicts 
   return true;
 }
 let lastWrite = 0;
+// 기기(브라우저)마다 "마지막으로 서버 목록을 본 뒤 다른 기기가 쓴 것이 있나" (메모리에만 — 서버를 다시 켜면 모두 '모름'으로 본다).
+// 켤 때 이것만 물어보고, 다른 기기가 쓴 것이 있을 때만 목록을 받아 앱이 그리기 전에 받아 둔다 (켠 뒤 받아 와서 화면을 새로 여는 일이 없게)
+const devSeen = new Map();
+const noteWrite = dev => { for (const [d, s] of devSeen) if (d !== dev) s.foreign = true; };
+const sawList = dev => { if (!dev) return; devSeen.delete(dev); devSeen.set(dev, { foreign: false }); if (devSeen.size > 200) devSeen.delete(devSeen.keys().next().value); };
 /** 레코드 하나 쓰기 (serial 안에서 부른다). value 는 브라우저가 보낸 JSON 값 */
 async function putRec(store, id, value, { dev = '', base, at, keep } = {}) {
   let str = JSON.stringify(value === undefined ? null : value); str = scrubSecrets(str); value = JSON.parse(str);
@@ -325,12 +330,12 @@ async function putRec(store, id, value, { dev = '', base, at, keep } = {}) {
   else if (cur && base !== undefined && cur.hash !== base && cur.dev && cur.dev !== dev) await moveAside('_conflicts', store, id, '다른 기기의 저장과 부딪침');
   const bins = new Map(); const packed = await extractBins(value, bins); await writeBins(bins);
   const meta = { v: 1, store, id, hash, at: at || clock(), dev, size: str.length };
-  await atomicWrite(file, JSON.stringify(meta) + '\n' + JSON.stringify(packed)); lastWrite = clock();
+  await atomicWrite(file, JSON.stringify(meta) + '\n' + JSON.stringify(packed)); lastWrite = clock(); noteWrite(dev);
   return { ok: true, hash };
 }
 async function delRec(store, id, { dev = '', base } = {}) {
   const file = recPath(store, id); const cur = await readMeta(file); if (!cur) return { ok: true, gone: true };
-  await moveAside('_trash', store, id, base !== undefined && cur.hash !== base && cur.dev !== dev ? '다른 기기에서 고친 뒤 지워짐' : ''); lastWrite = clock();
+  await moveAside('_trash', store, id, base !== undefined && cur.hash !== base && cur.dev !== dev ? '다른 기기에서 고친 뒤 지워짐' : ''); lastWrite = clock(); noteWrite(dev);
   return { ok: true };
 }
 // 밀려난 판(_conflicts · _trash) 가운데 한 레코드의 것: 새것부터. 덮이거나 지워지기 전 판을 되살릴 때 고른다
@@ -449,7 +454,7 @@ async function restoreBackup(name) {
   });
   let trashed = 0;
   for (const m of await listMetas()) if (!keepKeys.has(recPath(m.store, m.id).toLowerCase())) { await moveAside('_trash', m.store, m.id, '복원: ' + name); trashed++; }
-  lastWrite = clock();
+  lastWrite = clock(); devSeen.clear();   // 복원: 모든 기기가 '모름'
   return { records: n, written, trashed, pre: pre?.name || '', epoch: newEpoch() };
 }
 let lastDaily = '', lastBig = 0;
@@ -511,7 +516,9 @@ async function storeApi(req, res, url) {
       const perStore = {};
       return send(res, 200, { on: true, epoch: storeEpoch, perStore, dir: STORE_DIR, backupDir: BACKUP_DIR, records: await countRecords(perStore), bytes: await dirSize(STORE_DIR), lastWrite, scrubbed, backups: { count: backups.length, bytes: backups.reduce((n, b) => n + b.size, 0), last: backups[0]?.at || 0 }, now: clock() });
     }
-    if (p === 'list') { const s = url.searchParams.get('store'); return send(res, 200, await listMetas(s && storeOk(s) ? s : '')); }
+    if (p === 'list') { const s = url.searchParams.get('store'); if (!s) sawList(String(url.searchParams.get('dev') || '').slice(0, 64)); return send(res, 200, await listMetas(s && storeOk(s) ? s : '')); }
+    // 켤 때: 이 기기가 마지막으로 목록을 본 뒤 다른 기기가 쓴 것이 있나 (모르는 기기 · 서버를 다시 켠 뒤는 '있다')
+    if (p === 'changed') { const d = String(url.searchParams.get('dev') || '').slice(0, 64), s = devSeen.get(d); return send(res, 200, { foreign: !s || s.foreign, epoch: storeEpoch }); }
     if (p === 'dump') {   // 한꺼번에 받기: 줄 단위 JSON 으로 흘려 보낸다
       const only = url.searchParams.get('store'), except = new Set(String(url.searchParams.get('except') || '').split(',').filter(Boolean));
       res.writeHead(200, { 'Content-Type': 'application/x-ndjson; charset=utf-8', 'Cache-Control': 'no-store', ...SEC_HEADERS });

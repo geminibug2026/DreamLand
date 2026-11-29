@@ -126,7 +126,7 @@ export function lintFind(find: unknown): Lint {
 }
 
 /** 스크립트 전체 진단 (찾기 + 바꾸기 · 대상 · 깊이 · 매크로의 어긋남). lintFind 의 결과에 issues 를 덧붙여 돌려준다 */
-export interface ScriptLike { find?: unknown; replace?: unknown; trim?: unknown; onUser?: unknown; onAI?: unknown; onSlash?: unknown; onLore?: unknown; onReason?: unknown; mode?: unknown; subst?: unknown; minDepth?: unknown; maxDepth?: unknown; runOnEdit?: unknown }
+export interface ScriptLike { find?: unknown; replace?: unknown; trim?: unknown; trimAt?: unknown; onUser?: unknown; onAI?: unknown; onSlash?: unknown; onLore?: unknown; onReason?: unknown; mode?: unknown; subst?: unknown; minDepth?: unknown; maxDepth?: unknown; runOnEdit?: unknown }
 export function lintScript(r: ScriptLike): Lint {
   const res = lintFind(r?.find), is = res.issues, rep = String(r?.replace ?? ''), find = String(r?.find ?? '');
   const num = (v: unknown) => (v == null || v === '' || isNaN(+v) ? null : +v);
@@ -139,7 +139,7 @@ export function lintScript(r: ScriptLike): Lint {
   }
   if (/\$&|\$`|\$'/.test(rep)) is.push(issue('info', t('regex.lint.dollarSpecial')));
   const trims = Array.isArray(r.trim) ? (r.trim as unknown[]).filter(Boolean) : [];
-  if (trims.length && !/\$\d+|\$<[^>]+>|\{\{match\}\}/i.test(rep)) is.push(issue('info', t('regex.lint.trimNoCapture')));
+  if (trims.length && r.trimAt !== 'result' && !/\$\d+|\$<[^>]+>|\{\{match\}\}/i.test(rep)) is.push(issue('info', t('regex.lint.trimNoCapture')));   // 결과에서 지우는 스크립트는 가져오는 부분이 없어도 된다
   if (find.includes('{{') && Number(r.subst ?? 1) === 0) is.push(issue('warn', t('regex.lint.macroNoSubst')));
   if (find.includes('{{') && Number(r.subst ?? 1) === 1) is.push(issue('info', t('regex.lint.macroRaw')));
   const lo = num(r.minDepth), hi = num(r.maxDepth);

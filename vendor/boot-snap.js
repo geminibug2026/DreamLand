@@ -21,7 +21,8 @@
     addEventListener('pointerdown', done, true); addEventListener('keydown', done, true);
     var tick = function () {
       if (gone) return;
-      var pics = !S.ready.pic || Date.now() - t0 > 3000 || app.querySelectorAll('#page [style*="url("], #page img[src]').length >= S.ready.pic;   // 덮개의 초상만큼 진짜에도 초상이 걸렸나
+      // 덮개의 그림만큼 진짜에도 그림이 걸렸나 — 주소만 붙고 아직 풀리지 않은 그림은 세지 않는다 (걷는 순간 그림 자리가 비었다가 깜빡이며 뜨지 않게)
+      var pics = !S.ready.pic || Date.now() - t0 > 3000 || (function () { var n = app.querySelectorAll('#page [style*="url("]').length, im = app.querySelectorAll('#page img[src]'); for (var i = 0; i < im.length; i++) if (im[i].complete && im[i].naturalWidth > 0) n++; return n >= S.ready.pic; })();
       if (pics && app.querySelectorAll(S.ready.sel).length >= S.ready.n) { requestAnimationFrame(function () { requestAnimationFrame(done); }); return; }
       if (Date.now() - t0 > 6000) return done();
       requestAnimationFrame(tick);

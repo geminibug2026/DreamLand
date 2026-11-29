@@ -7,7 +7,7 @@ import { DB, emit, setLazyGate } from '../lib/core';
 import { chatOfId } from '../lib/msgstore';
 import { SERVER_HEADERS, Server } from '../lib/server';
 import { decode, keepSecrets, type Json } from './codec';
-import { STORES, primeBases, holdReconcile } from './mirror';
+import { STORES, primeBases, holdReconcile, prePull, type MirrorDb } from './mirror';
 import { t } from '../i18n';
 
 const MARK = 'dl-hydrating', MARK_REST = 'dl-hydrating-rest';
@@ -157,6 +157,8 @@ export async function hydrateFromServer(): Promise<boolean> {
   if (!again && !(await browserEmpty())) {
     // 먼저 것은 다 가져왔는데 대화 기록 · 기억 · 그림을 가져오다 끊겼다: 뒤에서 마저
     if (lsGet(MARK_REST) === '1') holdReconcile(background([]).catch(e => console.warn('[자료 폴더] 마저 가져오지 못함', e)));
+    // 다른 기기가 서버에서 바꾼 것이 있으면 앱이 저장소를 읽기 전에 받아 둔다 (켠 뒤 받아 와서 화면을 새로 열지 않게)
+    else { const n = await prePull(DB as unknown as MirrorDb).catch(() => 0); if (n) console.info(`[자료 폴더] 켜기 전에 다른 기기의 것 ${n}개를 받음`); }
     return false;
   }
   let total = 0;

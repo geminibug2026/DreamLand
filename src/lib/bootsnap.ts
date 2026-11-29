@@ -4,7 +4,7 @@
 import { route } from './router';
 import { quickOfBlob } from './blobUrl';
 
-const KEEP_ID = new Set(['app', 'rail', 'page']), BAND = 240, MAX = 700_000;
+const KEEP_ID = new Set(['app', 'rail', 'page']), BAND = 240, MAX = 1_200_000;   // 화면에 보이는 삽화 두세 장(덮개용 사본)이 들어갈 만큼
 function snap(): { html: string; ready: { sel: string; n: number; pic?: number } } | null {
   const app = document.getElementById('app'), page = route.page;
   if (!app || !page || document.documentElement.classList.contains('dl-snapping')) return null;
@@ -68,6 +68,9 @@ function snap(): { html: string; ready: { sel: string; n: number; pic?: number }
 let snapAt = 0;
 export function saveBootSnap() {
   if (Date.now() - snapAt < 1500) return;   // 창을 숨길 때 · 닫을 때(pagehide)가 잇달아 오면 한 번만 찍는다 (한 번에 0.2초 남짓 든다)
+  // 아직 덮개가 걸려 있다(켜는 도중) · 앱이 저절로 새로 연다(자료 폴더에서 받아 옴 등): 적어 둔 화면을 그대로 둔다.
+  // 지우면 다음에 켤 때 덮개 없이 화면이 조각조각 채워지고, 덜 그려진 화면을 적으면 그림이 빈 채로 뜬다
+  const R = document.documentElement; if (R.classList.contains('dl-snapping') || R.hasAttribute('data-keep-snap')) return;
   snapAt = Date.now();
   try {
     const s = snap();

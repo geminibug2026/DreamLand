@@ -152,6 +152,8 @@ export interface Lore {
 export interface Regex {
   id: string; name: string; find: string; replace: string; trim: string[]; onUser: boolean; onAI: boolean; onSlash: boolean; onLore: boolean; onReason: boolean;
   mode: 'display' | 'prompt' | 'both' | 'store' | string; enabled: boolean; runOnEdit: boolean; subst: number; minDepth: number | null; maxDepth: number | null; scope: string; order: number; updatedAt?: number;
+  /** 다듬기 문자열을 지우는 곳: 비우면 가져온 부분($n · {{match}}, 실리태번), 'result' 면 바꾼 결과 전체 (Marinara 에서 온 스크립트) */
+  trimAt?: 'result';
   [k: string]: unknown;
 }
 

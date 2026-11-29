@@ -268,7 +268,7 @@ async function keepNext() {
 }
 function show(id: string, b: Blob | null, data: string, save: boolean) {
   if (urls.has(id)) return;
-  if (b) { const u = URL.createObjectURL(b); urls.set(id, u); quickFor(u, b, 480); if (save) keep(id, b); } else if (data) urls.set(id, data);
+  if (b) { const u = URL.createObjectURL(b); urls.set(id, u); quickFor(u, b); if (save) keep(id, b); } else if (data) urls.set(id, data);
 }
 /** 지운 그림의 사본을 치운다: 앱을 연 뒤 한 번, 한가할 때 (열쇠만 읽으므로 가볍다) */
 let tidied = false;

@@ -70,6 +70,53 @@ function mtx<T>(db: IDBDatabase, store: string, mode: IDBTransactionMode, fn: (o
   });
 }
 
+/** 켜기 전에(앱이 저장소를 읽기 전에) 다른 기기가 서버에서 바꾼 것을 먼저 받아 둔다 — 켠 뒤 받아 와서 화면을 새로 여는 일(두 번 켜짐 · 깜빡임)이 없게.
+ *  서버에 "이 기기가 마지막으로 본 뒤 다른 기기가 썼나"만 먼저 묻고, 그렇다고 할 때만 목록을 받는다 (보통은 작은 요청 하나).
+ *  받는 것: 이 브라우저가 바꾸지 않은 것만 — 보낼 줄에 없고, 지금 값이 마지막으로 서버와 같았던 판(base)과 같은 것 · 서버에만 새로 생긴 것.
+ *  둘 다 바뀐 것 · 지운 것 · 너무 많은 것은 켠 뒤 맞추기(예전 흐름)에 맡긴다. 값을 다 받은 뒤에만 쓴다 (반쯤 쓰다 마는 일이 없게). 받은 수를 돌려준다 */
+export async function prePull(DB: MirrorDb, timeoutMs = 1500): Promise<number> {
+  if (lsGet('dl-datafolder') === 'off') return 0;
+  const dev = lsGet('dl-mirror-dev'), epoch = lsGet(EPOCH_KEY) || ''; if (!dev) return 0;
+  const ac = new AbortController(), timer = setTimeout(() => ac.abort(), timeoutMs);
+  try {
+    const r = await Server.get('store/changed?dev=' + encodeURIComponent(dev), { cache: 'no-store', signal: ac.signal }); if (!r.ok) return 0;
+    const c = await r.json() as { foreign?: boolean; epoch?: string }; if (!c.foreign) return 0;
+    if (c.epoch && epoch && c.epoch !== epoch) return 0;   // 다른 곳에서 복원했다: 켠 뒤 흐름이 서버에 통째로 맞춘다
+    const genRec = await DB.get('kv', 'dlmirror:gen').catch(() => undefined) as { gen?: string } | undefined; const gen = genRec?.gen; if (!gen) return 0;
+    const mdb = await openMirrorDb();
+    const [bs, queued] = await Promise.all([mtx<BaseEntry[]>(mdb, 'base', 'readonly', o => o.getAll()), mtx<QEntry[]>(mdb, 'q', 'readonly', o => o.getAll())]);
+    const base = new Map(bs.filter(b => b.gen === gen).map(b => [b.k, b.h])); if (!base.size) return 0;
+    const inQ = new Set(queued.map(e => e.k));
+    const lr = await Server.get('store/list?dev=' + encodeURIComponent(dev), { cache: 'no-store', signal: ac.signal }); if (!lr.ok) return 0;
+    const metas = await lr.json() as Meta[];
+    const want: Meta[] = [];
+    for (const m of metas) {
+      if (!STORES.includes(m.store) || skip(m.store, m.id)) continue;
+      const k = keyOf(m.store, m.id); if (inQ.has(k)) continue;   // 이 브라우저가 바꾸고 아직 못 보낸 것
+      const B = base.get(k); if (B === m.hash) continue;
+      const local = await DB.get(m.store, m.id).catch(() => undefined);
+      if (B === undefined || B === null) { if (local === undefined) want.push(m); continue; }   // 서버에만 새로 생긴 것
+      if (local === undefined) continue;   // 이 브라우저에서 지운 것
+      if ((await pack(m.store, local)).hash !== B) continue;   // 이 브라우저도 바꿨다: 둘 다 남기는 판단은 켠 뒤 맞추기에
+      want.push(m);
+    }
+    if (!want.length || want.length > 400) return 0;
+    const got: { store: string; id: unknown; hash: string; value: Json }[] = [];
+    for (let i = 0; i < want.length; i += 100) {
+      const pr = await Server.post('store/get', { keys: want.slice(i, i + 100).map(m => ({ store: m.store, id: m.id })) }); if (!pr.ok) return 0;
+      for (const x of await pr.json() as ({ store: string; id: unknown; hash: string; value: Json } | null)[]) if (x) got.push(x);
+    }
+    if (got.length !== want.length) return 0;   // 그사이 서버에서 지워졌거나 못 받았다: 켠 뒤 맞추기에
+    // 저장소마다 한 번에 (긴 대화의 머리와 조각이 함께 들어가게)
+    const by = new Map<string, unknown[]>();
+    for (const x of got) { const local = await DB.get(x.store, x.id).catch(() => undefined); const list = by.get(x.store) || []; list.push(keepSecrets(x.store, decode(x.value), local)); by.set(x.store, list); }
+    for (const [store, rows] of by) await DB.bulk(store, rows);
+    await mtx(mdb, 'base', 'readwrite', o => { for (const x of got) o.put({ k: keyOf(x.store, x.id), h: x.hash, gen } satisfies BaseEntry); });
+    return got.length;
+  } catch { return 0; }
+  finally { clearTimeout(timer); }
+}
+
 export interface Mirror {
   state(): MirrorState;
   subscribe(fn: () => void): () => void;
@@ -94,6 +141,8 @@ export function installMirror(DB: MirrorDb, opts: MirrorOpts = {}): Mirror {
   let snap = { ...st }; const subs = new Set<() => void>();
   const emit = () => { snap = { ...st }; subs.forEach(f => { try { f(); } catch { /* 화면 쪽 오류 */ } }); };
   let dev = lsGet('dl-mirror-dev'); if (!dev) { dev = Math.random().toString(36).slice(2, 12); lsSet('dl-mirror-dev', dev); }
+  // 저절로 새로 열 때는 지난번에 적어 둔 첫 화면(src/lib/bootsnap.ts)을 지킨다 — 켜는 도중의 덜 그려진 화면으로 덮어쓰거나 지워서, 다시 켤 때 화면이 조각조각 채워지며 깜빡이지 않게
+  const reloadNow = () => { try { document.documentElement.setAttribute('data-keep-snap', ''); } catch { /* 없음 */ } (opts.reload || (() => location.reload()))(); };
 
   let mdb: Promise<IDBDatabase> | null = null;
   const mirrorDb = () => (mdb ||= openMirrorDb());
@@ -123,7 +172,7 @@ export function installMirror(DB: MirrorDb, opts: MirrorOpts = {}): Mirror {
   // 이 창의 메모리 자료는 복원 전의 것이므로 쓰지 않고 새로 연다 (복원한 것을 옛 판으로 되돌리지 않게)
   let epoch = lsGet(EPOCH_KEY) || '', staleHit = false;
   const staleLocal = () => !!epoch && (lsGet(EPOCH_KEY) || '') !== epoch;
-  const reloadSoon = () => { if (staleHit) return; staleHit = true; frozen = true; opts.toast?.(t('datafolder.stale')); setTimeout(() => (opts.reload || (() => location.reload()))(), 900); };
+  const reloadSoon = () => { if (staleHit) return; staleHit = true; frozen = true; opts.toast?.(t('datafolder.stale')); setTimeout(() => reloadNow(), 900); };
   const blocked = () => { if (frozen) return true; if (staleLocal()) { reloadSoon(); return true; } return false; };
   DB.put = (s: string, v: unknown) => { if (blocked()) return idle(); const p = raw.put(s, v); note(s, idOf(v), false, v); return p; };
   DB.del = (s: string, id: unknown) => { if (blocked()) return idle(); const p = raw.del(s, id); note(s, id, true); return p; };
@@ -299,7 +348,7 @@ export function installMirror(DB: MirrorDb, opts: MirrorOpts = {}): Mirror {
       await Promise.all([...qWrites]);
       const qdb = await mirrorDb(); const queued = await mtx<QEntry[]>(qdb, 'q', 'readonly', o => o.getAll());
       const qDel = new Set(queued.filter(e => e.del).map(e => e.k));
-      const metas = await getJson<Meta[]>('list');
+      const metas = await getJson<Meta[]>('list?dev=' + encodeURIComponent(dev || ''));   // 기기를 알리면 서버가 '이 기기가 본 뒤 다른 기기가 썼나'를 다시 센다 (prePull)
       const server = new Map(metas.filter(m => !skip(m.store, m.id)).map(m => [keyOf(m.store, m.id), m]));
       const base = await bases();
       const stores = [...new Set([...STORES, ...metas.map(m => m.store)])];
@@ -417,7 +466,7 @@ export function installMirror(DB: MirrorDb, opts: MirrorOpts = {}): Mirror {
       if (pulls.length || asides.length) {
         // 새로 연 뒤에도 또 받아 오면 무언가 맞지 않는 것: 2분 안에 세 번이면 멈추고 알린다 (무한히 새로 열지 않게)
         const hist = (sessionStorage.getItem('dl-mirror-reload') || '').split(',').map(Number).filter(t => t > Date.now() - 120000);
-        if (hist.length < 3) { sessionStorage.setItem('dl-mirror-reload', [...hist, Date.now()].join(',')); opts.toast?.(tn('datafolder.pulled', pulls.length), 'ok'); await sleep(600); (opts.reload || (() => location.reload()))(); }
+        if (hist.length < 3) { sessionStorage.setItem('dl-mirror-reload', [...hist, Date.now()].join(',')); opts.toast?.(tn('datafolder.pulled', pulls.length), 'ok'); await sleep(600); reloadNow(); }
         else { frozen = false; st.error = t('datafolder.err.loop'); opts.toast?.(st.error, 'err'); }
       }
     } catch (e) { st.error = e instanceof Error ? e.message : String(e); schedule(5000); }
@@ -444,7 +493,7 @@ export function installMirror(DB: MirrorDb, opts: MirrorOpts = {}): Mirror {
       frozen = true;
       await adoptServer();
       try { new BroadcastChannel('dl-mirror').postMessage('restored'); } catch { /* 없음 */ }
-      (opts.reload || (() => location.reload()))();
+      reloadNow();
     } finally { st.phase = 'idle'; await count(); }
   }
   /** 브라우저 자료를 서버와 똑같이 맞춘다 (복원 직후 · 다른 곳에서 복원한 뒤 낡은 창) */
@@ -475,7 +524,7 @@ export function installMirror(DB: MirrorDb, opts: MirrorOpts = {}): Mirror {
         await adoptServer();
         if (e) { epoch = e; lsSet(EPOCH_KEY, e); }
       } catch (err) { console.warn('[자료 폴더] 서버에 맞추지 못함', err); }
-      (opts.reload || (() => location.reload()))();
+      reloadNow();
     })(), 0);
   }
 
@@ -503,7 +552,7 @@ export function installMirror(DB: MirrorDb, opts: MirrorOpts = {}): Mirror {
   }
   addEventListener('pagehide', beacon);
   addEventListener('online', () => { st.server = 'unknown'; void flush(); });
-  try { new BroadcastChannel('dl-mirror').onmessage = e => { if (e.data === 'restored') (opts.reload || (() => location.reload()))(); }; } catch { /* 없음 */ }
+  try { new BroadcastChannel('dl-mirror').onmessage = e => { if (e.data === 'restored') reloadNow(); }; } catch { /* 없음 */ }
   // 서버가 꺼져 있다가 켜지면 쌓인 것을 보낸다
   window.setInterval(() => { if (st.enabled && (st.pending || st.server !== 'on')) void (st.server === 'on' ? flush() : ping().then(ok => { if (ok) void reconcile(); })); }, 30000);
 

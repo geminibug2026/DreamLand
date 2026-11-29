@@ -296,6 +296,7 @@ export function stRegexToRegex(r: StRegex, scope = 'global'): DRegex {
     mode: r.applyMode ? r.applyMode : (md && pr ? 'both' : md ? 'display' : pr ? 'prompt' : 'store'),
     enabled: r.enabled != null ? K.bool(r.enabled) : !r.disabled, runOnEdit: !!r.runOnEdit, subst: sub === 1 || sub === 2 ? sub : 0,
     minDepth: depthNum(r.minDepth), maxDepth: depthNum(r.maxDepth), scope,
+    ...(r.trimScope === 'result' ? { trimAt: 'result' as const } : {}),   // Marinara: 다듬기 문자열을 바꾼 결과에서 지운다
   });
 }
 /** JSON 에서 정규식 스크립트들을 찾아낸다: 낱개 · 묶음(배열), 드림랜드 형식, 그리고 프리셋(extensions.regex_scripts) · 캐릭터 카드에 실린 것 */
@@ -942,7 +943,13 @@ export async function scanME(src: Source): Promise<MeInventory> {
   return { chars: chars.filter(r => !isMariBuiltin(r, meCharData(r))).length, personas: personas.length, chats: chats.filter(c => !K.arr(K.parseMaybe(c.characterIds, [])).some(id => String(id).startsWith('__'))).length, lore: lore.length, presets: presets.length, regex: regex.length };
 }
 
-interface MePersona { id?: string; name?: string; description?: string; personality?: string; appearance?: string; backstory?: string; avatarPath?: string; isActive?: unknown }
+interface MePersona { id?: string; name?: string; description?: string; personality?: string; appearance?: string; backstory?: string; aboutMe?: string; scenario?: string; avatarPath?: string; isActive?: unknown; data?: unknown }
+/** Marinara 페르소나 한 줄 → 이름 · 설명. 2.5.3(저장 형식 11)부터는 캐릭터처럼 카드(data) 하나에 담긴다 — 옛 펼친 칸도 그대로 읽는다 */
+function mePersonaText(p: MePersona): { name: string; desc: string } {
+  const card = p.data !== undefined ? meCharData(p as MeRow) : null, ext = (card?.extensions || {}) as { appearance?: string; backstory?: string; aboutMe?: string };
+  const f = { name: card?.name || p.name || '', description: card?.description ?? p.description, personality: card?.personality ?? p.personality, scenario: card?.scenario ?? p.scenario, appearance: ext.appearance ?? p.appearance, backstory: ext.backstory ?? p.backstory, aboutMe: ext.aboutMe ?? p.aboutMe };
+  return { name: f.name, desc: [f.description, f.personality && `[Personality]\n${f.personality}`, f.appearance && `[Appearance]\n${f.appearance}`, f.backstory && `[Backstory]\n${f.backstory}`, f.scenario && `[Scenario]\n${f.scenario}`, f.aboutMe && `[About me]\n${f.aboutMe}`].filter(Boolean).join('\n\n') };
+}
 interface MeRegexRow extends StRegex { id?: string; name?: string; targetCharacterIds?: unknown; findRegex?: string; flags?: string }
 interface MeChat { id?: string; name?: string; characterIds?: unknown; mode?: string; personaId?: string; createdAt?: unknown; metadata?: unknown }
 interface MeMessage { id?: string; chatId?: string; createdAt?: unknown; extra?: unknown; content?: string; activeSwipeIndex?: number; role?: string; characterId?: string }
@@ -991,10 +998,10 @@ export async function importME(src: Source, want: Want, progress: Progress = () 
   }
 
   if (want.personas) for (const p of await meTable<MePersona>(src, 'personas')) {
-    progress(t('cards.progress.persona', { name: p.name }));
-    await safe(T, p.name, async () => {
-      const desc = [p.description, p.personality && `[Personality]\n${p.personality}`, p.appearance && `[Appearance]\n${p.appearance}`, p.backstory && `[Backstory]\n${p.backstory}`].filter(Boolean).join('\n\n');
-      const saved = await upsert('personas', K.newPersona({ name: p.name || '나', avatar: await avatarOf(p.avatarPath), description: desc }), tag('persona/' + p.id));
+    const { name, desc } = mePersonaText(p);
+    progress(t('cards.progress.persona', { name }));
+    await safe(T, name, async () => {
+      const saved = await upsert('personas', K.newPersona({ name: name || '나', avatar: await avatarOf(p.avatarPath), description: desc }), tag('persona/' + p.id));
       personaMap.set(p.id, saved.id); T.personas++;
       if (K.bool(p.isActive)) St.set({ activePersona: saved.id });
     });
@@ -1011,7 +1018,7 @@ export async function importME(src: Source, want: Want, progress: Progress = () 
   let reOrder = St.regex.reduce((m, r) => Math.max(m, +(r.order as number) || 0), 0);
   if (want.regex) for (const r of await meTable<MeRegexRow>(src, 'regex_scripts')) {
     const targets = K.arr(K.parseMaybe(r.targetCharacterIds, []));
-    const rx = stRegexToRegex({ ...r, scriptName: r.name, placement: K.arr(K.parseMaybe(r.placement, [])), trimStrings: K.arr(K.parseMaybe(r.trimStrings, [])), applyMode: r.applyMode || (K.bool(r.promptOnly) ? 'prompt' : 'display'), findRegex: /^\/[\s\S]+\/[a-z]*$/.test(r.findRegex || '') ? r.findRegex : `/${String(r.findRegex || '').replace(/\//g, '\\/')}/${r.flags || 'g'}` }, charMap.get(targets[0])?.id || 'global');
+    const rx = stRegexToRegex({ ...r, trimScope: r.trimScope === 'match' ? 'match' : 'result', scriptName: r.name, placement: K.arr(K.parseMaybe(r.placement, [])), trimStrings: K.arr(K.parseMaybe(r.trimStrings, [])), applyMode: r.applyMode || (K.bool(r.promptOnly) ? 'prompt' : 'display'), findRegex: /^\/[\s\S]+\/[a-z]*$/.test(r.findRegex || '') ? r.findRegex : `/${String(r.findRegex || '').replace(/\//g, '\\/')}/${r.flags || 'g'}` }, charMap.get(targets[0])?.id || 'global');
     rx.order = ++reOrder; await upsert('regex', rx, tag('re/' + r.id)); T.regex++;
   }
 
@@ -1062,8 +1069,51 @@ export async function importFiles(files: File[], progress: Progress = () => { })
 export interface PackNote { app: 'dreamland-st-pack'; v: number; card?: string; charQr?: string[]; books?: string[] }
 /** ZIP: 드림랜드가 만든 실리태번용 묶음이면 캐릭터 · 로어북(따로 든 책들로 되살린다) · 퀵 리플라이(캐릭터 세트는 다시 캐릭터에) · 프리셋 · 정규식을 가져오고,
  *  그 밖의 ZIP 은 안의 파일을 하나씩 가져온다 */
+/** Marinara 「프로필 내보내기」를 자료 폴더처럼 읽는다: 표는 storage/tables/<이름>.json 으로, 그림은 자료 폴더 기준 경로(avatars/…)로.
+ *  휴대폰처럼 자료 폴더를 열 수 없는 곳에서도 파일 하나로 옮겨 올 수 있게 (대화 · 메시지 · 넘김까지 자료 폴더 가져오기와 같은 규칙) */
+function meProfileSource(label: string, table: (name: string) => unknown[] | null, file: (path: string) => Uint8Array | null): Source {
+  return {
+    label, kind: 'marinara', list: async () => [],
+    text: async rel => { const m = rel.match(/^storage\/tables\/([\w-]+)\.json$/); const rows = m ? table(m[1]) : null; if (!rows) throw new Error('none'); return JSON.stringify(rows); },
+    bytes: async rel => { const b = file(rel.replace(/^\/+/, '')); if (!b) throw new Error('none'); return b; },
+  };
+}
+const ME_ALL: Want = { chars: true, personas: true, lore: true, presets: true, regex: true, chats: true };
+const b64bytes = (s: string) => { const bin = atob(s.replace(/^data:[^,]*,/, '')); const out = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i); return out; };
+const addTally = (T: Tally, U: Tally) => { for (const [k, v] of Object.entries(U)) { const t = T as unknown as Record<string, unknown>; if (typeof v === 'number') t[k] = (Number(t[k]) || 0) + v; else if (Array.isArray(v)) t[k] = [...K.arr(t[k]), ...v]; } };
+/** 프로필 JSON (표를 통째로 담은 꼴 · 옛 꼴: characters · personas · lorebooks · presets 를 따로 담은 것) */
+async function importMeProfileJson(data: O, T: Tally, progress: Progress) {
+  const fsnap = data.fileStorage as { tables?: Record<string, unknown[]>; files?: { path?: string; data?: string }[] } | undefined;
+  let tables: Record<string, unknown[]> = {}; const files = new Map<string, string>();
+  if (fsnap?.tables && !Array.isArray(fsnap.tables)) { for (const [k, v] of Object.entries(fsnap.tables)) if (Array.isArray(v)) tables[k] = v; for (const f of K.arr<{ path?: string; data?: string }>(fsnap.files)) if (f?.path && typeof f.data === 'string') files.set(f.path.replace(/^\/+/, ''), f.data); }
+  else {   // 옛 꼴: 표 대신 묶음별로
+    const rows = (k: string) => K.arr<O>(data[k]);
+    const pic = (r: O) => { const p = String(r.avatarPath || '').match(/\/api\/avatars\/file\/([^?#]+)/); if (p && typeof r.avatarBase64 === 'string') files.set('avatars/' + decodeURIComponent(p[1]), r.avatarBase64); };
+    tables = { characters: rows('characters').map(r => (pic(r), r)), personas: rows('personas').map(r => (pic(r), r)),
+      lorebooks: rows('lorebooks'), lorebook_entries: rows('lorebooks').flatMap(b => K.arr<O>(b.entries).map(e => ({ lorebookId: b.id, ...e }))),
+      prompt_presets: rows('presets'), prompt_groups: rows('presets').flatMap(p => K.arr<O>(p.groups).map(g => ({ presetId: p.id, ...g }))), prompt_sections: rows('presets').flatMap(p => K.arr<O>(p.sections).map(s => ({ presetId: p.id, ...s }))), choice_blocks: rows('presets').flatMap(p => K.arr<O>(p.choices).map(c => ({ presetId: p.id, ...c }))) };
+  }
+  addTally(T, await importME(meProfileSource('Marinara profile', n => tables[n] || null, p => { const d = files.get(p); return d ? b64bytes(d) : null; }), ME_ALL, progress));
+}
+
 async function importZip(bytes: Uint8Array, T: Tally, progress: Progress) {
   const all = (await unzip(bytes)).filter(z => !/(^|\/)(__MACOSX\/|\.)/.test(z.name) && z.data.length);
+  // Marinara 프로필 ZIP: marinara-profile.json(목차) + profile-tables/<표>.jsonl + 그림 파일
+  const prof = all.find(z => /(^|\/)marinara-profile\.json$/i.test(z.name));
+  if (prof) {
+    const base = prof.name.includes('/') ? prof.name.slice(0, prof.name.lastIndexOf('/') + 1) : '', byName = new Map(all.map(z => [z.name, z.data]));
+    const man = JSON.parse(new TextDecoder().decode(prof.data)) as { type?: string; data?: O & { fileStorage?: { tables?: Record<string, { path?: string } | unknown[]> } } };
+    const tabs = man.data?.fileStorage?.tables || {}, cache = new Map<string, unknown[] | null>();
+    const table = (n: string) => {
+      if (cache.has(n)) return cache.get(n)!;
+      const t = tabs[n]; let rows: unknown[] | null = null;
+      if (Array.isArray(t)) rows = t;
+      else if (t && typeof t === 'object' && (t as { path?: string }).path) { const d = byName.get(base + (t as { path: string }).path); if (d) rows = new TextDecoder().decode(d).split('\n').filter(l => l.trim()).map(l => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean); }
+      cache.set(n, rows); return rows;
+    };
+    addTally(T, await importME(meProfileSource('Marinara profile', table, p => byName.get(base + p) || byName.get(p) || null), ME_ALL, progress));
+    return;
+  }
   const noteFile = all.find(z => /(^|\/)dreamland\.json$/i.test(z.name));
   let note: PackNote | null = null;
   if (noteFile) { try { const j = JSON.parse(new TextDecoder().decode(noteFile.data)); if (j?.app === 'dreamland-st-pack') note = j; } catch { /* 메모가 깨졌으면 보통 ZIP 처럼 */ } }
@@ -1128,10 +1178,11 @@ async function importOne(f: File, T: Tally) {
   const j = JSON.parse(text);
   const M = j as MeExport;
   if (M.app === 'dreamland') { await St.importAll(j, false); T.chars += K.arr(M.chars).length; T.chats += K.arr(M.chats).length; return; }
+  if (M.type === 'marinara_profile' && M.data) { await importMeProfileJson(M.data as O, T, () => { }); return; }
   if (typeof M.type === 'string' && M.type.startsWith('marinara_') && M.data) {
     const d = M.data;
     if (M.type === 'marinara_character') { await saveCard((d.data ? d : { data: d }) as Card, d.avatar ? await K.shrinkImage(d.avatar, 720) : '', '', T); return; }
-    if (M.type === 'marinara_persona') { await St.save('personas', K.newPersona({ name: d.name || '나', description: [d.description, d.personality, d.appearance, d.backstory].filter(Boolean).join('\n\n'), avatar: d.avatar ? await K.shrinkImage(d.avatar, 720) : '' }), true); T.personas++; return; }
+    if (M.type === 'marinara_persona') { const { name, desc } = mePersonaText(d as MePersona); await St.save('personas', K.newPersona({ name: name || '나', description: desc, avatar: typeof d.avatar === 'string' && d.avatar ? await K.shrinkImage(d.avatar, 720) : '' }), true); T.personas++; return; }
     if (M.type === 'marinara_lorebook') { await St.save('lore', meLoreToLore((d.lorebook || d) as MeBook, K.arr<MeEntry>(d.entries)), true); T.lore++; return; }
     if (M.type === 'marinara_preset') { await St.save('presets', mePresetToPreset((d.preset || d) as MePreset, K.arr<MeSection>(d.sections), K.arr<MeGroup>(d.groups), K.arr<MeChoice>(d.choiceBlocks)), true); T.presets++; return; }
     throw new Error(t('cards.err.meUnsupported', { type: M.type }));
@@ -1144,6 +1195,13 @@ async function importOne(f: File, T: Tally) {
     return;
   }
   if (isStTcPreset(j)) { await St.save('presets', stTcToPreset(j, base), true); T.presets++; return; }   // 텍스트 완성형 프리셋
+  // Marinara 정규식 내보내기: { kind: 'marinara.regex-scripts', regexScripts: [...] } · 하나짜리 { kind: 'marinara.regex-script', findRegex … } — 다듬기 곳(trimScope)이 없으면 결과
+  if (j && (j.kind === 'marinara.regex-scripts' || j.kind === 'marinara.regex-script')) {
+    const list = (j.kind === 'marinara.regex-scripts' ? K.arr<StRegex>(j.regexScripts) : [j as StRegex]).map(r => ({ ...r, trimScope: r.trimScope === 'match' ? 'match' : 'result' }));
+    let n = St.regex.reduce((m, r) => Math.max(m, +(r.order as number) || 0), 0);
+    for (const r of regexFromJson(list)) { r.order = ++n; await St.save('regex', r, true); T.regex++; }
+    return;
+  }
   const rs: unknown[] = Array.isArray(j) ? j : [j];
   if (rs.length && rs.every(r => r && ((r as StRegex).findRegex !== undefined || (r as { find?: unknown }).find !== undefined))) { let n = St.regex.reduce((m, r) => Math.max(m, +(r.order as number) || 0), 0); for (const r of regexFromJson(rs)) { r.order = ++n; await St.save('regex', r, true); T.regex++; } return; }
   if (tplKind(j) || Object.keys(KINDS).some(k => tplKind(j[k]) === k)) { T.templates += tplImport(j, base).length; return; }   // 고급 포맷팅 템플릿 (낱개 · 전체 내보내기)

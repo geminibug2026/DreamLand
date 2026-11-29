@@ -344,7 +344,8 @@ export function runRegexScript(r: Regex, text: string, ctx?: Ctx | null, trace?:
       if (cutting) for (const t of trims) v = v.split(t).join('');   // 다듬기 문자열은 가져온 부분($n · {{match}})에서만 지운다
       return v;
     });
-    const cut = fill(true);
+    let cut = fill(r.trimAt !== 'result');
+    if (r.trimAt === 'result') for (const t of trims) cut = cut.split(t).join('');   // Marinara 식: 바꾼 결과 전체에서 지운다
     let out = ctx ? macro(cut, ctx) : cut;         // 매크로는 맨 마지막에
     // 바꾼 결과가 코드블록(```)이면 앞뒤가 빈 줄로 떨어져 있어야 블록으로 읽힌다 (문장 한가운데나 <details> 같은 HTML 줄 바로 밑이면 글자로 남는다): 앞뒤를 빈 줄로 떼어 준다
     if (/^\s*```/.test(out) && index > 0 && !/\n[^\S\n]*\n\s*$/.test(whole.slice(Math.max(0, index - 8), index))) out = '\n\n' + out.replace(/^\s+/, '');
