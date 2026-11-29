@@ -541,8 +541,9 @@ const writeSettings = (): Promise<void> => { setDirty = false; clearTimeout(setT
 export const flushSettings = (): Promise<void> => setDirty ? writeSettings() : setChain;
 if (typeof document !== 'undefined') { document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') flushSettings(); }); addEventListener('pagehide', flushSettings); }
 const ixOf: Record<string, { arr: unknown; len: number; last?: string } | undefined> = {};
-/** 지운 방 (이번 실행 동안): 지우기 전에 걸어 둔 저장(보내기 · 답 끝)이 뒤늦게 돌아도 방을 되살리지 않게 */
-const chatGone = new Set<string>();
+/** 지운 방 객체 (이번 실행 동안): 지우기 전에 걸어 둔 저장(보내기 · 답 끝)이 뒤늦게 돌아도 방을 되살리지 않게.
+ *  id 가 아니라 지운 그 객체로 기억한다 — 되돌리기(등불지기) · 가져오기로 같은 id 의 방을 새 객체로 다시 넣으면 메시지도 정상으로 저장되게 (id 로 막았더니 되돌린 방이 빈 방이 됐다) */
+const chatGone = new WeakSet<object>();
 /** 모음마다 저장 · 지울 때 오르는 판 번호 (목록을 그 자리에서 고쳐 배열이 그대로여도 바뀐 줄 알게 — 정규식 목록 기억 등) */
 export const collVer: Record<string, number> = {};
 export const S: Store = {
@@ -617,11 +618,12 @@ export const S: Store = {
   },
   async remove(coll, id) {
     const self = this as unknown as Record<string, { id: string }[]>;
+    if (coll === 'chats') for (const x of self[coll]) if (x.id === id) chatGone.add(x);
     self[coll] = self[coll].filter(x => x.id !== id);
     if (this._ix) delete this._ix[coll]; delete ixOf[coll]; collVer[coll] = (collVer[coll] || 0) + 1;
     await DB.del(coll, id);
     if (coll === 'conns') await Secrets.del(id);
-    if (coll === 'chats') { chatGone.add(id); await lazy?.one('msgs', id); await MS.remove(msgIo, id); await DB.del('mem', id); await DB.del('kv', 'vec:' + id).catch(() => { }); await DB.del('kv', 'memcp:' + id).catch(() => { }); emit('chat:deleted', id); }
+    if (coll === 'chats') { await lazy?.one('msgs', id); await MS.remove(msgIo, id); await DB.del('mem', id); await DB.del('kv', 'vec:' + id).catch(() => { }); await DB.del('kv', 'memcp:' + id).catch(() => { }); emit('chat:deleted', id); }
     emit(coll, null);
   },
   saveSettings: () => { setDirty = true; clearTimeout(setTimer); setTimer = setTimeout(() => void writeSettings(), 200); },
@@ -647,12 +649,12 @@ export const S: Store = {
     const tail = list[list.length - 1];
     chat.updatedAt = tail ? Math.max(tail.ts || 0, tail.swipes?.[tail.sw]?.ts || 0) || now() : now();
     chat.preview = last ? msgText(last).replace(/\s+/g, ' ').slice(0, 90) : '';
-    if (chatGone.has(chat.id)) return;
+    if (chatGone.has(chat)) return;
     await lazy?.one('msgs', chat.id);
-    if (chatGone.has(chat.id)) return;
+    if (chatGone.has(chat)) return;
     const e = extVer.get(chat.id) || 0; await MS.write(msgIo, chat.id, snap || list);
     if (e === (extVer.get(chat.id) || 0)) msgKeep(chat.id, list);   // 그사이 다른 곳에서 이 방을 썼으면 다음에 다시 읽는다
-    if (chatGone.has(chat.id)) return;   // 쓰는 사이에 방이 지워졌다: 방 줄을 다시 만들지 않는다
+    if (chatGone.has(chat)) return;   // 쓰는 사이에 방이 지워졌다: 방 줄을 다시 만들지 않는다
     await this.save('chats', chat, true);
   },
   async putMsgs(chatId, list) { await lazy?.one('msgs', chatId); if (msgCache.get(chatId) !== list) msgCache.delete(chatId); await MS.write(msgIo, chatId, list); },
