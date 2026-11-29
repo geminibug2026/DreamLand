@@ -36,10 +36,19 @@
     };
     window.__dlSnap = { page: S.page, done: done };
     addEventListener('pointerdown', done, true); addEventListener('keydown', done, true);
+    // 바탕 그림 주소마다 한 번 Image 로 불러 풀어 두고, 다 풀렸는지만 본다 (같은 주소라 브라우저가 풀어 둔 것을 그대로 칠한다)
+    var seen = {};
+    var bgReady = function (el) {
+      var m = /url\((["']?)([^"')]+)\1\)/.exec(el.getAttribute('style') || ''); if (!m) return true;
+      var u = m[2], s = seen[u];
+      if (!s) { s = seen[u] = { ok: false }; var g = new Image(); g.src = u; var fin = function () { s.ok = true; }; if (g.decode) g.decode().then(fin, fin); else g.onload = g.onerror = fin; }
+      return s.ok;
+    };
     var tick = function () {
       if (gone) return;
       // 덮개의 그림만큼 진짜에도 그림이 걸렸나 — 주소만 붙고 아직 풀리지 않은 그림은 세지 않는다 (걷는 순간 그림 자리가 비었다가 깜빡이며 뜨지 않게)
-      var pics = !S.ready.pic || Date.now() - t0 > 3000 || (function () { var n = app.querySelectorAll('#page [style*="url("]').length, im = app.querySelectorAll('#page img[src]'); for (var i = 0; i < im.length; i++) if (im[i].complete && im[i].naturalWidth > 0) n++; return n >= S.ready.pic; })();
+      // 바탕 그림(홈 가운데 초상 · 대화 머리 초상)도 주소만 붙었다고 세지 않고, 그 주소가 다 풀린 뒤에 센다 — 걷는 순간 초상 자리가 비었다가 다시 뜨며 깜빡이던 것
+      var pics = !S.ready.pic || Date.now() - t0 > 3000 || (function () { var n = 0, bg = app.querySelectorAll('#page [style*="url("]'); for (var b = 0; b < bg.length; b++) if (bgReady(bg[b])) n++; var im = app.querySelectorAll('#page img[src]'); for (var i = 0; i < im.length; i++) if (im[i].complete && im[i].naturalWidth > 0) n++; return n >= S.ready.pic; })();
       if (pics && app.querySelectorAll(S.ready.sel).length >= S.ready.n) { requestAnimationFrame(function () { requestAnimationFrame(done); }); return; }
       if (Date.now() - t0 > 6000) return done();
       requestAnimationFrame(tick);
