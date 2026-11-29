@@ -2,7 +2,7 @@
 // 그림 한 장을 여러 칸으로 나눠 그린다 (흑백 만화 · 컬러 만화 · 세로 웹툰). 웹툰 컷은 답변 하나를 세로 웹툰 몇 장으로 그린다.
 // 칸 나눔은 정해 둔 격자 가운데 하나를 AI 가 고르고, 인물 위치는 AI 가 그 칸 안에서만 정한다. 페이지 위의 자리로는 여기서 바꾼다 —
 // 모델이 페이지 좌표를 계산하지 않아도 되니 인물이 제 칸에 그려진다. 칸을 읽는 그림은 NovelAI V5 에서만 그린다
-import { cameraIssue } from './framing';
+import { cameraIssue, withoutConflicts } from './framing';
 
 export type PageFormat = 'single' | 'cuts' | 'manga' | 'comic' | 'webtoon';
 /** 그림 형식: 삽화(한 장씩) · 웹툰 컷 · 흑백 만화 · 컬러 만화 · 세로 웹툰 (이름 · 설명은 scenebook.page.fmt.* · scenebook.page.fmtHelp.*) */
@@ -82,8 +82,8 @@ export function pageRules(c: Cfg, format: 'text' | 'json' | 'analysis' | 'lean' 
     webtoon ? 'Panels stack in one column. Give each a height: short (pause, glance, small reaction), medium, tall (decisive beat, full-body action, wide view of the place). Vary the heights.'
       : `Pick the grid whose biggest panel holds the decisive beat: ${grids}.`,
     `Camera per panel, in the same order as for a single image: who must be seen, where they are and their posture, a physically possible viewpoint that blocks no one, then shot size. Neighbouring panels change shot distance or angle (repeat only on purpose). Each person keeps the same side of the frame, outfit, light and place stay continuous${cuts ? ' across strips' : ''}, and heads, hands and the key detail stay inside the border.`,
-    'Panel text stands alone (never "again" or "same pose"): viewpoint and shot, who is visible and where, exact action and expression, the background seen, one key detail. Refer to people by a visible feature, never by name. Under a panel list only the people visible in it; their action starts with girl, boy or other, then how much of them the shot shows (face close-up, upper body, cowboy shot, full body); pos is x, y inside that panel.',
-    c.speechBubbles ? 'A speaker may get one short line from the reply, in its original language, as "speech bubble, text: <line>" in that person\'s action. No other text.' : 'No speech bubbles, captions, sound effects or other text.',
+    'Panel text stands alone (never "again" or "same pose"): viewpoint and shot, who is visible and where, exact action and expression, the background seen, one key detail. Refer to people by role, build or side (the taller man, the woman on the left), never by name and never by hair, eye or clothing colour: the panel text is shared by the whole page, so a colour there spreads to everyone; say which hand touches what. Under a panel list only the people visible in it; their action starts with girl, boy or other, then how much of them the shot shows (face close-up, upper body, cowboy shot, full body); pos is x, y inside that panel.',
+    c.speechBubbles ? 'A speaker may get one short line from the reply, in its original language: end that person\'s action for that panel with "speech bubble, Text: <line>" (NovelAI reads text that comes last). No other text.' : 'No speech bubbles, captions, sound effects or other text.',
     format === 'text' || format === 'lean'
       ? `Page layout: prompt (what every panel shares: place, time, light, weather)${webtoon ? '' : ', grid'}, then for each panel in reading order a panel line${webtoon ? ', a height line' : ''} and the char, action, pos lines of the people in it. No camera or size line.\nscene\nprompt: shared place, time, light\n${webtoon ? '' : 'grid: grid id\n'}panel: viewpoint, shot, who is where, action, background, key detail\n${webtoon ? 'height: tall\n' : ''}char: exact character name\naction: girl, upper body, pose, expression, gaze\npos: 0.4, 0.5`
       : `Each scene adds${webtoon ? '' : ' "grid" and'} "panels": [{"text":"viewpoint, shot, who is where, action, background, key detail",${webtoon ? '"height":"short|medium|tall",' : ''}"characters":[{"name":"exact library name","action":"girl, upper body, pose, expression, gaze","x":0.5,"y":0.5}]}] in reading order. "prompt" holds what every panel shares; leave "camera" and the scene-level "characters" empty.`,
@@ -167,7 +167,7 @@ export function compilePage<S extends PageScene>(scene: S, c: Cfg & { width: num
   const quality = o.quality ? o.quality.replace(/,?\s*no text/, bubbles ? '' : ', no text').replace(/^,\s*/, '') : '';
   const prompt = [header(format, n), c.style, scene.prompt, layoutSentence(page, format, cells), panels, quality].map(x => String(x ?? '').trim()).filter(Boolean).join(', ');
   return {
-    scene: { ...scene, camera: '', prompt, negative: pageNegative(format, [c.negative, scene.negative].filter(Boolean).join(', '), bubbles), finalPrompt: true, characters },
+    scene: { ...scene, camera: '', prompt, negative: withoutConflicts(pageNegative(format, [c.negative, scene.negative].filter(Boolean).join(', '), bubbles), c.style), finalPrompt: true, characters },   // 그림체와 겹치는 UC 태그는 뺀다
     config: { useCoords: perPanel, ...pageSize(format, page, c) },
   };
 }

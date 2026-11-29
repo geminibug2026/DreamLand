@@ -36,6 +36,10 @@ export interface MemItem {
   when?: 'past' | 'dream' | 'told';
   /** 본문에 모른다고 나온 사람 (기록할 때의 근거) · 가진 사람이 일부러 숨기는 상대 */
   unaware?: string[]; keepFrom?: string[];
+  /** 채팅 말 단서 — 요약 언어가 채팅 언어와 다를 때만 (그 턴의 원문에서 고른 찾기 낱말) */
+  cues?: string[];
+  /** 이 교환 안에서 매듭지어진 일 (다툼이 화해로 끝났다) — 지난 일로만 싣는다 */
+  closed?: boolean;
   [k: string]: unknown;
 }
 export interface MemDim { who: string; level: 'partial' | 'none'; kept?: string }
@@ -62,7 +66,7 @@ export interface CastCard {
   firstMsgId?: string; msgId?: string; prev?: { role?: string; age?: string; occupation?: string; appearance?: string; voice?: string; traits?: string[]; [k: string]: unknown } | null; prevTurn?: number | null; prevBy?: string; coreTurn?: number | null; coreMsgId?: string;
   [k: string]: unknown;
 }
-export interface BondStep { stage: string; basis?: string; calls?: string; unsaid?: string; turn?: number; msgId?: string; manual?: boolean; /** 같은 계단을 고쳐 쓰기 전의 글 */ was?: BondStep; [k: string]: unknown }
+export interface BondStep { stage: string; basis?: string; calls?: string; unsaid?: string; turn?: number; msgId?: string; manual?: boolean; /** 회상 · 전해 들은 이야기로 연 첫 계단 — 뒤의 지금 사이가 고쳐 쓰지 않는다 */ backstory?: boolean; /** 같은 계단을 고쳐 쓰기 전의 글 */ was?: BondStep; [k: string]: unknown }
 export interface Bond{ id: string; from: string; to: string; log: BondStep[]; disabled?: boolean; manual?: boolean;
   /**
    * 인연 — 관계선 위에 얹는 지금의 읽기 ("from" 쪽에서 본 것 — 방향마다 따로). types = 갈래 세 개까지(첫 번째가 대표 · 무리와 정해 둔 갈래, 또는 직접 쓴 말), word = 인연 한마디.
@@ -104,6 +108,8 @@ export interface Pledge { id: string; kind: string; summary: string; status: str
   seenTurn?: number | null; seenPrev?: number | null; seenBy?: string; wokeTurn?: number | null; wokeBy?: string;
   /** 기한 — 그 말이 나온 턴(0부터)에서 작중 며칠 뒤까지인가 */
   due?: PledgeDue | null;
+  /** 채팅 말 단서 (요약 언어 ≠ 채팅 언어) · 단서를 고를 때의 서약 글 */
+  cues?: string[]; cueSum?: string;
   [k: string]: unknown }
 export interface PledgeNow { text: string; turn: number; msgId?: string; was?: PledgeNow | null }
 export interface PledgeDue { turn: number; in: number; msgId?: string; was?: PledgeDue | null }
@@ -157,6 +163,12 @@ export interface Mem {
   recCache?: { k: string; raw: string; tags: Record<string, string>; clock?: { day?: number; now?: string }; at: number }[];
   /** 옛 서고의 이름 (chunks · chunked 로 옮긴다) */
   chapters?: Summary[]; chaptered?: number;
+  /** 일본어 채팅이면 'ja' — 번체 → 간체 맞추기를 끈다 */
+  simpMode?: 'ja';
+  /** 채팅 말 단서를 채운 판 */
+  cuesRev?: number;
+  /** 잊은 것 찾기 (forgot.ts) */
+  forgot?: import('./forgot').ForgotState;
   [k: string]: unknown;
 }
 

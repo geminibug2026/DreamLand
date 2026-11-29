@@ -74,6 +74,6 @@ export const Photos = {
   },
   /** n 장을 그릴 때의 비용 짐작: 요청 수 · NovelAI 면 Opus 무료 범위인지 · Precise 참조로 더 드는 Anlas */
   cost: (n: number) => costOf(n),
-  /** 사진 설정 (talk: 'scene' | 'photo') */
+  /** 사진 설정 (talk: 'scene' | 'photo' | 'both') */
   cfg, setCfg,
 };

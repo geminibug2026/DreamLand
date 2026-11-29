@@ -7,6 +7,8 @@ import { CAMERA_TAGS, orientations, hasCameraTag, sizeFor, toggleCameraTag, came
 import { CameraWarn, PanelEditor } from './panels';
 import { PAGE_FORMATS, pagesAllowed } from './comic';
 import { FormatGlyph } from './glyph';
+import { POSES, defaultLead, posePlaces, swapTags, type Pose } from './romance';
+import { captionFor } from './captions';
 import { analyzeInto, compose, draw, regen } from './work';
 import type { Chat, GenConfig, Msg, Review, Scene, Slot, Swipe, Version } from './types';
 import { viewer, type ViewItem } from './viewer';
@@ -48,6 +50,22 @@ export function showReview(r: Review) {
     {r.issues?.length ? <ul className="sb-warn">{r.issues.map((x, i) => <li key={i}>{x}</li>)}</ul> : <p className="hint">{t('scenebook.review.clean')}</p>}{r.created ? <small className="hint">{when(r.created)}</small> : null}</>);
 }
 
+// ════════ 즐겨찾기 · 대사 자막 ════════
+/** 즐겨찾기: 갤러리의 ♥ 즐겨찾기 · 인물별 앨범으로 모아 본다 (그림 id) */
+export const isFav = (id: string) => (Illust.cfg().galleryFav || []).includes(id);
+export function setFav(ids: string[], on: boolean) { const l = new Set(Illust.cfg().galleryFav || []); for (const id of ids) { if (on) l.add(id); else l.delete(id); } Illust.saveCfg({ galleryFav: [...l].slice(-5000) }); }
+export const favItem = (id: string) => { const on = isFav(id); return { label: on ? t('scenebook.fav.remove') : t('scenebook.fav.add'), ic: 'heart', onclick: () => { setFav([id], !on); toast(on ? t('scenebook.fav.removed') : t('scenebook.fav.added')); } }; };
+/** 그림 한 장의 자막 고치기: 직접 쓰기 · 자막 없이 · 자동으로 (화면에만, 그림 파일은 그대로) */
+function editCaption(m: Msg, sw: Swipe, it: Slot) {
+  const capt = (sw.illust || []).filter(x => !x.hidden && !x.cut && !x.photo), hold = { text: captionFor(it, Illust.blocks(sw.text || '').map(b => b.content), Math.max(0, capt.indexOf(it)), capt.length) };
+  const save = (v: string | undefined) => async () => { if (!cur().msgs?.includes(m) || !sw.illust?.includes(it)) { toast(t('scenebook.quick.changed'), 'err'); return; } if (v === undefined) delete it.caption; else it.caption = v; await chatApi.save(); refreshFig(it.slotId); };
+  openModal({ title: t('scenebook.caption.title'), cls: 'col', actions: [
+    { label: t('scenebook.caption.auto'), ic: 'refresh', cls: 'ghost', onclick: save(undefined) },
+    { label: t('scenebook.caption.none'), ic: 'eyeoff', cls: 'ghost', onclick: save('') },
+    { label: t('common.save'), ic: 'check', cls: 'primary', onclick: () => save(hold.text.trim().slice(0, 200))() }] },
+    () => <><p className="hint">{t('scenebook.caption.hint')}</p><Fld label={t('scenebook.caption.label')}><textarea className="inp" rows={2} defaultValue={hold.text} placeholder={t('scenebook.caption.ph')} onChange={e => { hold.text = e.target.value; }} /></Fld></>);
+}
+
 // ════════ 삽화 한 자리 ════════
 const editSlot = (m: Msg, it: Slot) => { const v = Illust.slot(it).versions[it.sel]; return compose(m, { initial: [v.scene as Scene], slot: it.slotId, config: { ...(v.config || {}), seed: v.seed ?? -1 } as GenConfig, preview: Illust.data(v.id) }); };
 async function deleteSlot(sw: Swipe, it: Slot) {
@@ -64,6 +82,8 @@ export function slotMenu(m: Msg, sw: Swipe, it: Slot): MenuItem[] {
     seed != null && { label: t('scenebook.slot.sameSeed'), ic: 'refresh', onclick: guard(() => regen(m, it, seed)) },
     it.versions.length > 1 && { label: t('scenebook.slot.compare'), ic: 'panel', onclick: () => compare(it) },
     { label: t('scenebook.record'), ic: 'note', onclick: () => inspect(v) },
+    v.id ? favItem(v.id) : null,
+    Illust.cfg().captions && !it.cut && !it.photo && { label: t('scenebook.caption.title'), ic: 'textSize', onclick: () => editCaption(m, sw, it) },
     { label: t('scenebook.review.run'), ic: 'search', onclick: guard(() => review(v as Version, true)) }, v.review && { label: t('scenebook.review.last'), ic: 'eye', onclick: () => showReview(v.review as Review) },
     seed != null && { label: t('scenebook.slot.saveSeed'), ic: 'dice', hint: String(seed), onclick: () => { Illust.saveCfg({ seed }); toast(t('scenebook.slot.seedSaved', { seed })); } },
     { label: t('scenebook.slot.saveImage'), ic: 'import', onclick: guard(async () => saveImage(await Illust.dataOf(it.id), it.title || 'illust')) },
@@ -77,7 +97,9 @@ export function slotViewer(m: Msg, sw: Swipe, it: Slot) {
   const item = (src: string): ViewItem => { const v: Partial<Version> = it.versions[it.sel] || {};
     return { title: withPreset(sceneLabel(it), v.preset),   // 제목은 직접 붙였을 때만 (자리표시 「삽화」 · 「장면 1」은 안 보인다)
       src, original: () => Illust.dataOf(it.id), sub: [S0.versions.length > 1 ? t('scenebook.view.version', { n: it.sel + 1, total: S0.versions.length }) : '', configLine(v.config), v.seed != null ? `Seed ${v.seed}` : ''].filter(Boolean).join(' · '),
-      actions: [{ label: t('scenebook.slot.edit'), ic: 'edit', run: () => quickEdit(m, it) }, { label: t('scenebook.regen'), ic: 'refresh', run: () => regen(m, it, -1) }],
+      actions: [{ label: t('scenebook.slot.edit'), ic: 'edit', run: () => quickEdit(m, it) }, { label: t('scenebook.regen'), ic: 'refresh', run: () => regen(m, it, -1) },
+        // 손보기: 칠한 곳만 다시 그리기 · 그림 전체 다듬기 (NovelAI 로 그린 그림만)
+        ...((v.config?.backend || 'nai') === 'nai' && v.config?.width ? [{ label: t('scenebook.retouch.short'), ic: 'feather', run: async () => (await import('./retouch')).retouch(m, sw, it) }] : [])],
       more: slotMenu(m, sw, it).filter((a): a is Item => !!a && a !== '-' && a.label !== t('scenebook.slot.saveImage')) }; };   // 삭제는 더 보기 안에 둔다
   // 넘기면 같은 자리를 다시 그린 그림(버전)으로 바뀌고, 대화의 그림도 그 버전이 된다
   viewer(item(Illust.url(it.id) || Illust.data(it.id)), { count: S0.versions.length, index: it.sel, load: async i => {
@@ -97,6 +119,26 @@ function QuickEdit({ m, chat, start, hold, check, used, pic, seed }: { m: Msg; c
   const [camera, setCamera] = useState(start.camera ?? ''), [prompt, setPrompt] = useState(start.prompt ?? ''), [cast, setCast] = useState(() => (start.characters ?? []).map(c => c.prompt ?? ''));
   // 만화 페이지 · 웹툰: 칸마다 글과 그 칸의 인물을 묶어 고친다 (같은 사람도 칸마다 따로). 다시 그리면 칸에서 새로 만든다
   const [page, setPage] = useState(() => start.page ? clone(start.page) : null), paged = !!page?.panels?.length;
+  // 화면 비율: 로맨스 연출이 바꿀 수 있게 여기서 들고 있는다 (바뀌면 고르기를 새로 그린다)
+  const [size, setSize0] = useState(''), [sizeKey, setSizeKey] = useState(0), setSize = (v: string, redraw = false) => { setSize0(v); hold.size = v; if (redraw) setSizeKey(k => k + 1); };
+  // 로맨스 연출: 한 번 누르면 구도 · 화면 비율 · 공통 태그 · 두 사람의 태그 · 위치가 한 번에 바뀐다. 다시 누르면 원래대로 (다시 그리기를 눌러야 그린다)
+  const [pose, setPose] = useState<{ p: Pose; lead: number; partner: number; before: { camera: string; size: string; places: { x?: number; y?: number }[] } } | null>(null);
+  const stage = (next: Pose | null, who: number | null = null) => {
+    let pr = prompt, cs = [...cast], cam = camera, sz = size; const chars = (draft.characters ?? []).map(c => ({ ...c }));
+    if (pose) {   // 앞 연출의 태그를 빼고, 끌 때는 구도 · 비율 · 위치도 원래대로
+      pr = swapTags(pr, pose.p.shared, ''); cs[pose.lead] = swapTags(cs[pose.lead] ?? '', pose.p.lead, ''); cs[pose.partner] = swapTags(cs[pose.partner] ?? '', pose.p.partner, '');
+      if (!next) { cam = pose.before.camera; sz = pose.before.size; pose.before.places.forEach((pl, i) => { if (chars[i]) Object.assign(chars[i], pl); }); }
+    }
+    if (next) {
+      const before = pose?.before ?? { camera, size, places: chars.map(c => ({ x: c.x, y: c.y })) };
+      const lead = who ?? defaultLead(next, cs), partner = who !== null && pose && pose.lead !== lead && cs[pose.lead] !== undefined ? pose.lead : cs.findIndex((_, i) => i !== lead);
+      pr = swapTags(pr, '', next.shared); cs[lead] = swapTags(cs[lead] ?? '', '', next.lead); cs[partner] = swapTags(cs[partner] ?? '', '', next.partner);
+      cam = next.camera; sz = next.size; const pl = posePlaces(next, chars, lead, partner); Object.assign(chars[lead], pl.lead); Object.assign(chars[partner], pl.partner);
+      setPose({ p: next, lead, partner, before });
+    } else setPose(null);
+    setPrompt(pr); setCast(cs); setCamera(cam); setSize(sz, true); setDraft({ ...draft, characters: chars });
+  };
+  const castN = (draft.characters ?? []).length, who = (i: number) => draft.characters?.[i]?.name || t('scenebook.person.n', { n: i + 1 });
   const read = (): Scene => ({ ...draft, camera: paged ? '' : camera.trim(), prompt: prompt.trim(), finalPrompt: false, characters: (draft.characters ?? []).map((c, i) => ({ ...c, prompt: cast[i] })), ...(paged ? { page: page! } : {}) });
   hold.read = read;
   const rewrite = guard(async () => {
@@ -104,7 +146,7 @@ function QuickEdit({ m, chat, start, hold, check, used, pic, seed }: { m: Msg; c
     setStatus(t('scenebook.quick.rewriting')); setBusy(true);
     try {
       check(); const next = { ...(await Illust.analyze(chat, cur().msgs as Msg[], m, null, { existing: [read()], direction: request, scope: 'all', manual: true }))[0] };
-      setDraft(next); setCamera(next.camera ?? ''); setPrompt(next.prompt ?? ''); setCast((next.characters ?? []).map(c => c.prompt ?? '')); if (next.page) setPage(clone(next.page)); setStatus(t('scenebook.quick.rewritten'));
+      setDraft(next); setCamera(next.camera ?? ''); setPrompt(next.prompt ?? ''); setCast((next.characters ?? []).map(c => c.prompt ?? '')); if (next.page) setPage(clone(next.page)); setPose(null); setStatus(t('scenebook.quick.rewritten'));   // 다시 쓴 장면에는 앞 연출이 이미 들어 있다
     } catch (e) { setStatus(t('scenebook.quick.rewriteFail')); throw e; } finally { setBusy(false); }
   });
   const lint = paged ? null : cameraIssue({ camera, prompt, characters: cast.map(p => ({ prompt: p })) });
@@ -120,8 +162,13 @@ function QuickEdit({ m, chat, start, hold, check, used, pic, seed }: { m: Msg; c
         return <button key={tag} type="button" className={'chip' + (on ? ' on' : '')} title={tag} data-tag={tag} data-group={group} aria-pressed={on} onClick={() => setCamera(toggleCameraTag(camera, tag))}>{t(label)}</button>; })}</div>
       <input className="inp" aria-label={t('scenebook.camera')} placeholder={t('scenebook.quick.cameraPh')} spellCheck={false} autoComplete="off" value={camera} onChange={e => setCamera(e.target.value)} />
       {lint?.issue ? <CameraWarn issue={lint.issue} onFix={lint.fix ? () => setCamera(lint.fix) : undefined} /> : null}</div>}
+    {!paged && castN >= 2 ? <div className="field sb-quick-romance"><span className="field-label">{t('scenebook.romance.title')}</span><small className="hint">{t('scenebook.romance.hint')}</small>
+      <div className="sb-chips" role="group" aria-label={t('scenebook.romance.title')}>{POSES.map(x => { const on = pose?.p.id === x.id;
+        return <button key={x.id} type="button" className={'chip' + (on ? ' on' : '')} title={`${x.camera} · ${x.shared}`} aria-pressed={on} onClick={() => stage(on ? null : x)}>{t('scenebook.romance.' + x.id)}</button>; })}</div>
+      {pose ? <div className="row wrap sb-quick-pose"><small className="hint">{`${t('scenebook.romance.' + pose.p.id)} · ${who(pose.lead)} ${pose.p.lead.startsWith('mutual#') ? '↔' : '→'} ${who(pose.partner)}`}</small>
+        {pose.p.lead.startsWith('mutual#') ? null : <Btn label={t('scenebook.romance.swap')} ic="refresh" cls="ghost" onClick={() => stage(pose.p, pose.partner)} />}</div> : null}</div> : null}
     {presets.length ? <Fld label={t('scenebook.quick.preset')} hint={t('scenebook.quick.presetHint')}><Sel opts={[['', used ? t('scenebook.quick.presetKeepNamed', { name: used }) : t('scenebook.quick.presetKeep')], ...presets.map((p): [string, string] => [p.name, p.name + (p.name === active ? ` · ${t('scenebook.preset.active')}` : '')])]} value={preset} onChange={v => { setPreset(v); hold.preset = v; }} /></Fld> : null}
-    {paged ? null : <div className="sb-shape"><span className="field-label">{t('scenebook.ratio')}</span><Seg label={t('scenebook.ratio')} choices={[['', t('scenebook.quick.keep')], ...orientations().slice(1)]} value="" onChange={val => { hold.size = val; }} /></div>}
+    {paged ? null : <div className="sb-shape"><span className="field-label">{t('scenebook.ratio')}</span><Seg key={sizeKey} label={t('scenebook.ratio')} choices={[['', t('scenebook.quick.keep')], ...orientations().slice(1)]} value={size} onChange={val => setSize(val)} /></div>}
     {/* 같은 시드는 구도를 되도록 그대로 두고 프롬프트를 바꾼 효과만 볼 때 */}
     {seed != null ? <div className="sb-shape"><span className="field-label">{t('scenebook.quick.seed')}</span><Seg label={t('scenebook.quick.seed')} choices={[['new', t('scenebook.quick.seedNew')], ['same', t('scenebook.quick.seedSame')]]} value="new" onChange={v => { hold.seed = v === 'same' ? 'same' : 'new'; }} /></div> : null}
     <Fld label={paged ? t('scenebook.page.shared') : t('scenebook.scene')} hint={paged ? t('scenebook.page.sharedHint') : null}><textarea className="inp" rows={paged ? 2 : 4} spellCheck={false} value={prompt} onChange={e => setPrompt(e.target.value)} /></Fld>

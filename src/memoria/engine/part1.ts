@@ -1,11 +1,12 @@
 // memory.js 374–864 줄을 그대로 옮긴 것. 본문은 고치지 않고 타입(Part1)만 붙인다
+import { tidyReply } from './lexicon';
 import { syncDaysToDates } from '../calendar';
 import { S, DB, uid, msgText, emit } from '../../lib/core';
 import { quickCall, tokens } from '../../lib/engine';
 import type { MemoryApi } from './api';
 import type { CommitOpts } from './part2';
 import type { Mem, Msg, ChatM, Cfg, MemCheck, Summary, Pledge, CanonRow, StatusRow } from '../types';
-import { BATCH_TOKENS, G, PROMPTS, NARRATOR, PUBLIC_ONLY, LANG_DIRECTIVES, MEMORY_DEFAULTS, SHELVES, PROMPT_KEYS, empty, cache, mesHashOf, mesHashLegacySet, turnMatches, cleanStr, getStringHash, untouchedPrompt, transformTags, redoTurns, ekey, visibleProse, sanitizeRecord, cleanMultiline, FOSSIL, fossilShape, parseLoose, parseLooseEx, rollbackOrDrop, statusCache, updateTimers, BUNDLE_SKIP, activityLog, CHAT_IDLE_MAX_WAIT_MS, overrides, audits, lasts, freezes, recallRuns, SETTLED_AT_SUMMARY, PACKET_HEADER, PACKET_FOOTER } from './base';
+import { BATCH_TOKENS, G, PROMPTS, NARRATOR, PUBLIC_ONLY, LANG_DIRECTIVES, MEMORY_DEFAULTS, SHELVES, PROMPT_KEYS, empty, cache, mesHashOf, mesHashLegacySet, turnMatches, cleanStr, getStringHash, untouchedPrompt, transformTags, redoTurns, ekey, visibleProse, sanitizeRecord, cleanMultiline, FOSSIL, fossilShape, parseLoose, parseLooseEx, rollbackOrDrop, statusCache, updateTimers, BUNDLE_SKIP, activityLog, CHAT_IDLE_MAX_WAIT_MS, overrides, audits, lasts, freezes, recallRuns, SETTLED_AT_SUMMARY, PACKET_HEADER, PACKET_FOOTER, savedAt, waitFor, oldestWait, auxInflight } from './base';
 import * as MP from '../prompts';
 import { findStatusBars, statusOneLine, isPauseDirective, isPauseMessage, verifyIssues, applyVerdicts } from '../scene';
 import { withDeadline, parsePhraseList, BUNDLE_EXCLUDED, resolveBundleName, switchBundle, noteUsage, looksRefused, looksBlocked } from '../craft';
@@ -79,6 +80,12 @@ export interface Part1 {
   langLine(): string;
   tok(want: number): number;
   call(chat: ChatM | null | undefined, system: string, user: string, maxTokens?: number, signal?: AbortSignal, task?: CallTask): Promise<string>;
+  /** 한 번 부르기 (call 이 기다림을 적어 두고 이것을 부른다) */
+  callOnce(chat: ChatM | null | undefined, system: string, user: string, maxTokens?: number, signal?: AbortSignal, task?: CallTask): Promise<string>;
+  /** 가장 오래 기다린 사서 호출 — 하는 일과 걸린 시간(ms). 없으면 null */
+  waiting(): { task: string; ms: number } | null;
+  /** 「그만 기다리기」 — 기다리는 호출을 모두 놓는다. 반환: 놓은 수 */
+  stopWaiting(): number;
   callJson(chat: ChatM | null | undefined, system: string, user: string, maxTokens?: number, signal?: AbortSignal, task?: CallTask, note?: { replied?: boolean; cut?: boolean; slip?: boolean; help?: string }): Promise<ReturnType<typeof parseLoose>>;
   enqueue<T>(fn: () => T | PromiseLike<T>): Promise<T>;
   perspective(mem?: Mem | null): string;
@@ -165,7 +172,7 @@ export const part1: Part1 & ThisType<MemoryApi> = {
     return cache.get(chatId)!;
   },
   get: chatId => cache.get(chatId) || null,
-  async save(mem) { cache.set(mem.id, mem); await DB.put('mem', mem); emit('memory', mem); },
+  async save(mem) { cache.set(mem.id, mem); savedAt.set(mem, Date.now()); await DB.put('mem', mem); emit('memory', mem); },
   async reset(chatId) { const m = empty(chatId); await this.save(m); overrides.delete(chatId); audits.delete(chatId); lasts.delete(chatId); freezes.delete(chatId); recallRuns.delete(chatId); return m; },
   cfg() {
     const s: RawCfg = S.settings.memory || {}; if (cfgMemo && cfgMemo.s === s) return cfgMemo.c; this.migrateSettings(s);
@@ -238,16 +245,19 @@ export const part1: Part1 & ThisType<MemoryApi> = {
   /** 생각하는 모델은 사고에 쓴 토큰도 응답 상한을 먹는다 — 여유분을 얹되 사서 최대 응답 토큰은 넘기지 않는다 */
   tok(want) { const c = this.cfg(), head = Math.max(0, +c.reasoningHeadroom || 0); return Math.max(want, Math.min(+c.responseTokens || want, want + head)); },
   /** 사서 호출. task 로 연결을 고르고(기본 'record'), 생각 적게(lowThink)는 모든 작업에 같은 설정을 쓴다 */
-  async call(chat, system, user, maxTokens, signal, task = 'record') {
+  call(chat, system, user, maxTokens, signal, task = 'record') { return waitFor(task, this.callOnce(chat, system, user, maxTokens, signal, task)); },
+  waiting() { const o = oldestWait(); return o ? { task: o.task, ms: Date.now() - o.since } : null; },
+  stopWaiting() { const all = [...auxInflight]; for (const e of all) e.stop(); return all.length; },
+  async callOnce(chat, system, user, maxTokens, signal, task = 'record') {
     let reply = ''; const conn = this.conn(chat, task), send = (c: typeof conn) => quickCall(system, user, { maxTokens: this.tok(maxTokens || 1500), signal, conn: c, lowThink: this.cfg().lowThink !== false });
     const count = (out: string) => { try { this.recordUsage(task, `${system}\n${user}`, out); } catch { /* 세지 못해도 호출 결과는 그대로 */ } };
     // 대체 연결: 연결이 내용을 문제 삼아 막았거나, 기록 · 요약 대신 거절문이 돌아왔을 때만 한 번 다른 연결로 다시 보낸다 (고르지 않았으면 아무 일도 없다)
     const fb = this.fallbackConn(conn), swap = (why: string) => { count(reply); this.logActivity('defer', t('memoria.engine.log.fallback', { from: conn?.name || conn?.model || '?', to: fb!.name || fb!.model || '?', why })); return send(fb || undefined); };
     try {
       try { reply = await send(conn); }
-      catch (e: any) { if (!fb || signal?.aborted || e?.name === 'AbortError' || !looksBlocked(e)) throw e; reply = await swap(t('memoria.engine.why.blocked')); return reply; }
+      catch (e: any) { if (!fb || signal?.aborted || e?.name === 'AbortError' || !looksBlocked(e)) throw e; reply = await swap(t('memoria.engine.why.blocked')); return tidyReply(reply); }
       if (fb && (task === 'record' || task === 'summary') && this.refusedReply(reply)) { const first = reply; reply = ''; try { reply = await swap(t('memoria.engine.why.refused')); } catch (e: any) { if (e?.name === 'AbortError' || signal?.aborted) throw e; reply = first; } }
-      return reply;
+      return tidyReply(reply);   // 한글 · 가나 · 한자 앞에 낀 엉뚱한 문자 몇 자를 걷는다
     }
     finally { count(reply); }
   },
@@ -256,7 +266,7 @@ export const part1: Part1 & ThisType<MemoryApi> = {
     let err = null, unread = false;   // unread: 답은 왔는데 읽지 못한 적이 있다 (연결 오류로 다시 보낸 것과 가른다)
     for (let attempt = 0; attempt < 3; attempt++) {   // 읽지 못한 답 · API 오류(순간 혼잡 · 속도 제한) 모두 간격을 두고 세 번까지
       if (attempt) await new Promise(r => setTimeout(r, attempt * 2500));
-      let j = null; try { const read = parseLooseEx(await this.call(chat, system + (attempt ? '\n\nFORMAT WARNING: the previous reply could not be parsed. Respond with EXACTLY ONE minified JSON object — no code fences, no commentary, nothing before "{" or after "}".' + (note?.help || '') : ''), user, maxTokens, signal, task)); j = read.value; err = null; if (!j) unread = true; if (note) { note.replied = true; if (j) note.cut = read.cut; if (j && (read.mended || unread)) note.slip = true; } } catch (e: any) { if (e.name === 'AbortError' || signal?.aborted) throw e; err = e; console.warn(`[장기기억] 사서 호출 실패 (${attempt + 1}/3)`, e); }
+      let j = null; try { const read = parseLooseEx(await this.call(chat, system + (attempt ? '\n\nFORMAT WARNING: the previous reply could not be parsed. Respond with EXACTLY ONE minified JSON object — no code fences, no commentary, nothing before "{" or after "}".' + (note?.help || '') : ''), user, maxTokens, signal, task)); j = read.value; err = null; if (!j) unread = true; if (note) { note.replied = true; if (j) note.cut = read.cut; if (j && (read.mended || unread)) note.slip = true; } } catch (e: any) { if (e.name === 'AbortError' || signal?.aborted || e?.cancelled) throw e; err = e; console.warn(`[장기기억] 사서 호출 실패 (${attempt + 1}/3)`, e); }   // 그만 기다리기로 놓은 호출은 다시 보내지 않는다
       if (j) return j;
     }
     if (err) throw err;

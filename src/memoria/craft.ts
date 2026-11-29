@@ -42,7 +42,7 @@ export interface ActivityLog {
     readonly size: number;
 }
 /** 떡밥 관리가 보는 서약 칸 (턴 번호는 t1부터) */
-export interface ThreadLock { status: string; kind: string; summary: string; manual?: boolean; priority?: number; turnIndex?: number; sleptTurn?: number | null; latest?: { text: string } | null; suggestResolved?: boolean }
+export interface ThreadLock { status: string; kind: string; summary: string; manual?: boolean; priority?: number; turnIndex?: number; sleptTurn?: number | null; latest?: { text: string } | null; suggestResolved?: boolean; /** 채팅 말 단서 (요약 언어 ≠ 채팅 언어) */ cues?: string[] }
 export interface PickPledgesOptions { turnNow?: number; sceneText?: string; overlap?: (a: string, b: string) => number; cap?: number; threadCap?: number; fresh?: number }
 
 /* ------------------------------------------------------------
@@ -128,6 +128,495 @@ export function stripPhrases(text: unknown, phrases: string[] | null | undefined
         .replace(/([(\[“‘「『])[ \t]+/g, '$1');
 }
 
+/* ------------------------------------------------------------
+ * 낱말 쪼개기 · 줄기 — 회상의 낱말 축 · 문장 벡터 · 반영 판정 · 채팅 말 단서가 함께 쓴다
+ * ------------------------------------------------------------ */
+
+const KO_PARTICLES = ['에게서', '으로부터', '이라고', '에서', '에게', '한테', '으로', '까지', '부터', '처럼', '보다', '께서', '라고', '은', '는', '이', '가', '을', '를', '의', '에', '도', '만', '와', '과', '로'];
+/**
+ * 회상의 낱말 맞추기에 쓰는 줄기 — 끝의 조사를 남는 글자가 두 자 아래로 줄지 않는 동안 거듭 뗀다.
+ * "고양이를" · "고양이가" · "고양이"가 모두 같은 줄기가 된다 (한 번만 떼면 "고양이를"은 "고양이", "고양이"는 "고양"이 되어 어긋난다).
+ * 한 글자 이름은 줄기로 남기지 않는다 — 그런 이름은 인물 이름 축이 따로 맞춘다.
+ */
+export function wordStem(word: unknown): string {
+    let w = String(word || '').toLowerCase();
+    if (!/^[가-힣]{3,}$/.test(w)) return w;
+    for (let guard = 0; guard < 3; guard++) {
+        const p = KO_PARTICLES.find(x => w.endsWith(x) && [...w].length - x.length >= 2);
+        if (!p) break;
+        w = w.slice(0, -p.length);
+    }
+    return w;
+}
+
+/** 회상 낱말 축용 느슨한 줄기 — 조사와 체언에 붙는 '-야 · -이야 · -이랑 · -하고'를 한 글자가 남을 때까지 뗀다 (낱말 그대로와 함께 쓴다) */
+const LOOSE_TAILS = ['이었지', '이었어', '이에요', '에게서', '한테서', '으로부터', '이라고', '이랑', '하고', '이야', '예요', '였지', '였어', '이다', '마다', ...KO_PARTICLES, '랑', '야', '다'];
+export function looseStem(word: unknown): string {
+    let w = String(word || '').toLowerCase();
+    if (!/^[가-힣]{2,}$/.test(w)) return w;
+    for (let guard = 0; guard < 3; guard++) {
+        const p = LOOSE_TAILS.find(x => w.endsWith(x) && [...w].length - x.length >= 1);
+        if (!p) break;
+        w = w.slice(0, -p.length);
+    }
+    return w;
+}
+
+/*
+ * 낱말 쪼개기 (모든 낱말 축이 같은 것을 쓴다 — 기억 쪽과 물음 쪽이 같아야 맞는다).
+ * 한국어 · 영어처럼 띄어 쓰는 말은 예전 그대로 글자 · 숫자 덩어리로. 띄어 쓰지 않는 일본어 · 중국어는 그대로 두면 구절 전체가
+ * 한 낱말이 되어 낱말 축이 꺼지므로, 브라우저 내장 Intl.Segmenter로 쪼갠다 (사전 파일 없음). 없는 브라우저는 글자 종류 경계로.
+ */
+const HAS_KANA = /[\p{Script=Hiragana}\p{Script=Katakana}]/u;
+const HAS_CJK = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u;
+const HAS_HANGUL = /[가-힣]/;
+let segJa: Intl.Segmenter | null = null, segZh: Intl.Segmenter | null = null;
+function segmenter(lang: 'ja' | 'zh'): Intl.Segmenter | null {
+    if (typeof Intl === 'undefined' || typeof Intl.Segmenter !== 'function') return null;
+    try {
+        if (lang === 'ja') return segJa || (segJa = new Intl.Segmenter('ja', { granularity: 'word' }));
+        return segZh || (segZh = new Intl.Segmenter('zh', { granularity: 'word' }));
+    } catch { return null; }
+}
+// Intl.Segmenter가 없는 브라우저: 글자 종류 경계로, 중국어는 흔한 허사(的 · 了 · 在 …)에서도 끊는다
+const cjkFallback = (s: string): string[] => s.replace(/([的了在是把被给着过吗呢吧啊呀和跟与])/g, ' $1 ').match(/\p{Script=Han}+|[\p{Script=Katakana}ー]+|\p{Script=Hiragana}+|[가-힣]+|[\p{L}\p{N}]+/gu) || [];
+// 영어 소유격 · 줄임 ("marcus's" → marcus, "didn't" → did, "can't" → can, "won't" → will) — 's · t 같은 한두 글자 찌꺼기가 낱말로 남지 않게
+const enContract = (s: string): string => (/['’]/.test(s) ? s.replace(/\bcan['’]t\b/g, 'can').replace(/\bwon['’]t\b/g, 'will').replace(/\b([a-z]{2,})n['’]t\b/g, '$1').replace(/\b([a-z]+)['’](?:s|re|ve|ll|d|m)\b/g, '$1') : s);
+// 로마자 이름 + 한글 조사가 붙은 낱말("elena가 · marcus의")은 이름을 따로 낸다 — 뒤 한글이 조사면 버리고, 내용 낱말이면 함께
+const LATIN_HANGUL = /^([a-z][a-z0-9]+)([가-힣]+)$/; // 로마자로 시작하는 말만 — "10시 · 200원"처럼 숫자에 붙은 단위는 한 낱말 그대로
+/**
+ * 글이 정말 띄어 쓰지 않는 일본어 · 중국어 위주인가 — 한 글자가 있는지가 아니라 비율로 본다.
+ * 모델이 가끔 한국어 · 영어 글에 엉뚱한 한자 · 가나 낱말을 섞어 내도("少し · 感觉") 그 글을 일본어 · 중국어로 다루지 않게.
+ * 한글이 든 글은 한자 · 가나가 한글보다 많을 때만, 로마자 글은 한자 · 가나 한 글자를 로마자 두 글자로 쳐서 견준다 ("Elenaは古い時計を隠した"는 일본어)
+ */
+export function isNoSpaceCjk(text: unknown): boolean {
+    const s = String(text ?? '');
+    if (!HAS_CJK.test(s)) return false;
+    const cjk = (s.match(/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/gu) || []).length;
+    const hangul = (s.match(/[가-힣]/g) || []).length;
+    if (hangul > 0 && cjk <= hangul) return false;
+    const latin = (s.match(/[a-z]/gi) || []).length;
+    return cjk * 2 >= latin;
+}
+/*
+ * 번체 → 간체 (자주 쓰는 글자만, 한 글자씩) — 번체로 쓴 채팅과 간체로 쓴 물음 · 기억이 같은 낱말로 맞게.
+ * 저장된 글은 바꾸지 않고, 낱말 · 조각 · 이름 열쇠를 만들 때만 쓴다. 가나가 든 일본어 글에는 쓰지 않는다 (일본 한자는 따로 쓴다)
+ */
+const T2S = new Map<string, string>(`燈灯 裡里 裏里 鑰钥 鎖锁 門门 開开 關关 間间 樓楼 橋桥 車车 馬马 鳥鸟 魚鱼 龍龙 樹树 葉叶 藥药 麵面 餅饼 湯汤 鹽盐 燭烛 煙烟 風风 雲云 電电 霧雾 島岛 嶺岭 廳厅 廟庙 獄狱 劍剑 槍枪 鎧铠 傷伤 醫医 癒愈 殺杀 屍尸 禮礼 約约 諾诺 語语 話话 說说 讀读 寫写 聽听 見见 觀观 買买 賣卖 錢钱 銀银 鐵铁 銅铜 鋼钢 鏡镜 書书 畫画 圖图 這这 誰谁 麼么 嗎吗 個个 們们 為为 與与 從从 對对 給给 讓让 問问 請请 謝谢 許许 願愿 覺觉 發发 髮发 現现 尋寻 歸归 離离 別别 會会 護护 幫帮 綁绑 毀毁 燒烧 滅灭 愛爱 戀恋 歡欢 厭厌 憤愤 淚泪 聲声 樂乐 詞词 紙纸 筆笔 寶宝 環环 鍊链 帶带 傘伞 櫃柜 鐘钟 錶表 歲岁 節节 溫温 熱热 陰阴 晝昼 夢梦 憶忆 舊旧 長长 遠远 輕轻 軟软 強强 貧贫 貴贵 勝胜 戰战 鬥斗 陳陈 張张 劉刘 楊杨 趙赵 黃黄 吳吴 鄭郑 孫孙 馮冯 蘇苏 盧卢 蔣蒋 韓韩 閻阎 顧顾 瑤瑶 嵐岚 衛卫 頭头 臉脸 腳脚 體体 東东 雖虽 機机 處处 號号 員员 學学 習习 題题 實实 驗验 經经 歷历 準准 備备 義义 務务 華华 麗丽 鳳凤 鎮镇 鄉乡 縣县 國国 區区 帳帐 兩两 莊庄 園园 閣阁 盜盗 竊窃 騙骗 謊谎 偽伪 戲戏 劇剧 藝艺 術术 錄录 記记 該该 認认 識识 誤误 試试 訴诉 證证 幾几 塊块 條条 隻只 雙双 頂顶 層层 齊齐 雜杂 難难 親亲 媽妈 爺爷 兒儿 婦妇 師师 傳传 統统 隊队 軍军 將将 營营 職职 業业 價价 貨货 賬账 債债 費费 貸贷 錯错 補补 換换 後后 邊边 進进 過过 還还 運运 達达 遞递 遲迟 適适 選选 連连 涼凉 凍冻 飯饭 飲饮 餓饿 飽饱 雞鸡 豬猪 貓猫 蝦虾 龜龟 蟲虫 鴿鸽 鷹鹰 鶴鹤 獅狮 陽阳 濕湿 漢汉 灣湾 灘滩 礦矿 鍋锅 盤盘 壺壶 繩绳 線线 網网 紅红 綠绿 藍蓝 點点 盞盏 騰腾 總总 廚厨 並并 紮扎 錘锤 衝冲 擊击 鬱郁 蓋盖 鹹咸 聞闻 顏颜 純纯 復复 憐怜 蕭萧 輩辈 歎叹 嘆叹 聯联 擔担 憂忧 驚惊 懼惧 嚇吓 夠够 喚唤 啞哑 鬧闹 賴赖 暫暂 敵敌 揮挥 獲获 誘诱 罰罚 審审 時时 來来 無无 氣气 樣样 種种 當当 應应 動动 結结 斷断 壞坏 懷怀 隱隐 沒没 館馆 鏈链 裝装 續续 終终 際际 報报 謎谜 爐炉 飾饰`.split(' ').map(p => [p[0], p[1]] as [string, string]));
+const HAS_T2S = new RegExp(`[${[...T2S.keys()].join('')}]`);
+// 채팅 단위 — 일본어 채팅에서는 끈다. 일본어 한자(時 · 間 · 結)는 번체와 같은 글자가 많아, 가나 없는 글(한자 단서 · 짧은 물음 "時計")만
+// 간체로 바뀌면 가나가 든 글과 서로 어긋났다. 글 하나가 아니라 채팅으로 정해야 양쪽이 늘 같은 꼴이 된다
+let simpOn = true;
+/** 번체 → 간체 맞추기를 켜고 끈다. 바뀌었으면 true (부르는 쪽이 낱말 캐시를 비운다) */
+export function setSimpMode(on: unknown): boolean {
+    if (!!on === simpOn) return false;
+    simpOn = !!on;
+    return true;
+}
+export function toSimp(text: unknown): string {
+    const s = String(text ?? '');
+    if (!simpOn || !HAS_T2S.test(s) || HAS_KANA.test(s)) return s;
+    let out = '';
+    for (const ch of s) out += T2S.get(ch) || ch;
+    return out;
+}
+const wordsCache = new Map<string, string[]>();
+export function wordsOf(text: unknown): string[] {
+    const lower = String(text ?? '').toLowerCase();
+    // 한글이 든 글(한자가 조금 섞여도)과 띄어 쓰는 말은 예전 그대로 — 한국어 낱말 축은 한 글자도 바뀌지 않는다
+    if (!isNoSpaceCjk(lower)) {
+        const raw = enContract(lower).match(/[\p{L}\p{N}]+/gu) || [];
+        if (!/[a-z][a-z0-9]*[가-힣]/.test(lower)) return raw; // 로마자에 한글이 붙은 데가 없으면 낱말마다 보지 않는다
+        return raw.flatMap(w => { const m = w.match(LATIN_HANGUL); return !m ? [w] : (m[2].length >= 2 && !LOOSE_TAILS.includes(m[2]) ? [m[1], m[2]] : [m[1]]); });
+    }
+    const key = toSimp(lower); // 중국어(가나 없음)는 간체로 맞춰 쪼갠다
+    // 일본어 채팅에서는 가나 없는 한자 글("時計")도 일본어 분할기로 — 가나가 든 글과 같게 쪼개지게
+    const cacheKey = simpOn ? key : `ja\u0000${key}`;
+    const hit = wordsCache.get(cacheKey);
+    if (hit) return hit;
+    const sg = segmenter(!simpOn || HAS_KANA.test(key) ? 'ja' : 'zh');
+    let out: string[];
+    if (sg) {
+        out = [];
+        for (const seg of sg.segment(key)) if (seg.isWordLike) out.push(seg.segment);
+    } else out = cjkFallback(key);
+    // 짧은 글만 담는다(긴 글은 기억 · 대화별 캐시가 따로 있다). 넘치면 통째로 비우지 않고 오래된 것부터 조금씩
+    if (lower.length <= 400) {
+        if (wordsCache.size >= 4000) { let drop = 800; for (const k of wordsCache.keys()) { wordsCache.delete(k); if (--drop <= 0) break; } }
+        wordsCache.set(cacheKey, out);
+    }
+    return out;
+}
+/** 일본어 한자 + 히라가나 꼴의 한자 뿌리 ("隠し · 隠す" → 隠, "貸し · 貸す" → 貸) — 쪼갠 낱말의 활용 차이를 잇는다 */
+export function jaStems(word: unknown): string[] {
+    const m = String(word || '').match(/^(\p{Script=Han}{1,3})\p{Script=Hiragana}{1,2}$/u);
+    return m ? [m[1]] : [];
+}
+// 일본어 · 중국어 기능어 (조사 · 조동사 · 대명사 · 의문사) — 내용 낱말 · 반영 판정에서 뺀다
+const JA_STOP = new Set(['は', 'が', 'を', 'に', 'で', 'と', 'も', 'の', 'へ', 'や', 'か', 'ね', 'よ', 'わ', 'さ', 'な', 'て', 'た', 'だ', 'っ', 'ん', 'し', 'れ', 'ら', 'る', 'う', 'い', 'く', 'す', 'です', 'ます', 'した', 'して', 'する', 'いる', 'ある', 'ない', 'なる', 'れる', 'られる', 'てる', 'てい', 'くれ', 'あげ', 'しま', 'こと', 'もの', 'これ', 'それ', 'あれ', 'ここ', 'そこ', 'どこ', 'いつ', '誰', 'だれ', '何', 'なに', 'なん', 'どう', 'なぜ', 'なんで', 'どんな', 'どれ', '私', '僕', '俺', '彼', '彼女', 'あなた', 'きみ', '自分', 'そして', 'しかし', 'でも', 'から', 'まで', 'より', 'だけ', 'ほど', 'など', 'って', 'という', 'ような', 'みたい']);
+const ZH_STOP = new Set(['的', '了', '在', '是', '把', '被', '给', '着', '过', '吗', '呢', '吧', '啊', '呀', '嘛', '哦', '嗯', '和', '跟', '与', '就', '都', '也', '很', '太', '还', '又', '再', '才', '只', '刚', '从', '向', '对', '到', '于', '为', '而', '但', '却', '或', '并', '我', '你', '您', '他', '她', '它', '们', '我们', '你们', '他们', '自己', '这', '那', '这个', '那个', '这里', '那里', '个', '一', '不', '没', '没有', '有', '会', '能', '要', '想', '去', '来', '说', '让', '叫', '什么', '哪里', '哪儿', '哪', '谁', '怎么', '怎样', '为什么', '为何', '多少', '几', '里', '上', '下', '中', '时候', '东西', '事情', '一直', '一起', '已经', '正在', '曾经', '如果', '因为', '所以', '但是', '然后', '虽然']);
+/** 일본어 · 중국어 기능어인가 */
+export function cjkStop(w: string): boolean { return JA_STOP.has(w) || ZH_STOP.has(w); }
+
+/*
+ * 영어 줄기 — 굴절(-s · -es · -ies · -ed · -ing)과 롤플에 잦은 불규칙 과거만. 파생 어미(-tion · -ness)는 건드리지 않는다.
+ * 흔한 낱말과 겹치는 불규칙 꼴(rose · bit · born · left · saw)은 넣지 않는다.
+ */
+const EN_IRREG: Record<string, string> = {
+    lent: 'lend', sent: 'send', spent: 'spend', built: 'build', kept: 'keep', slept: 'sleep', wept: 'weep', dealt: 'deal', meant: 'mean',
+    lost: 'lose', hid: 'hide', hidden: 'hide', bitten: 'bite', broke: 'break', broken: 'break', spoken: 'speak', stole: 'steal', stolen: 'steal',
+    woke: 'wake', woken: 'wake', chose: 'choose', chosen: 'choose', froze: 'freeze', frozen: 'freeze', gave: 'give', given: 'give',
+    forgave: 'forgive', forgiven: 'forgive', took: 'take', taken: 'take', shook: 'shake', shaken: 'shake', knew: 'know', known: 'know',
+    grew: 'grow', grown: 'grow', threw: 'throw', thrown: 'throw', blew: 'blow', blown: 'blow', flew: 'fly', flown: 'fly', drew: 'draw',
+    went: 'go', gone: 'go', came: 'come', ran: 'run', swore: 'swear', sworn: 'swear', wore: 'wear', worn: 'wear', tore: 'tear', torn: 'tear',
+    sang: 'sing', sung: 'sing', rang: 'ring', drank: 'drink', sank: 'sink', fled: 'flee', fed: 'feed', bled: 'bleed', led: 'lead', met: 'meet',
+    held: 'hold', told: 'tell', sold: 'sell', found: 'find', bought: 'buy', brought: 'bring', fought: 'fight', thought: 'think', caught: 'catch',
+    taught: 'teach', paid: 'pay', said: 'say', made: 'make', fell: 'fall', fallen: 'fall', wrote: 'write', written: 'write', rode: 'ride',
+    ridden: 'ride', drove: 'drive', driven: 'drive', forgot: 'forget', forgotten: 'forget', forbade: 'forbid', forbidden: 'forbid', sat: 'sit',
+    stood: 'stand', understood: 'understand', hung: 'hang', dug: 'dig', stuck: 'stick', struck: 'strike', won: 'win', swam: 'swim', began: 'begin', begun: 'begin', forged: 'forge',
+};
+const EN_SKIP = new Set(['this', 'thus', 'plus', 'news', 'lens', 'chaos', 'series', 'species', 'always', 'sometimes', 'perhaps', 'across', 'almost', 'does', 'goes', 'yes', 'ours', 'yours', 'hers', 'theirs',
+    'nothing', 'something', 'anything', 'everything', 'morning', 'evening', 'during', 'ceiling', 'wedding', 'pudding', 'speed', 'breed', 'greed', 'indeed', 'sacred', 'hundred', 'naked', 'wicked', 'beloved']);
+export function enStems(word: unknown): string[] {
+    const w = String(word || '').toLowerCase();
+    if (!/^[a-z]{3,}$/.test(w)) return [];
+    if (EN_IRREG[w]) return [EN_IRREG[w]];
+    if (w.length < 4 || EN_SKIP.has(w)) return [];
+    const out = new Set<string>();
+    const add = (x: string) => { if (x && x !== w && x.length >= 3) out.add(x); };
+    const undouble = (r: string) => (/([bcdfghjklmnpqrstvwxz])\1$/.test(r) && !/(?:ll|ss|ff|zz)$/.test(r) ? r.slice(0, -1) : r);
+    if (w.endsWith('ies') && w.length >= 5) { add(`${w.slice(0, -3)}y`); return [...out]; }
+    if (/(?:ches|shes|sses)$/.test(w) && w.length >= 6) { add(w.slice(0, -2)); return [...out]; }
+    if (/(?:xes|zes)$/.test(w) && w.length >= 5) { add(w.slice(0, -2)); return [...out]; }
+    if (w.endsWith('s') && !/(?:ss|us|is|os)$/.test(w)) { add(w.slice(0, -1)); return [...out]; }
+    // 겹친 닿소리를 하나로 줄였으면(running → run) -e 꼴을 내지 않는다 ("rune · stope" 같은 엉뚱한 말이 생긴다).
+    // -e는 홀소리 + 닿소리 하나(hid → hide, escap → escape)이거나 rg · nc · rs · nv(forg → forge, danc → dance)로 끝날 때만 ("working → worke"가 되지 않게)
+    // -ing 앞의 ng(sing · bring)에는 -e를 붙이지 않는다 ("singing → singe"). change · arrange 같은 -ange · -unge는 둘 다
+    // w · x로 끝나는 줄기(show · fix)에는 -e가 없다. c는 rc(force) · 홀소리+nc(dance)만 — sync는 아니다
+    const needsE = (r: string) => /(?:[aeiouy][bcdfghjklmnpqrstvz]|[rl]g|[aeou]ng|rc|[aeiou]nc|[rln]s|[rn]v)$/.test(r) && !/[aeiouy]{2}[bcdfghjklmnpqrstvz]$/.test(r);
+    // -e 꼴만 내는 경우: 영어 낱말은 v · c · rg · lg로 끝나지 않고(lov → love, danc → dance), 닿소리를 겹쳐 쓰지 않은 한 음절 줄기는
+    // 거의 늘 끝의 e가 빠진 것이다 (hoping → hope, scared → scare — "hop · scar"는 hopping · scarred로 쓴다)
+    const onlyE = (r: string) => /(?:v|[aeiou]c|[aeiou]nc|[rl]g)$/.test(r) || /^[bcdfghjklmnpqrstvwxz]{0,3}[aeiou][bcdfghjklmnpqrstvz]$/.test(r);
+    const emit = (r0: string) => {
+        const r = undouble(r0);
+        if (!/[aeiouy]/.test(r)) return;
+        if (r === r0 && onlyE(r)) { add(`${r}e`); return; }
+        add(r);
+        if (r === r0 && needsE(r)) add(`${r}e`);
+    };
+    if (w.endsWith('ing') && w.length >= 6) { emit(w.slice(0, -3)); return [...out]; }
+    if (w.endsWith('ied') && w.length >= 5) { add(`${w.slice(0, -3)}y`); return [...out]; }
+    if (w.endsWith('ed') && w.length >= 5) emit(w.slice(0, -2));
+    return [...out];
+}
+// 영어 기능어 — 세 글자 내용어(map · run · cup · key)를 살리면서 흔한 말은 뺀다
+const EN_STOP = new Set(['the', 'and', 'for', 'are', 'but', 'not', 'you', 'all', 'can', 'had', 'her', 'was', 'one', 'our', 'out', 'has', 'his', 'how', 'man', 'new', 'now', 'old', 'see', 'two', 'way', 'who', 'did', 'get', 'may', 'say', 'she', 'too', 'use', 'its', 'let', 'put', 'any', 'try', 'ask', 'own', 'why', 'got', 'yet', 'him', 'with', 'that', 'this', 'from', 'they', 'been', 'have', 'were', 'what', 'when', 'your', 'will', 'more', 'into', 'than', 'them', 'some', 'time', 'very', 'just', 'know', 'take', 'come', 'make', 'like', 'back', 'only', 'over', 'also', 'after', 'about', 'where', 'which', 'there', 'their', 'would', 'could', 'should', 'does', 'doing', 'done', 'being', 'here', 'then', 'once', 'every', 'still', 'again', 'while']);
+export function enStop(w: string): boolean { return EN_STOP.has(w); }
+
+/*
+ * 용언 줄기 — 사전 없이 활용형에서 어간 후보를 뽑는다 ("빚졌다" → 빚지 · 빚, "지낸다" → 지내, "다퉜다" → 다투, "갔었다" → 가).
+ * 조사만 떼는 looseStem 으로는 "빚이 / 빚졌다", "지내 / 지낸다", "싸웠던 / 싸우다"가 서로 남남이었다.
+ * 오탐을 막는 규칙:
+ *   · 받침 ㅆ(었 · 았 · 였 · 했 · 졌 …)은 거의 용언에만 붙는다 — 이것을 풀 때만 한 글자 줄기를 낸다 ("샀다" → 사). 있 · 없 · 겠은 풀지 않는다.
+ *   · 받침 ㄴ은 "-ㄴ다 · -ㄴ다고"처럼 용언 어미가 뒤에 붙어 있을 때만 푼다 ("지낸다" → 지내). 맨 낱말 "사건 · 주인 · 사진"은 건드리지 않는다.
+ *   · 과거 표지 없이 어미만 뗄 때는 두 글자 이상 남아야 한다 ("사고" → 사 ✗, "지내고" → 지내 ✓).
+ * 반환: 낱말 자신과 다른 후보들 (없으면 빈 배열)
+ */
+const HANGUL0 = 0xAC00;
+const sylOf = (ch: string): { cho: number; jung: number; jong: number } | null => { const c = ch.charCodeAt(0) - HANGUL0; return c >= 0 && c < 11172 ? { cho: Math.floor(c / 588), jung: Math.floor((c % 588) / 28), jong: c % 28 } : null; };
+const sylMake = (cho: number, jung: number, jong = 0) => String.fromCharCode(HANGUL0 + (cho * 21 + jung) * 28 + jong);
+// 과거 표지(받침 ㅆ) 뒤에 오는 어미 — 긴 것부터
+const PAST_ENDS = ['습니다', '잖아요', '거든요', '더라고', '더라', '잖아', '거든', '구나', '는데', '더니', '다고', '다는', '다가', '다며', '다면', '지만', '으니', '으면', '어요', '어서', '어도', '던가', '던지', '을지', '다', '어', '지', '죠', '네', '고', '던', '나', '니', '냐', '는지', '을까', '을', '군', '대', '래'];
+// 과거 표지 없이 용언 어간 뒤에 오는 어미 (명사 끝과 겹치는 한 글자 어미는 넣지 않는다)
+const PLAIN_ENDS = ['는다고', '는다면', '는다', '다고', '다는', '다가', '다며', '다면', '는데', '더니', '면서', '려고', '도록', '지만', '니까', '던', '고', '며', '면'];
+// 용언에만 붙는 어미 — 앞에 한 글자만 남아도 줄기로 본다 ("굽던" → 굽, "먹는다" → 먹)
+const VERB_ONLY_ENDS = new Set(['는다고', '는다면', '는다', '는데', '더니', '면서', '려고', '도록', '니까', '던']);
+// 받침 있는 줄기 + 어/아 (+서 · 도 · 야): "적어 두었다" → 적, "꽂아" → 꽂. 받침 ㄴ · ㄹ · ㅇ은 이름씨("단어 · 연어 · 상어 · 문어")와 겹쳐 뺀다
+const EO_JONG_SKIP = new Set([0, 4, 8, 21]);
+const EO_NOUNS = new Set(['악어', '숙어', '약어', '국어', '독어', '목어', '법어', '속어', '격어', '탁아', '복어']);
+const PAST_SYL = new Set(['었', '았', '였']);
+// 받침 없는 글자 뒤 '-러'(사러 · 보러)를 풀 때 빼는 외래어 — 받침 ㄹ 뒤의 "달러 · 컬러 · 킬러"는 규칙에서 이미 빠진다
+const REO_LOAN = new Set(['미러', '에러', '테러', '호러', '오러', '투어러']);
+// 받침 ㄴ 꾸밈꼴 가운데 이름씨와 겹치지 않는 것만 — 규칙으로는 "숨긴"과 "사진 · 주인 · 여신"을 가를 수 없다
+const VERB_N_ADNOM: Record<string, string> = { 숨긴: '숨기', 감춘: '감추', 만든: '만들', 보낸: '보내', 남긴: '남기', 바꾼: '바꾸', 맡긴: '맡기', 훔친: '훔치', 지킨: '지키', 다친: '다치', 들킨: '들키', 태운: '태우', 키운: '키우', 배운: '배우', 던진: '던지', 깬: '깨', 쓴: '쓰', 구운: '굽', 찢긴: '찢기', 버린: '버리', 잊은: '잊', 잃은: '잃' };
+// 본용언 뒤에 붙여 쓴 보조용언 — 이미 용언으로 확인된 줄기에서만 뗀다 ("잃어버리" → 잃, "찾아내" → 찾)
+const AUX_TAIL = /^(.+?)(?:어버리|아버리|어주|아주|어두|아두|어놓|아놓|어내|아내)$/;
+// 어미 없는 두 글자 "-해" 가운데 용언인 것 (나머지 "이해 · 오해 · 새해 · 항해 · 피해"는 이름씨)
+const HAE_TWO = new Set(['말해', '전해', '변해', '정해', '원해', '향해', '구해', '행해']);
+export function verbStems(word: unknown): string[] {
+    const w = String(word || '').toLowerCase();
+    if (!/^[가-힣]{2,}$/.test(w)) return [];
+    const out = new Set<string>();
+    const add = (x: string, minLen = 1) => { if (x && x !== w && [...x].length >= minLen) out.add(x); };
+    // 하다 · 되다 · 지다로 끝나는 줄기는 앞의 말도 줄기다 ("약속하" → 약속, "빚지" → 빚)
+    const light = (stem: string) => {
+        add(stem);
+        if (/[하되]$/.test(stem) && stem.length >= 3) add(stem.slice(0, -1), 2);
+        else if (/지$/.test(stem) && stem.length === 2) add(stem.slice(0, -1));
+        const aux = stem.match(AUX_TAIL);
+        if (aux) add(aux[1]);
+        // 힘줌 '-뜨리 · -트리'를 뗀 꼴도 줄기다 ("깨뜨리" → 깨, "넘어뜨리" → 넘어)
+        if (/(?:뜨리|트리)$/.test(stem) && stem.length >= 3) add(stem.slice(0, -2));
+    };
+    if (VERB_N_ADNOM[w]) { add(VERB_N_ADNOM[w]); return [...out]; }
+    // 받침 ㅆ을 푼다 — "다투었" → 다투, "갔" → 가, "다퉜" → 다투, "숨겼" → 숨기, "했" → 하
+    const openPast = (r: string): boolean => {
+        const last = r.slice(-1), head = r.slice(0, -1), j = sylOf(last);
+        if (!j || j.jong !== 20 || last === '있' || last === '없' || last === '겠') return false;
+        if (PAST_SYL.has(last) && head) {
+            // "갔었" · "했었"처럼 과거가 겹치면 앞 글자를 다시 푼다
+            if (!openPast(head)) light(head);
+            return true;
+        }
+        if (last === '했') { light(`${head}하`); return true; }
+        if (last === '됐') { light(`${head}되`); return true; }
+        light(head + sylMake(j.cho, j.jung));
+        const unfused = ({ 6: 20, 14: 13, 9: 8, 4: 18 } as Record<number, number>)[j.jung]; // ㅕ→ㅣ(숨겼→숨기) · ㅝ→ㅜ(다퉜→다투) · ㅘ→ㅗ(봤→보) · ㅓ→ㅡ(썼→쓰)
+        if (unfused !== undefined) light(head + sylMake(j.cho, unfused));
+        // ㅂ 불규칙 ("구웠" → 굽, "무서웠" → 무섭): '웠' 앞 글자에 받침이 없으면 그 글자에 받침 ㅂ을 붙인 꼴도 낸다
+        // ㅣ + 웠은 사동("지웠다 · 키웠다 · 비웠다")이라 ㅂ을 붙이지 않는다 ("지웠다 → 집"이 되지 않게)
+        if (last === '웠' && head) { const h = sylOf(head.slice(-1)); if (h && h.jong === 0 && h.jung !== 20) add(head.slice(0, -1) + sylMake(h.cho, h.jung, 17)); }
+        return true;
+    };
+    for (const end of PAST_ENDS) {
+        if (!w.endsWith(end) || w.length - end.length < 1) continue;
+        if (openPast(w.slice(0, -end.length))) return [...out];
+    }
+    // 목적 '-으러' · 받침 없는 글자 뒤 '-러' ("먹으러" → 먹, "사러" → 사)
+    if (w.endsWith('으러') && w.length >= 3) { light(w.slice(0, -2)); return [...out]; }
+    if (w.endsWith('러') && !REO_LOAN.has(w)) { const r = w.slice(0, -1), j = sylOf(r.slice(-1)); if (j && j.jong === 0) { light(r); return [...out]; } }
+    // 해 · 해서 · 해요 · 해도 · 해야 — 하 + 어가 줄어든 꼴 ("좋아해" → 좋아하 · 좋아). 어미 없는 두 글자는 용언인 것만 ("이해 · 오해"는 이름씨)
+    const hae = w.match(/^(.+)해(서|요|도|야|라)?$/);
+    if (hae && (hae[2] || hae[1].length >= 2 || HAE_TWO.has(w))) { light(`${hae[1]}하`); return [...out]; }
+    // 하 + 짧은 어미 ("공부하지 · 약속하고 · 좋아하는") — 앞에 두 글자 이상 남을 때만
+    const ha = w.match(/^(.{2,})하(?:지|고|며|면|니|는|던|자|게|기|냐|나|려|러)$/);
+    if (ha) { light(`${ha[1]}하`); return [...out]; }
+    // 받침 ㄴ으로 끝난 꾸밈꼴 가운데 뜻이 분명한 둘 — 주(다) · 하(다): "빌려준" → 빌려주, "약속한" → 약속하 · 약속 (세 글자 이상만)
+    const nForm = w.match(/^(.{2,})([준한])$/);
+    if (nForm) { light(`${nForm[1]}${nForm[2] === '준' ? '주' : '하'}`); return [...out]; }
+    for (const end of PLAIN_ENDS) {
+        if (!w.endsWith(end)) continue;
+        const r = w.slice(0, -end.length);
+        if (!r) continue;
+        const j = sylOf(r.slice(-1));
+        // "-ㄴ다"류: 받침 ㄴ을 푼다 ("지낸다고" → 지내, "싸운다면" → 싸우)
+        if (/^다/.test(end) && j?.jong === 4) { light(r.slice(0, -1) + sylMake(j.cho, j.jung)); return [...out]; }
+        if ([...r].length >= 2 || (VERB_ONLY_ENDS.has(end) && j && j.jong !== 0)) { light(r); return [...out]; }
+    }
+    const eo = w.match(/^(.+)[어아](?:서|도|야)?$/);
+    if (eo && !EO_NOUNS.has(w)) { const j = sylOf(eo[1].slice(-1)); if (j && !EO_JONG_SKIP.has(j.jong)) { light(eo[1]); return [...out]; } }
+    // 맨 "-ㄴ다" ("지낸다" · "흥얼거린다" · "한다")
+    if (w.endsWith('다') && w.length >= 2) {
+        const r = w.slice(0, -1), j = sylOf(r.slice(-1));
+        if (j?.jong === 4) light(r.slice(0, -1) + sylMake(j.cho, j.jung));
+        else if ([...r].length >= 2) light(r); // 사전꼴 "지내다" · "약속하다" (받침 없는 이름씨 + "다"여도 줄기가 그 이름씨라 해가 없다)
+    }
+    return [...out];
+}
+
+/*
+ * 개념 묶음 — 임베딩 없이 "싸웠다 ↔ 다투었다", "노래 ↔ 자장가 · 흥얼거리다"를 잇는 작은 표. 낱말 축(어휘 점수)에만 "~c:묶음" 조각으로 들어간다.
+ * 그 채팅에서 얼마나 흔한지로 무게가 매겨지므로, 매 장면 나오는 묶음(로맨스 채팅의 "사랑")은 무게가 저절로 0에 가깝다.
+ * 줄기(조사 · 어미를 뗀 꼴)와 견준다: 한 글자 말은 그대로 같을 때만, 두 글자 이상은 그 말로 시작하면.
+ * 뜻이 여럿인 말(차 · 살 · 배 · 안 · 화 · 주문 · 보수 · 구속 · 연고 · 중독 · 태우다, 일본어 割 · 打 · 走 · 看 · 手 · 心)은 넣지 않는다.
+ * 일본어 · 중국어는 쪼갠 낱말(喧嘩 · 争吵)과 뜻이 좁은 한 글자(隠 · 逃 · 偷 · 哭)로 넣는다. 과장 표현에 잘 쓰이는 한 글자(死 · 碎)와 두 말에서 뜻이 갈리는 글자(欠)는 넣지 않는다.
+ */
+const CONCEPT_TERMS: Record<string, string[]> = {
+    fight: ['싸우', '싸움', '다투', '다툼', '말다툼', '말싸움', '언쟁', '실랑이', '몸싸움', '시비', 'fight', 'argu', 'quarrel', '喧嘩', '口論', '言い争', '揉め', '争吵', '吵架', '争执', '吵'],
+    music: ['노래', '자장가', '흥얼', '콧노래', '멜로디', '선율', '가락', '휘파람', '연주', 'song', 'sang', 'hum', 'humm', 'lullab', 'melod', '歌', '子守唄', '鼻歌', 'メロディ', '演奏', '唱歌', '歌曲', '摇篮曲', '哼', '旋律'],
+    fond: ['좋아하', '짝사랑', '호감', '설레', '반하', '연모', '사모', '사랑하', 'crush', 'fond', '好き', '片思い', '惚れ', '喜欢', '暗恋', '心动'],
+    dislike: ['싫어하', '미워하', '질색', '혐오', '꺼리', 'hate', 'dislik', 'loath'],
+    debt: ['빚', '채무', '빌리', '갚', '외상', '이자', 'debt', 'owe', 'loan', '借金', '欠债', '欠钱', '债', '借钱'],
+    fear: ['무섭', '무서워', '두렵', '두려', '공포', '겁', '떨리', '악몽', '트라우마', 'afraid', 'fear', 'scare', 'terrif', 'nightmare', '怖', '恐怖', '怯え', '悪夢', '害怕', '恐惧', '噩梦', '怕'],
+    hurt: ['흉터', '상처', '다치', '부상', '화상', 'scar', 'wound', 'injur', 'hurt', '怪我', '火傷', '負傷', '受伤', '伤口', '伤疤', '烫伤'],
+    drink: ['마시', '홍차', '커피', '우유', '음료', '술', '와인', '맥주', 'drink', 'tea', 'coffee', 'wine', '飲', '酒', '喝'],
+    dwell: ['지내', '머물', '머무르', '거처', '숙소', '묵', 'lodg'],
+    gift: ['선물', '건네', '맡기', '증표', 'gift'],
+    vow: ['약속', '맹세', '서약', '다짐', '기약', 'promis', 'vow', 'swor', 'swear', 'oath', '約束', '誓', '约定', '承诺', '发誓'],
+    secret: ['비밀', '숨기', '감추', '몰래', '들키', 'secret', 'hide', 'hid', 'conceal', '秘密', '隠', '内緒', '藏', '隐瞒', '偷偷'],
+    lie: ['거짓말', '거짓', '속이', 'liar', 'lied', 'deceiv', '嘘', '騙', '撒谎', '谎', '骗'],
+    death: ['죽', '죽음', '사망', '숨졌', '숨진', '목숨', 'die', 'dead', 'death', 'kill', '死ん', '亡くな', '去世', '死亡', '身亡', '遇害'],
+    kiss: ['키스', '입맞추', '입맞춤', '뽀뽀', 'kiss'],
+    cry: ['울', '눈물', '흐느끼', '훌쩍', 'cry', 'cried', 'tear', 'sob', '泣', '涙', '哭', '眼泪', '流泪'],
+    anger: ['화내', '화나', '분노', '짜증', '격분', 'angry', 'anger', 'furious', 'rage', '怒', '激怒', '生气', '愤怒', '发火'],
+    part: ['떠나', '작별', '이별', '헤어지', 'farewell', 'goodbye'],
+    meet: ['만나', '만남', '재회', '마주치', 'meet', 'met', 'reunit'],
+    break: ['깨뜨리', '깨지', '깨져', '깨졌', '부수', '부서지', '부서져', '망가지', '망가져', '박살', 'smash', 'shatter', 'break', 'broke', '壊', '砕', '破損', '割れ', '打碎', '摔碎', '打破', '砸'],
+    seafood: ['해산물', '새우', '대하', '꽃게', '대게', '킹크랩', '조개', '오징어', '문어', '낙지', '전복', '가리비', '홍합', '랍스터', '바닷가재', '생선', '횟집', 'seafood', 'shrimp', 'prawn', 'lobster', 'crab', 'clam', 'oyster', 'mussel', 'squid', 'octopus', '海鮮', '海老', 'エビ', '蟹', '牡蠣', '海鲜', '虾', '螃蟹', '龙虾', '扇贝'],
+    cook: ['요리', '음식', '수프', '스튜', '국물', '끓이', '볶', '반찬', '레시피', 'cook', 'soup', 'stew', 'meal', 'bake', '料理', '做饭', '煮', '汤'],
+    vessel: ['돛단배', '범선', '선박', '보트', '요트', '나룻배', '함선', '군함', '갑판', '항해', 'boat', 'sail', 'vessel'],
+    escape: ['도망', '달아나', '도주', '탈출', '탈옥', '도피', '쫓기', 'flee', 'fled', 'escap', '逃', '脱出', '逃走', '逃跑', '逃脱'],
+    sick: ['열병', '병들', '앓', '감기', '고열', '기침', '몸살', '병상', 'sick', 'fever', 'illness'],
+    heal: ['치료', '치유', '붕대', '해독', '진찰', '처방', 'cure', 'bandag', 'medicin', '治療', '手当', '包帯', '看病', '治疗', '包扎', '绷带'],
+    poison: ['독초', '독약', '독살', '맹독', '독침', 'poison', 'venom', 'toxin'],
+    combat: ['결투', '전투', '교전', '습격', '매복', '검술', 'duel', 'battle', 'ambush', 'combat'],
+    weapon: ['장검', '단검', '검집', '칼날', '단도', '목검', '화살', '권총', '총알', 'sword', 'dagger', 'blade', 'pistol'],
+    magic: ['마법', '마력', '저주', '결계', '마도서', '주술', 'magic', 'spell', 'curse'],
+    betray: ['배신', '배반', '밀고', '첩자', '스파이', '내통', 'betray', 'traitor'],
+    forgive: ['사과하', '용서', '화해', '뉘우치', '참회', 'forgiv', 'apolog', 'reconcil', '謝', '許', '謝罪', '道歉', '原谅'],
+    confess: ['고백', '청혼', '프로포즈', '구혼', 'confess', 'propos'],
+    jealous: ['질투', '시기하', '샘내', '시샘', 'jealous', 'envy', 'enviou'],
+    hug: ['포옹', '껴안', '끌어안', '안아주', 'embrace', 'hug'],
+    steal: ['훔치', '도둑', '소매치기', '절도', '약탈', 'steal', 'stole', 'thief', '盗', '泥棒', '偷', '小偷', '扒手'],
+    prison: ['감옥', '감금', '결박', '수갑', '족쇄', '포박', '지하감옥', 'prison', 'captiv', 'shackl', '牢', '地下牢', '監禁', '投獄', '监狱', '地牢', '关押'],
+    sleep: ['불면', '잠들', '선잠', '숙면', '졸리', '낮잠', 'insomnia', 'asleep', 'nap'],
+    letter: ['편지', '서신', '쪽지', '전보', '봉투', '답장', '유서', 'envelop'],
+    jewelry: ['반지', '은반지', '금반지', '목걸이', '팔찌', '귀걸이', '브로치', '펜던트', 'necklac', 'pendant'],
+    money: ['금화', '은화', '동전', '지폐', '현상금', '몸값', '전당포', '흥정', 'coin', 'bounty', 'ransom'],
+    storm: ['천둥', '번개', '벼락', '폭풍', '태풍', '폭설', '우박', 'thunder', 'lightn', 'storm'],
+    fire: ['화재', '불길', '불타', '방화', '잿더미', '전소', 'arson', 'blaze'],
+    dance: ['춤', '춤추', '무도회', '왈츠', '연회', 'dance', 'waltz', 'ballroom'],
+    funeral: ['무덤', '묘지', '묘비', '장례', '추모', '영정', 'tomb', 'funeral', 'graveyard'],
+};
+const CONCEPT_EXACT = new Map<string, string[]>(), CONCEPT_PREFIX = new Map<string, [string, string][]>();
+for (const [key, terms] of Object.entries(CONCEPT_TERMS)) {
+    for (const t of terms) {
+        const short = [...t].length < 2 || /^[a-z]{1,3}$/.test(t);
+        const k = short ? t : t.slice(0, 2);
+        if (short) { if (!CONCEPT_EXACT.has(k)) CONCEPT_EXACT.set(k, []); CONCEPT_EXACT.get(k)!.push(key); }
+        else { if (!CONCEPT_PREFIX.has(k)) CONCEPT_PREFIX.set(k, []); CONCEPT_PREFIX.get(k)!.push([t, key]); }
+    }
+}
+/** 줄기 모음에 든 개념 묶음 조각 ("~c:fight" …) */
+export function conceptTags(stems: Iterable<string>): Set<string> {
+    const out = new Set<string>();
+    for (const st of stems) {
+        for (const key of CONCEPT_EXACT.get(st) || []) out.add(`~c:${key}`);
+        for (const [t, key] of CONCEPT_PREFIX.get(st.slice(0, 2)) || []) if (st.startsWith(t)) out.add(`~c:${key}`);
+    }
+    return out;
+}
+
+// 표현의 처음이나 끝에 오면 안 되는 말 — 그 자체로는 아무 버릇도 아닌 대명사·접속어·흔한 서술어
+const KO_STOP_HEADS = '그|그녀|그것|이것|저것|그들|우리|나|내|너|네|당신|자신|서로|모두|무엇|누구|어디|언제|여기|거기|저기|이|저|것|수|때|곳|중|안|속|위|앞|뒤|옆|말|일|더|또|다시|아직|이미|그리고|그러나|하지만|그런데|그래서|그러자|그때|그런|이런|저런|어떤|모든|마치|정말|아주|매우|너무|조금|잠시|이제|바로|다만|역시|혹은|또는|및|등|한|두|세';
+const KO_STOP_RE = new RegExp(`^(?:${KO_STOP_HEADS})(?:은|는|이|가|을|를|의|에|에게|에서|도|만|와|과|로|으로|께|한테|처럼|보다|까지|부터|라고|이라고)?$`);
+const KO_STOP_WORDS = new Set('했다 한다 하는 하고 하며 했고 했지만 하지 됐다 된다 되었다 되는 있다 있었다 있는 있던 있고 있을 없다 없었다 없는 없이 없을 같다 같았다 같은 같이 않았다 않는다 않고 않은 않을 것이다 것이었다 것처럼 이었다 였다 아니다 아니었다 아닌 말했다 보았다 봤다'.split(' '));
+const EN_STOP_WORDS = new Set('the a an and or but of to in on at for with from by as is was were be been are it its his her he she they them their this that these those i you your my me we our not had has have do did does so then than there here when while if into out up down over just very would could should will can him himself herself which who what about before after again still even back more some one no all'.split(' '));
+export const isStopWord = (w: unknown): boolean => { const lw = String(w || '').toLowerCase(); return EN_STOP_WORDS.has(lw) || KO_STOP_WORDS.has(lw) || KO_STOP_RE.test(lw); };
+/*
+ * 채팅 말 단서 고르기 전용 — 한국어 낱말 하나가 이름씨(찾을 만한 말)인가, 용언 활용형인가 (사전 없이).
+ * 회상의 낱말 축 · 벡터(verbStems · stemSet)는 건드리지 않는다. 조사는 받침과 맞을 때만 뗀다
+ * ("바다 · 지도 · 사과 · 가을"의 끝 글자는 조사가 아니다 — 받침 없는 말 뒤의 '을 · 이 · 과'는 없는 꼴이다).
+ */
+const KO_CASE_MULTI: [string, number][] = [
+    ['에게서', 0], ['한테서', 0], ['으로부터', 1], ['이라고', 1], ['에서는', 0], ['에서도', 0], ['에게는', 0],
+    ['까지는', 0], ['부터는', 0], ['에서', 0], ['에게', 0], ['한테', 0], ['께서', 0], ['으로', 3],
+    ['에게도', 0], ['한테는', 0], ['한테도', 0], ['으로는', 3], ['으로도', 3], ['보다는', 0], ['에는', 0], ['에도', 0], ['에만', 0], ['에선', 0],
+    ['와는', 2], ['과는', 1], ['와도', 2], ['과도', 1], ['로는', 2], ['로도', 2],
+    ['까지', 0], ['부터', 0], ['처럼', 0], ['보다', 0], ['라고', 2], ['이랑', 1], ['하고', 0], ['마다', 0], ['이나', 1], ['라도', 2],
+]; // 0 받침 무관 · 1 받침 있는 말 뒤 · 2 받침 없는 말 뒤 · 3 받침 있는 말 뒤(ㄹ 받침 제외)
+const KO_KEEP_I_NOUN = /(?:고양이|호랑이|부엉이|거북이|어린이|목걸이|귀걸이|손잡이|떡볶이|개구리|꾀꼬리)$/;
+const KO_TWO_I_NOUN = new Set(['종이', '길이', '높이', '깊이', '넓이', '놀이', '먹이', '벌이', '풀이', '살이', '맞이', '몰이']);
+const KO_VERB_END_LONG = /(?:면서|려고|으려고|도록|지만|는데|더니|니까|으니까|거든|잖아|구나|더라|던가|던지|는지|을까|을지|다면|다며|다고|다는|다가|느라|려다|자마자|더라도|려니|는걸|는구나|는군|는대|는래)$/;
+const KO_VERB_EU_END = /(?:으면|으니|으며|으나|으므로|을수록|으려)$/;
+// 겹받침 · 용언에 흔한 받침 (ㄲ ㄳ ㄵ ㄶ ㄷ ㄺ ㄻ ㄼ ㄽ ㄾ ㄿ ㅀ ㅄ ㅆ ㅈ ㅊ ㅋ ㅌ ㅍ ㅎ)
+const KO_JONG_VERB = new Set([2, 3, 5, 6, 7, 9, 10, 11, 12, 13, 14, 15, 18, 20, 22, 23, 24, 25, 26, 27]);
+const KO_PASSIVE_JI = /(?:어|아|여|워|해|서|너|라|겨|혀|려|켜|꺼|써|떠|퍼|커|세|되)(?:진|질|져|졌|지는|지고|지면|지며|지게|지다|지니)$/;
+const KO_COMP_VERB = /(?:돌아|들어|올라|내려|지나|다가|따라|뛰어|걸어|달려|날아|찾아|받아|잡아|끌어|밀어|열어|닫아|집어|넘어|건너|바라|지켜|쳐다|빼앗|훔쳐|숨겨|감춰|빌려|건네|남겨|버려|찢어|깨뜨)(?:가|간|갈|갔|오|온|올|왔|보|본|볼|봤|주|준|줄|줬|두|둔|둘|뒀|놓|낸|낼|내|났|나|난|날|서|선|설|앉|들|든|지|진|질|버리|버린|버릴)(?:지|고|면|며|게|는|다|어|아|니|나|자)?$/;
+const KO_B_IRREG_WO = /(?:어|아|여|거|서|러|두|외|괴|고|반|즐|그|부|까|무|가|새|따|귀|우|미|려|마)(?:워|워서|워도|워요|워하)$/;
+const KO_B_IRREG_UN = /(?:거|서|러|두|외|괴|고|반|즐|그|까|새|려|마|가|다)(?:운|울)$/;
+const KO_WO_LOAN = /(?:샤워|타워|파워|플라워|^가운|목욕가운|실내가운|타운|카운트다운|록다운|셧다운)$/; // "가운"은 그 낱말일 때만 — "차가운"은 형용사
+const KO_HA_DO_END = /(?:하는|되는|하고|되고|하며|되며|하면|되면|하게|되게|하지|되지|된|될|스러운|스러워|스럽게|로운|로워|롭게|다운|다워|답게)$/;
+const KO_GE_NOUN = /(?:가게|무게|집게|꽃게|대게|참게|털게)$/;
+const KO_RIEUL_EO_NOUN = new Set(['활어', '발아']);
+// 뒤 낱말이 매인 이름씨 그 자체(+ 조사)일 때만 — "어릴 때 · 갈 수 · 먹을 것". "등불 때문에 · 은반지를 건넸다"는 아님
+const KO_ADNOM_NEXT = /^(?:때|적|것|거|걸|건|게|수|줄|듯|뿐|만큼|정도|뻔|채|리)(?:[은는이가을를도만에]|부터|까지|에도|에는|야|예요|이다|였다|이야|이었다|이지|처럼)?$/;
+const KO_NEUN_STEM = /(?:하|되|오|가|주|두|보|쓰|치|타|자|서|나|지|쉬|뛰|피|끼|드|부|사|파|흐르|부르|모르|오르|내리|기다리|만드|흔들리|울리|떨리|열리|닫히|잡히|먹히|보이|들리|쓰이|놓이|쌓이|바뀌|남기|숨기|맡기|지키|다치|들키|태우|키우|배우|던지|버리|살리|알리|올리|돌리|불리|흘리|말리|달리|밀리|끌리|풀리|잘리|깔리|뚫리|걸리|팔리)는$/;
+const koJong = (ch: string | undefined): number => { const c = ch ? ch.charCodeAt(0) - 0xAC00 : -1; return c >= 0 && c < 11172 ? c % 28 : -1; };
+const koCondOk = (j: number, cond: number) => cond === 0 || (cond === 1 && j > 0) || (cond === 2 && j === 0) || (cond === 3 && j > 0 && j !== 8);
+/**
+ * 매인 이름씨 앞의 꾸밈꼴에서 용언 줄기를 꺼낸다 — "깬 게 · 산 거 · 본 적 · 빌린 거 · 받은 거 · 먹을 수" (앞 낱말 · 뒤 낱말이 있어야 판단한다).
+ * 받침 ㄴ · ㄹ을 떼거나(깬 → 깨, 빌린 → 빌리), 받침 있는 말 뒤 '은 · 을'을 뗀다(받은 → 받). 혼자 있는 "산 · 본"은 이름씨일 수 있어 보지 않는다
+ */
+const KO_DEP_NOUN = /^(?:게|거|것|걸|건|적|수|줄|데)(?:$|[은는이가을를도만에야요]|였|예)/;
+export function adnominalStems(words: string[]): string[] {
+    const out: string[] = [];
+    for (let i = 0; i + 1 < words.length; i++) {
+        const w = words[i], next = words[i + 1];
+        if (!/^[가-힣]{1,4}$/.test(w) || next.length > 4 || !KO_DEP_NOUN.test(next)) continue;
+        const last = w[w.length - 1], j = koJong(last);
+        if ((last === '은' || last === '을') && w.length >= 2 && koJong(w[w.length - 2]) > 0) { out.push(w.slice(0, -1)); continue; }
+        if (j === 4 || j === 8) out.push(w.slice(0, -1) + String.fromCharCode(last.charCodeAt(0) - j));
+    }
+    return out;
+}
+/** 단서 고르기 전용: 한국어 낱말이 용언 활용형인가 (next: 바로 뒤 낱말 — "어릴 때") */
+export function isKoCueVerb(word: unknown, next: unknown = ''): boolean {
+    const w = String(word || '').toLowerCase();
+    if (!/^[가-힣]{2,}$/.test(w)) return false;
+    if (verbStems(w).length) return true;
+    const len = w.length;
+    if (KO_VERB_END_LONG.test(w)) return true;
+    if (len >= 3 && KO_VERB_EU_END.test(w)) { const tail = w.match(KO_VERB_EU_END)![0]; if (koJong(w[len - tail.length - 1]) > 0) return true; }
+    // 두 글자: 겹받침 · 용언에 흔한 받침 + 고/며/게/지/어/아 ("갖고 · 읽고 · 넓게 · 믿어" — "앞면 · 겉면"은 아님)
+    if (len === 2 && /[고며게지어아]$/.test(w) && KO_JONG_VERB.has(koJong(w[0]))) return true;
+    // ㄹ 받침 + 어/아 ("걸어 · 열어 · 울어 · 알아")
+    if (!KO_RIEUL_EO_NOUN.has(w) && /^[가-힣][어아](?:서|도|야|요)?$/.test(w) && koJong(w[0]) === 8) return true;
+    if (len >= 3 && KO_PASSIVE_JI.test(w)) return true; // 찢어진 · 부서진 · 사라진
+    if (len >= 3 && KO_COMP_VERB.test(w)) return true; // 돌아가지 · 바라보는 · 찾아낸
+    if (len >= 3 && !KO_WO_LOAN.test(w) && (KO_B_IRREG_WO.test(w) || KO_B_IRREG_UN.test(w))) return true; // 무서워 · 차가운
+    if (len >= 3 && KO_HA_DO_END.test(w)) return true; // 조용하게 · 오래된
+    if (len >= 3 && w.endsWith('게') && !KO_GE_NOUN.test(w)) return true; // 서툴게
+    if (len >= 3 && w.endsWith('히')) return true; // 조용히 · 꼼꼼히 · 천천히 (어찌씨)
+    // 받침 뒤 '-는'은 조사일 수 없다(조사는 '은') — 동사의 매김꼴 ("먹는 · 웃는")
+    if (w.endsWith('는') && koJong(w[len - 2]) > 0) return true;
+    if (len >= 3 && KO_NEUN_STEM.test(w)) return true; // 만드는 · 기다리는
+    if (next && koJong(w[len - 1]) === 8 && KO_ADNOM_NEXT.test(String(next))) return true; // 어릴 때 · 갈 수
+    return false;
+}
+// 두 글자 말의 끝 글자로 보는 용언 꼴 (이름씨와 모양이 같아 채팅의 쓰임으로 가린다)
+const KO_TWO_JI = /^[진질졌져]$/;
+const KO_TWO_IN = /^[인힌린긴친킨]$/;
+const KO_TWO_WO = /^[워와]$/;
+// 받침 뒤 '-어' 줄임꼴 ("옮겨 · 숨겨 · 잡혀 · 열려 · 맞춰 · 붙여" / "격려 · 참여")
+const KO_TWO_EO = /^[겨혀려켜쳐춰여]$/;
+// '-어' 꼴 뒤에 오는 보조 용언 ("꿰매 주었다 · 건네 두고 · 꺼내 놓았다 · 데려 가")
+const KO_AUX_NEXT = /^(?:주[었어고며면니는던시셨세]|줬|준|줄|주$|두[었어고며면니는던]|뒀|둔|둘|두$|놓[았아고며]|놨|놔|버리|버렸|버린|버릴|보았|봤|드리|드렸|드린|있었|있다|있던|있는|있고|오[았고며]|왔|온다|가[고며]|갔|간다)/;
+/** 단서 고르기 전용: 받침에 맞는 조사만 떼고 이름씨다움 점수를 준다 — null이면 단서로 쓰지 않는다 */
+export function evalKoCue(word: unknown, next: unknown = '', { skipSet = null, softEnd = /(?:고|면|며|서|게|히|도록|지만|는데|려고)$/ }: { skipSet?: Set<string> | null; softEnd?: RegExp } = {}): { key: string; score: number } | null {
+    const w = String(word || '').toLowerCase();
+    if (!/^[가-힣]{2,}$/.test(w)) return null;
+    if (isStopWord(w) || skipSet?.has(w) || isKoCueVerb(w, next)) return null;
+    const len = w.length;
+    for (const [p, cond] of KO_CASE_MULTI) {
+        if (!w.endsWith(p)) continue;
+        const r = w.slice(0, -p.length);
+        if (!r || !koCondOk(koJong(r[r.length - 1]), cond)) continue;
+        if (r.length < 2) return null; // 한 글자 말 + 조사("문에서 · 손으로")는 단서로 약하다
+        if (isStopWord(r) || skipSet?.has(r) || isKoCueVerb(r, next)) return null;
+        return { key: r, score: 2 };
+    }
+    const last = w[len - 1], prevJ = koJong(w[len - 2]);
+    if (len >= 3) {
+        const r = w.slice(0, -1);
+        const isCase = ((last === '은' || last === '을' || last === '과') && prevJ > 0)
+            || (last === '이' && prevJ > 0 && !KO_KEEP_I_NOUN.test(w))
+            || ((last === '는' || last === '를' || last === '가' || last === '와' || last === '랑') && prevJ === 0)
+            || (last === '로' && (prevJ === 0 || prevJ === 8))
+            || last === '에' || last === '의' || last === '도' || last === '만';
+        if (isCase) {
+            if (isStopWord(r) || skipSet?.has(r) || isKoCueVerb(r, next)) return null;
+            return { key: r, score: 2 };
+        }
+    } else {
+        // 두 글자: 한 글자 말 + 조사("속에 · 손을 · 낡은 · 손이 · 실로")만 빼고, 두 글자 이름씨("지도 · 바다 · 사과 · 가을 · 종이")는 그대로
+        if (last === '에') return null;
+        if ((last === '은' || last === '을') && prevJ > 0) return null;
+        if ((last === '는' || last === '를') && prevJ === 0) return null;
+        if (last === '이' && prevJ > 0 && !KO_TWO_I_NOUN.has(w)) return null;
+        if (last === '로' && prevJ === 8 && w !== '철로') return null;
+        // '-어' 꼴 + 보조 용언("꿰매 주었다 · 건네 두고 · 꺼내 놓았다")은 용언이다
+        if (koJong(last) === 0 && next && KO_AUX_NEXT.test(String(next))) return null;
+        // 용언 꼴과 이름씨가 같은 모양인 두 글자 — 점수 -2: 채팅에서 조사와 함께 쓰인 적이 있어야 남는다 ("사진을 · 범인이 · 휴가를"):
+        // 입음꼴 매김("깨진 · 터진" / "사진 · 지진"), 받침 뒤 입음꼴 매김("꺾인 · 닫힌 · 열린" / "범인 · 원인"),
+        // ㅂ 불규칙("주워 · 누워" / "샤워 · 타워"), 받침 뒤 '-어' 줄임꼴("옮겨 · 잡혀" / "격려 · 참여"), 한 글자 말 + 조사 '가 · 와 · 랑 · 과'("피가 · 장과" / "화가 · 휴가 · 결과")
+        if (KO_TWO_JI.test(last) || (prevJ > 0 && KO_TWO_IN.test(last)) || (prevJ === 0 && KO_TWO_WO.test(last))
+            || (prevJ === 0 && (last === '가' || last === '와' || last === '랑')) || (prevJ > 0 && last === '과')
+            || (prevJ > 0 && KO_TWO_EO.test(last))) return { key: w, score: -2 };
+    }
+    return { key: w, score: softEnd.test(w) ? -1 : 0 };
+}
+
 /**
  * 여러 답변에 되풀이된 표현 찾기 — 모델이 자기 최근 답변을 보고 같은 말을 또 쓰는 고리의 재료.
  * 단어 1~4개짜리 조각을 "몇 개의 답변에 나왔는지"로 센다 (한 답변 안의 반복은 한 번).
@@ -148,11 +637,14 @@ export function findRepeatedPhrases(replies: unknown[] | null | undefined, { min
     for (const doc of docs) {
         const seen = new Set();
         for (const sentence of doc.split(/[\n.!?…。！？"“”「」『』]+/)) {
-            const words: string[] = sentence.match(/[\p{L}\p{N}'’]+/gu) || [];
-            for (let n = 1; n <= 4; n++) {
+            // 띄어 쓰지 않는 일본어 · 중국어: 쉼표에서도 끊고 쪼갠 낱말을 붙여서 잇는다 (표현이 글 속 그대로의 꼴이 되게)
+            const noSpace = isNoSpaceCjk(sentence) && !HAS_HANGUL.test(sentence); // 한국어 문장 속 긴 일본어 인용은 한국어 쪽을 띄어 쓴 대로 본다
+            for (const clause of noSpace ? sentence.split(/[、，,；;：:]+/) : [sentence]) {
+            const words: string[] = noSpace ? wordsOf(clause) : (clause.match(/[\p{L}\p{N}'’]+/gu) || []);
+            for (let n = 1; n <= (noSpace ? 8 : 4); n++) {
                 for (let i = 0; i + n <= words.length; i++) {
                     const slice = words.slice(i, i + n);
-                    const phrase = slice.join(' ');
+                    const phrase = slice.join(noSpace ? '' : ' ');
                     const letters = phrase.replace(/\s/g, '');
                     // 한 단어짜리는 충분히 길고 특징적일 때만 (조사·짧은 기능어 배제)
                     if (n === 1 && [...letters].length < 3) continue;
@@ -160,6 +652,10 @@ export function findRepeatedPhrases(replies: unknown[] | null | undefined, { min
                     if ([...letters].length < 4) continue;
                     // 이름으로 시작하거나 끝나는 조각은 안쪽 조각이 대신 잡는다 ("아리아는 웃었다" → "웃었다")
                     if (isName(slice[0]) || isName(slice[n - 1])) continue;
+                    // 기능어로 시작하는 조각은 빼고, 끝은 일본어 맺음(た · だ · る)이면 네 조각 이상일 때만 둔다 ("小さく息を呑んだ")
+                    if (noSpace && (cjkStop(slice[0]) || (cjkStop(slice[n - 1]) && !(n >= 4 && /^[たださるう]$/.test(slice[n - 1]))))) continue;
+                    // 한자 바로 뒤의 히라가나(送り仮名 — "小 · さく")로 시작하는 조각은 낱말 한가운데서 시작한 것이다
+                    if (noSpace && i > 0 && /^\p{Script=Hiragana}+$/u.test(slice[0]) && /\p{Script=Han}$/u.test(words[i - 1])) continue;
                     const key = phrase.toLowerCase();
                     if (seen.has(key)) continue;
                     seen.add(key);
@@ -167,6 +663,7 @@ export function findRepeatedPhrases(replies: unknown[] | null | undefined, { min
                     if (row) row.docs++;
                     else counts.set(key, { phrase, docs: 1, words: n });
                 }
+            }
             }
         }
     }
@@ -176,7 +673,9 @@ export function findRepeatedPhrases(replies: unknown[] | null | undefined, { min
     const kept: typeof rows = [];
     for (const r of rows) {
         const lower = ` ${r.phrase.toLowerCase()} `;
-        if (kept.some(k => ` ${k.phrase.toLowerCase()} `.includes(lower) && k.docs >= r.docs * 0.8)) continue;
+        // 띄어 쓰지 않는 말의 표현에는 빈칸이 없다 — 글자 그대로 들어 있는지로 본다
+        const within = (k: typeof r) => (HAS_CJK.test(r.phrase) && !/\s/.test(r.phrase) ? k.phrase.toLowerCase().includes(r.phrase.toLowerCase()) : ` ${k.phrase.toLowerCase()} `.includes(lower));
+        if (kept.some(k => within(k) && k.docs >= r.docs * 0.8)) continue;
         kept.push(r);
     }
     // 한 단어짜리는 흔한 낱말이 많이 걸리므로 문턱을 한 단계 더 높인다
@@ -511,10 +1010,14 @@ export function sleepStaleThreads(locks: ThreadLock[] | null | undefined, turnNo
  */
 export function pickPledges<L extends ThreadLock>(locks: L[] | null | undefined, { turnNow = 0, sceneText = '', overlap = () => 0, cap = 8, threadCap = 4, fresh = 24 }: PickPledgesOptions = {}): L[] {
     const active = (locks || []).filter(l => l.status === 'active' && !pledgeHeldBack(l)).sort((a, b) => (a.priority ?? 2) - (b.priority ?? 2));
+    const sceneLow = String(sceneText || '').toLowerCase();
     const standing = active.filter(l => !THREAD_KINDS.includes(l.kind));
     const threads = active.filter(l => THREAD_KINDS.includes(l.kind)).map((l) => {
         const age = turnNow - (l.turnIndex || 0);
-        const near = sceneText ? overlap(`${l.summary} ${l.latest?.text || ''}`, sceneText) : 0;   // "지금" 한 줄도 장면과 견준다 — 반쯤 온 떡밥은 지금 상태로 닿는다
+        // 요약 언어로 적힌 서약은 채팅 말 단서(cues)로도 장면과 견준다 — 영어 서약이 한국어 장면에 다시 나온 떡밥을 못 알아보던 것.
+        // 단서는 낱말이라 장면에 조사가 붙어 나온다("편지를") — 장면 글에 든 단서가 둘 이상이면 그 비율로 (넷 중 둘이면 0.5)
+        const cueHits = sceneText ? (l.cues || []).filter(c => sceneLow.includes(String(c).toLowerCase())).length : 0;
+        const near = sceneText ? Math.max(overlap(`${l.summary} ${l.latest?.text || ''}`, sceneText), cueHits >= 2 ? Math.min(1, cueHits / Math.min(4, l.cues!.length)) : 0) : 0;   // "지금" 한 줄도 장면과 견준다 — 반쯤 온 떡밥은 지금 상태로 닿는다
         const keep = (l.priority ?? 2) <= 1 || age <= fresh || near >= 0.34;
         return { l, keep, rank: ((l.priority ?? 2) <= 1 ? 2 : 0) + near * 2 + Math.max(0, 1 - age / 80) };
     }).filter(x => x.keep).sort((a, b) => b.rank - a.rank).slice(0, threadCap).map(x => x.l);
@@ -541,9 +1044,31 @@ export function stripOpenLines(text: unknown): string {
  * 모델을 다시 부르지 않고도 가려낼 수 있다.
  * ------------------------------------------------------------ */
 
+// 한자 숫자 (열 이상, 단위 글자가 있을 때만 — "十分 · 万一 · 一般"은 숫자가 아니다)
+const CJK_DIGIT: Record<string, number> = { 零: 0, 〇: 0, 一: 1, 二: 2, 两: 2, 兩: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9 };
+const CJK_NUM_SKIP = /^(?:十分|万一|萬一|十字|一般|一定|一切|一生|一度|百分|千万|千萬)$/;
+function cjkNumber(s: string): string | null {
+    if (CJK_NUM_SKIP.test(s)) return null;
+    let total = 0, cur = 0, unit = false;
+    for (const ch of s) {
+        if (CJK_DIGIT[ch] !== undefined) { cur = CJK_DIGIT[ch]; continue; }
+        const u = ch === '十' ? 10 : ch === '百' ? 100 : ch === '千' ? 1000 : (ch === '万' || ch === '萬') ? 10000 : 0;
+        if (!u) return null;
+        unit = true;
+        if (u === 10000) { total = (total + cur) * 10000; cur = 0; } else { total += (cur || 1) * u; cur = 0; }
+    }
+    total += cur;
+    return unit && total >= 10 ? String(total) : null;
+}
 /** text에 나오는 숫자 가운데 source 어디에도 없는 것 (쉼표는 무시: 1,200 = 1200) */
 export function ungroundedFigures(text: unknown, source: unknown): string[] {
-    const digits = (t: unknown): string[] => (String(t ?? '').replace(/(\d),(?=\d{3})/g, '$1').match(/\d+(?:\.\d+)?/g) || []);
+    // 전각 숫자(３０)는 반각으로, 한자 숫자(三十)는 아라비아 숫자로 세어 견준다
+    const digits = (t: unknown): string[] => {
+        const s = String(t ?? '').normalize('NFKC');
+        const out: string[] = s.replace(/(\d),(?=\d{3})/g, '$1').match(/\d+(?:\.\d+)?/g) || [];
+        for (const m of s.match(/[零〇一二两兩三四五六七八九十百千万萬]{2,}/g) || []) { const v = cjkNumber(m); if (v) out.push(v); }
+        return out;
+    };
     const have = new Set(digits(source));
     // 한 자리 숫자는 세어서 적은 것일 수 있다("두 사람" → "2명") — 두 자리 이상과 소수만 본다
     return [...new Set(digits(text))].filter(n => n.length >= 2 && !have.has(n));
@@ -597,7 +1122,7 @@ export function groundedIn(phrase: unknown, source: unknown, min = 4): boolean {
     return p.length >= min && squashText(source).includes(p);
 }
 
-const HEDGE_RE = /(아직|거의|일부|반쯤|부분적|것 ?같|듯(?:하|싶|이|$)|모양이|지도 모른|려고 ?(?:했|한다|함)|하려|기로 ?(?:했|함)|\bnot yet\b|\balmost\b|\bnearly\b|\bpartly\b|\bpartially\b|\bseems?\b|\bappears? to\b|\bmight\b|\bmay\b|\bprobably\b|\bplans? to\b|\babout to\b|\bgoing to\b)/i;
+const HEDGE_RE = /(아직|거의|일부|반쯤|부분적|것 ?같|듯(?:하|싶|이|$)|모양이|지도 모른|려고 ?(?:했|한다|함)|하려|기로 ?(?:했|함)|\bnot yet\b|\balmost\b|\bnearly\b|\bpartly\b|\bpartially\b|\bseems?\b|\bappears? to\b|\bmight\b|\bmay\b|\bprobably\b|\bplans? to\b|\babout to\b|\bgoing to\b|まだ|ほぼ|ほとんど|一部|半分|たぶん|多分|おそらく|恐らく|かもしれな|かも知れな|ようだ|らしい|みたい|つもり|しようと|しかけ|还没|尚未|几乎|差点|一半|大概|也许|(?:^|[^不])可能|好像|似乎|仿佛|打算|正要|快要)/i;
 /** 끝났다고 말하면서 말끝을 흐리는가 — 그런 판정으로는 닫지 않는다 */
 export function soundsHedged(text: unknown): boolean {
     return HEDGE_RE.test(String(text ?? ''));
@@ -617,9 +1142,20 @@ const PARTICLE_TAIL = /(으로부터|에게서|한테서|으로서|으로써|에
 /** 견줄 낱말들 — 한국어는 붙은 조사를 떼고, 로마자는 짧은 낱말을 뺀다 */
 export function contentWords(text: unknown): Set<string> {
     const out = new Set<string>();
-    for (const raw of String(text ?? '').toLowerCase().match(/[\p{L}\p{N}]+/gu) || []) {
-        if (/^[a-z0-9]+$/.test(raw)) { if (raw.length >= 4) out.add(raw); continue; }
+    for (const raw of wordsOf(text)) {
+        // 로마자: 세 글자부터(map · run · key), 기능어는 빼고, 굴절을 뗀 꼴도 함께
+        if (/^[a-z0-9]+$/.test(raw)) {
+            if (raw.length >= 3 && !EN_STOP.has(raw)) { out.add(raw); for (const st of enStems(raw)) if (!EN_STOP.has(st)) out.add(st); }
+            continue;
+        }
         if (/^\d+$/.test(raw)) continue;
+        // 일본어 · 중국어: 기능어를 빼고, 한자는 한 글자 내용어(船 · 傘 · 藏)도 남긴다. 가나는 두 글자 이상
+        if (HAS_CJK.test(raw) && !HAS_HANGUL.test(raw)) {
+            if (cjkStop(raw)) continue;
+            if (/\p{Script=Han}/u.test(raw) || [...raw].length >= 2) out.add(raw);
+            for (const js of jaStems(raw)) if (!cjkStop(js)) out.add(js);
+            continue;
+        }
         const stem = raw.length >= 3 ? raw.replace(PARTICLE_TAIL, '') : raw;
         if (stem.length >= 2) out.add(stem);
     }
@@ -688,7 +1224,8 @@ export function rareQueryWords(queryText: unknown, docs: string[], { share = 0.0
 
 /** 드문 낱말이 이 기억을 "직접 가리켰는가" — 길고 드문 낱말 하나, 또는 드문 낱말 둘 */
 export function rareStrong(hits: { word: string }[]): boolean {
-    return hits.length >= 2 || hits.some(r => r.word.length >= 3 && !/^[a-z0-9]+$/.test(r.word)) || hits.some(r => r.word.length >= 6);
+    // 한자 두 글자 낱말("勉強 · 治療 · 戒指")은 한국어 세 글자만큼 뜻이 좁다
+    return hits.length >= 2 || hits.some(r => (r.word.length >= 3 && !/^[a-z0-9]+$/.test(r.word)) || /^\p{Script=Han}{2,}$/u.test(r.word)) || hits.some(r => r.word.length >= 6);
 }
 
 /* ------------------------------------------------------------
@@ -941,12 +1478,15 @@ export function crossScriptPairs(names: unknown[]): [number, number][] {
  * 앞에서부터 잘라 보여 주면 뒤쪽 서약은 끝내 한 번도 점검받지 못한다. 이번 교환과 닿아 있는 것 · 방금 움직인 것을 먼저 올리고,
  * 남는 자리는 가장 오래 살펴보지 않은 것부터 채운다 (checkedTurn — 보여 준 턴을 적어 차례를 돌린다).
  * ------------------------------------------------------------ */
-export interface CheckLock { status?: string; summary?: string; turn?: number; seenTurn?: number | null; latest?: { text?: string; turn?: number } | null; checkedTurn?: number | null }
+export interface CheckLock { status?: string; summary?: string; turn?: number; seenTurn?: number | null; latest?: { text?: string; turn?: number } | null; checkedTurn?: number | null; cues?: string[] }
 export function pickPledgesToCheck<L extends CheckLock>(locks: L[] | null | undefined, { text = '', turnNow = 0, cap = 12, near = 6 }: { text?: string; turnNow?: number; cap?: number; near?: number } = {}): L[] {
     const active = (locks || []).filter(l => l.status === 'active');
     if (active.length <= cap) return active;
     const touched = (l: L) => Math.max(l.turn ?? 0, l.seenTurn ?? 0, l.latest?.turn ?? 0);
-    const hot = active.filter(l => turnNow - touched(l) <= 8 || (!!text && mentionsThread(`${l.summary || ''} ${l.latest?.text || ''}`, text))).sort((a, b) => touched(b) - touched(a)).slice(0, Math.min(near, cap));
+    // 요약 언어로 적힌 서약은 채팅 말 단서도 본다 — 글에 든 단서가 둘 이상이면 닿은 것으로
+    const lowText = String(text || '').toLowerCase();
+    const cueHits = (l: L) => (l.cues || []).filter(c => lowText.includes(String(c).toLowerCase())).length;
+    const hot = active.filter(l => turnNow - touched(l) <= 8 || (!!text && (mentionsThread(`${l.summary || ''} ${l.latest?.text || ''}`, text) || cueHits(l) >= 2))).sort((a, b) => touched(b) - touched(a)).slice(0, Math.min(near, cap));
     const rest = active.filter(l => !hot.includes(l)).sort((a, b) => (a.checkedTurn ?? -1) - (b.checkedTurn ?? -1) || touched(a) - touched(b)).slice(0, cap - hot.length);
     return active.filter(l => hot.includes(l) || rest.includes(l));   // 서고에 적힌 순서 그대로
 }

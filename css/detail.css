@@ -423,7 +423,9 @@ button.top-room:hover { text-decoration: underline dotted; text-underline-offset
 .ill-wait.gone { animation: none; background: color-mix(in srgb, var(--text) 5%, transparent); }
 .illust[data-frame="image"] .sb-pic > .ill-wait { height: 100%; aspect-ratio: auto; }
 @keyframes ill-shine { from { background-position: 100% 0; } to { background-position: -50% 0; } }
-@media (prefers-reduced-motion: reduce) { .ill-wait { animation: none; } }
+/* 막 그려 도착한 그림: 그리는 중 모습이 있던 자리에 부드럽게 나타난다 */
+.ill-in { animation: ill-in .35s ease both; } @keyframes ill-in { from { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .ill-wait, .ill-in { animation: none; } }
 
 /* 긴 대화: 화면 밖 메시지는 배치 · 그리기를 건너뛴다 (본 적 있는 높이는 기억해 자리를 지킨다). 메시지가 수천 개여도 입력 · 스크롤이 무겁지 않게 */
 .msgs > article.msg, .msgs > .msg { content-visibility: auto; contain-intrinsic-size: auto 260px; }

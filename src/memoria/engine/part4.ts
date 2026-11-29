@@ -20,6 +20,7 @@ import { hostOf, standRows } from './ties';
 import type { StandRow } from '../ties';
 import { typesText } from '../tieprompts';
 import type { FreezeMark, StableEntry as StableLine, TranscriptHit } from '../craft';
+import { cardNamedIn, compactChronicle, keepRootsAndRecent } from './lexicon';
 
 /** 장부를 지을 때의 옵션 (회상 옵션 + 주입 옵션) */
 export interface PacketOpts extends RecallOpts {
@@ -34,6 +35,8 @@ export interface PacketOpts extends RecallOpts {
 export interface PacketLimits {
   withExcerpts?: boolean; excerptLimit?: number; recallLimit?: number; protectedLimit?: number; summaryLimit?: number; stateLimit?: number; ruleLimit?: number;
   charLimit?: number; extraLimit?: number; sourceLimit?: number; recentLimit?: number; includeSupervisorDetail?: boolean;
+  /** 가운데 연대기를 WHEN · SHIFTS 줄만 남겨 줄인다 (요약을 빼기 전에) */
+  compactArcs?: boolean;
 }
 /** 안정 구간의 항목 하나 (얼려 둔 장부와 비교한다) */
 export interface StableEntry extends StableLine { sec: string }
@@ -41,7 +44,7 @@ export interface RenderOpts extends PacketLimits { stableMode?: boolean; split?:
 /** split 으로 그린 장부 */
 export interface PacketParts { head: string[]; stable: string[]; volatile: string[] }
 /** 안정 구간의 꼴을 정하는 상한 (STABLE_OPT_KEYS) */
-export type StableOpts = Pick<PacketLimits, 'summaryLimit' | 'ruleLimit' | 'charLimit' | 'extraLimit'>;
+export type StableOpts = Pick<PacketLimits, 'summaryLimit' | 'ruleLimit' | 'charLimit' | 'extraLimit' | 'compactArcs'>;
 /** 얼려 둔 고정 장부 */
 export interface Freeze extends FreezeMark { opts: StableOpts; entries: StableEntry[]; text: string; tokens: number }
 
@@ -195,7 +198,7 @@ export const part4: Part4 & ThisType<MemoryApi> = {
     const sceneHay = `${inp.recentText || ''}\n${low(scene.present || '')}`;
     // 호칭만으로 부른 사람: 이름 없이 "형, 오랜만이에요"라고만 해도, 말한 사람의 관계선으로 보아 그 호칭이 한 사람만 가리키면 장면에 있는 것으로 친다 (모델 호출 없음)
     const called = Array.isArray(opt.msgs) && opt.query == null ? this.calledByTitle(chat, mem, opt.msgs, opt.type) : new Map<string, string>();
-    const inScene: (c: CastCard) => boolean = c => sceneHay.includes(low(c.name)) || (c.aka || []).some(a => a.length >= 2 && sceneHay.includes(low(a))) || called.has(ekey(c.name));
+    const inScene: (c: CastCard) => boolean = c => cardNamedIn(sceneHay, c) || called.has(ekey(c.name));   // 두 글자 이하 이름은 낱말 경계로 ("보라"가 "보라색"에 걸리지 않게)
     // 상태 보드: 지금 장면과 닿는 것부터, 그다음 최근에 바뀐 것. 예전에는 저장 순서의 끝 10개를 실어 장면과 무관한 인물의 묵은 상태가 자리를 차지하고 정작 눈앞 인물의 상태가 밀려났다
     const stateInScene = (s: StatusRow) => {
       const name = low(s.entity); if (name === 'scene' || (name.length >= 2 && sceneHay.includes(name))) return true;
@@ -228,8 +231,7 @@ export const part4: Part4 & ThisType<MemoryApi> = {
     const sceneNames = new Set(characters.filter(c => c.sceneNow).flatMap(c => [c.name, ...(c.aka || [])]).map(ekey));
     const bonds = (mem.bonds || []).filter(b => !b.disabled && this.bondNow(b))
       .map(b => ({ b, scene: (sceneNames.has(ekey(b.from)) ? 1 : 0) + (sceneNames.has(ekey(b.to)) ? 1 : 0), turn: this.bondNow(b)!.turn || 0 }))
-      .sort((a, z) => (z.scene - a.scene) || (z.turn - a.turn)).slice(0, 8).map(x => x.b)
-      .sort((a, z) => String(a.from).localeCompare(String(z.from)) || String(a.to).localeCompare(String(z.to)));
+      .sort((a, z) => (z.scene - a.scene) || (z.turn - a.turn)).slice(0, 12).map(x => x.b);   // 네댓 명이 한 장면에 모이면 오가는 줄만 열 개가 넘는다 — 중요한 차례 그대로 넘기고, 가나다 정렬은 장부에서 자른 뒤에 한다
     // 서로 부르는 말은 사서가 관계선에 적는다 ("calls them") — 대사를 세어 따로 만든 목록은 싣지 않는다 (모델이 한 번 잘못 쓴 호칭이 세어져 "지켜라"로 되돌아오곤 했다)
     const address: PacketSections['address'] = [];
     // 장면 속 인물이 실제로 남긴 말 — 요약된 원문이 숨겨져도 말투를 붙잡아 둔다
@@ -315,7 +317,7 @@ export const part4: Part4 & ThisType<MemoryApi> = {
     // 장부에서 밀려났거나 한 줄로 줄어 있던 사람이라, 짚어 주지 않으면 모델이 처음 보는 사람처럼 쓰거나 호칭을 지어내거나 그때 끝난 일을 지금 일처럼 꺼낸다 (모델 호출 없음 · 매 턴 바뀌는 구간에만 싣는다)
     const returning: PacketReturn[] = [];
     if (opt.query == null && T) {
-      const named = (c: CastCard) => [c.name, ...(c.aka || [])].some(n => n.length >= 2 && String(inp.recentText || '').includes(low(n))) || called.has(ekey(c.name));
+      const named = (c: CastCard) => cardNamedIn(String(inp.recentText || ''), c) || called.has(ekey(c.name));
       // 방금 다시 나온 사람만 짚는다: 최근 몇 메시지보다 앞선 대화(숨긴 것 포함)에 이미 나오던 사람은 기록이 늦었을 뿐(묶어 기록 · 직접 기록) 돌아온 사람이 아니다
       const all = Array.isArray(opt.msgs) ? opt.msgs : [], tail: Msg[] = [];   // 끝에서부터 필요한 만큼만 (최신이 앞)
       for (let i = all.length - ((opt.type === 'regen' || opt.type === 'swipe') && all[all.length - 1]?.role === 'assistant' ? 2 : 1); i >= 0 && tail.length < RETURN_FRESH + RETURN_QUIET; i--) { const m = all[i]; if (m && (m.role === 'user' || m.role === 'assistant') && !this.isSideMessage(m)) tail.push(m); }
@@ -376,7 +378,7 @@ export const part4: Part4 & ThisType<MemoryApi> = {
    * - stableMode: 안정 구간이 "지금 장면"에 따라 흔들리지 않게 쓴다 — 장면 속 인물의 외형, 떠올린 옛 묶음, "며칠 전" 표기처럼 매 턴 달라지는 것은 뒤쪽(매 턴 바뀌는 구간)으로 옮긴다.
    * - collect: 안정 구간의 항목을 { id, sec, line } 으로 모은다 (얼려 둔 장부와 비교하는 데 쓴다).
    */
-  renderPacket(P, { withExcerpts = true, excerptLimit = Infinity, recallLimit = Infinity, protectedLimit = Infinity, summaryLimit = Infinity, stateLimit = Infinity, ruleLimit = Infinity, charLimit = Infinity, extraLimit = Infinity, sourceLimit = Infinity, recentLimit = Infinity, includeSupervisorDetail = true, stableMode = false, split = false, collect = null } = {}) {
+  renderPacket(P, { withExcerpts = true, excerptLimit = Infinity, recallLimit = Infinity, protectedLimit = Infinity, summaryLimit = Infinity, stateLimit = Infinity, ruleLimit = Infinity, charLimit = Infinity, extraLimit = Infinity, sourceLimit = Infinity, recentLimit = Infinity, includeSupervisorDetail = true, stableMode = false, split = false, collect = null, compactArcs = false } = {}) {
     const banned = P.banned || [], clean: (line: string) => string = line => (banned.length ? stripPhrases(line, banned) : line), head = this.packetGuidance(P);
     const takeLast = <T>(arr: T[], limit: number): T[] => limit === Infinity ? arr : limit <= 0 ? [] : arr.slice(-limit), takeFirst = <T>(arr: T[], limit: number): T[] => limit === Infinity ? arr : arr.slice(0, Math.max(0, limit));
     // ── 안정적인 구역부터 (턴이 지나도 거의 안 바뀜 — 프롬프트 캐시가 여기까지는 다시 쓰이게)
@@ -389,7 +391,8 @@ export const part4: Part4 & ThisType<MemoryApi> = {
       // 누가 장면에 있는지는 글을 쓰는 모델이 지금 대화를 보고 가린다 — 이름으로 짐작해 카드를 한 줄로 줄이지 않는다 (짐작이 빗나가면 정작 장면에 들어온 사람이 한 줄로만 실렸다). 자리가 모자라면 예산 단계가 인물 수를 줄인다
       chars.forEach(c => entry('Cast', c.id || c.name, this.formatCharacterLine({ ...c, sceneNow: false, brief: false })));
     }
-    const bonds = takeLast(P.bonds || [], charLimit === Infinity ? Infinity : Math.max(2, charLimit));
+    // 관계선: 중요한 차례(장면 인물 → 최근에 움직인 줄)로 자른 뒤 가나다로 늘어놓는다 — 가나다로 먼저 늘어놓고 뒤에서 자르면 예산이 빠듯할 때 지금 장면 주인공의 줄이 이름 차례에 밀려 빠졌다
+    const bonds = (P.bonds || []).slice(0, charLimit === Infinity ? Infinity : Math.max(2, charLimit)).sort((a, z) => String(a.from).localeCompare(String(z.from)) || String(a.to).localeCompare(String(z.to)));
     if (bonds.length) {
       // 감정선은 "지금 일어나는 일"이 아니라 "여기까지 와 있다"는 좌표다 — 근거와 지나온 길을 함께 보여 모델이 몇 단계를 건너뛰거나 처음으로 되돌아가지 않게 한다
       stable.push('## Bonds (where each relationship stands now, one direction per line — hold this stage and this way of addressing each other; move it only as far as the scene earns)');
@@ -406,14 +409,16 @@ export const part4: Part4 & ThisType<MemoryApi> = {
     }
     // 구조형 기록(WHEN/PLOT/SHIFTS/OPEN)은 줄을 살려 들여쓰기로 (빈 줄은 뺀다)
     const summaryBody: (s: { text?: string }) => string = s => { const t = String(s.text || '').replace(/\n\s*\n+/g, '\n').trim(); return t.includes('\n') ? `\n  ${t.replace(/\n/g, '\n  ')}` : ` ${t}`; };
-    const sums = takeLast(stableMode ? P.summaries.filter(s => !s.recalled) : P.summaries, summaryLimit);   // 예산이 모자라면 오래된 요약부터 뺀다
+    const sums = keepRootsAndRecent(stableMode ? P.summaries.filter(s => !s.recalled) : P.summaries, summaryLimit);   // 예산이 모자라면 — 이야기의 처음(옛 이야기 · 이어받은 것)은 지키고 가운데 연대기부터 줄인다
     if (sums.length) {
       stable.push('## Story So Far (chronological, oldest first)'); let chapterNo = 0;
       sums.forEach((s, si) => {
         const tag = s.carried ? 'earlier chat' : s.saga ? 'the story so far — its oldest part, condensed' : s.recalled ? 'a much earlier chapter — surfaced because it relates to now' : s.level === 'arc' ? 'earlier era'
           : stableMode ? 'recent chapter' : `recent chapter ${++chapterNo}`;   // 고정 장부에서 번호를 붙이면 새 묶음이 생길 때마다 모든 줄이 바뀐다   // 고정 장부에서 번호를 붙이면 새 묶음이 생길 때마다 모든 줄이 바뀐다
         // "미해결"(OPEN) 줄은 가장 최근 요약에만 — 옛 요약의 미해결은 그 뒤에 풀렸을 수 있고, 지금의 미해결은 Pledges 가 맡는다
-        const body = si === sums.length - 1 || s.recalled ? s : { ...s, text: stripOpenLines(s.text) };
+        // 예산이 빠듯하면 가운데 연대기를 빼기 전에 먼저 줄인다 — 언제 · 어디(WHEN)와 지금도 이어지는 변화(SHIFTS)만 남겨, 어느 구간도 통째로 비지 않게
+        const squeeze = compactArcs && s.level === 'arc' && !s.saga && !s.carried && !s.recalled && si < sums.length - 1, base = squeeze ? { ...s, text: compactChronicle(s.text) } : s;
+        const body = si === sums.length - 1 || s.recalled ? base : { ...base, text: stripOpenLines(base.text) };
         entry('Story So Far', s.id || `${s.from}-${s.to}`, `- [${tag}]${summaryBody(body)}`);
       });
     }
@@ -555,7 +560,7 @@ export const part4: Part4 & ThisType<MemoryApi> = {
     if (split) return { head, stable, volatile };
     return [PACKET_HEADER, ...head, ...stable, ...volatile, PACKET_FOOTER].join('\n');
   },
-  stableOptsOf(opts) { const out: StableOpts = {}; for (const k of STABLE_OPT_KEYS as readonly (keyof StableOpts)[]) if (opts[k] !== undefined) out[k] = opts[k]; return out; },
+  stableOptsOf(opts) { const out: Record<string, unknown> = {}; for (const k of STABLE_OPT_KEYS as readonly (keyof StableOpts)[]) if (opts[k] !== undefined) out[k] = opts[k]; return out as StableOpts; },
   /**
    * 고정 장부 — 안정 구간을 얼려 따로 싣는다 (프롬프트 캐시).
    * 장부 전체를 매 턴 새로 쓰면 그 뒤의 프롬프트가 통째로 캐시에서 벗어난다. 고정 장부는 캐논 · 인물 · 관계선 · 요약 · 서약을 한 번 떠서 그대로 두고,
@@ -629,14 +634,20 @@ export const part4: Part4 & ThisType<MemoryApi> = {
     const ladder: PacketLimits[] = opts.limits ? [opts.limits] : [
       {}, { excerptLimit: 3 }, { excerptLimit: 1, sourceLimit: 2 }, { withExcerpts: false, recallLimit: 6, sourceLimit: 2 },
       { withExcerpts: false, recallLimit: 4, protectedLimit: 3, charLimit: 8, extraLimit: 6, sourceLimit: 1 },
-      { withExcerpts: false, recallLimit: 3, protectedLimit: 2, summaryLimit: 2, charLimit: 6, extraLimit: 4, sourceLimit: 0, recentLimit: 0 },
+      // 요약을 빼기 전에 가운데 연대기부터 줄여 본다 (WHEN · SHIFTS 만)
+      { withExcerpts: false, recallLimit: 4, protectedLimit: 3, compactArcs: true, charLimit: 8, extraLimit: 6, sourceLimit: 1 },
+      { withExcerpts: false, recallLimit: 3, protectedLimit: 2, compactArcs: true, summaryLimit: 4, charLimit: 6, extraLimit: 4, sourceLimit: 0, recentLimit: 0 },
+      { withExcerpts: false, recallLimit: 3, protectedLimit: 2, compactArcs: true, summaryLimit: 2, charLimit: 6, extraLimit: 4, sourceLimit: 0, recentLimit: 0 },
       { withExcerpts: false, recallLimit: 2, protectedLimit: 1, summaryLimit: 1, stateLimit: 6, charLimit: 4, extraLimit: 3, sourceLimit: 0, recentLimit: 0, includeSupervisorDetail: false },
       { withExcerpts: false, recallLimit: 0, protectedLimit: 0, summaryLimit: 1, stateLimit: 4, ruleLimit: 4, charLimit: 2, extraLimit: 2, sourceLimit: 0, recentLimit: 0, includeSupervisorDetail: false },
       { withExcerpts: false, recallLimit: 0, protectedLimit: 0, summaryLimit: 0, stateLimit: 0, ruleLimit: 0, charLimit: 0, extraLimit: 0, sourceLimit: 0, recentLimit: 0, includeSupervisorDetail: false },
     ];
-    let w: PacketPlaced | null = null, used = 0, trim = 0, L: PacketLimits = {}, fallback = false, split: SplitDiag | null = null;
+    let w: PacketPlaced | null = null, used = 0, trim = 0, L: PacketLimits = {}, fallback = false, split: SplitDiag | null = null, density = 0, prevText: string | null = null;
     for (let i = 0; i < ladder.length; i++) {
-      const text = this.renderPacket(P, { ...ladder[i], stableMode: splitMode || placed }) as string, t = tokens(text);
+      const text = this.renderPacket(P, { ...ladder[i], stableMode: splitMode || placed }) as string;
+      if (i > 0 && i < ladder.length - 1 && text === prevText && !opts.limits) continue;   // 앞 단과 글이 같으면(줄일 가운데 연대기가 없는 대화) 다시 세지 않는다
+      prevText = text;
+      const t = tokens(text); if (text.length) density = t / text.length;
       if (t > budget && !opts.limits) continue;
       w = place(text); used = t; trim = i; L = ladder[i];
       if (splitMode) {
@@ -654,7 +665,7 @@ export const part4: Part4 & ThisType<MemoryApi> = {
       const header = P.narratorMode
         ? `${PACKET_HEADER}\nNovel co-writing: all characters may be narrated. Honor new user contributions and the latest scene. Narrator knowledge is not shared character knowledge; preserve viewpoint and secrets.\n`
         : `${PACKET_HEADER}\nArchive constraints only. Visible chat takes precedence. Private knowledge stays unspoken.\n`;
-      for (const l of P.locks) { const nb = `${body}- [${normLockKind(l.kind)}] ${l.summary}\n`, cand = `${header}${nb}${PACKET_FOOTER}`, n = tokens(cand); if (n <= budget) { body = nb; text = cand; used = n; } }
+      for (const l of P.locks) { const nb = `${body}- [${normLockKind(l.kind)}] ${l.summary}\n`, cand = `${header}${nb}${PACKET_FOOTER}`; if (density > 0 && cand.length * density > budget * 1.15) continue; const n = tokens(cand); if (n <= budget) { body = nb; text = cand; used = n; } }   // 어림으로도 넘치는 줄은 세지 않고 건너뛴다
       w = place(text);
     }
     if (!w.text) return null;
@@ -664,6 +675,7 @@ export const part4: Part4 & ThisType<MemoryApi> = {
     const out = { ...w, picked: inc, tokens: used, trim, diag, fixed: '' };
     if (!opts.preview) {
       audits.set(chat.id, { ids: [...ids], at: now() }); lasts.set(chat.id, out);   // 실제 실린 기억만 학습한다
+      emit('memory:last', chat.id);   // 지난 주입의 크기를 보이는 곳이 회상마다 고쳐 쓰게
       const prep = preps.get(chat.id), fresh = prep && Date.now() - prep.at! < 60000 ? prep : null; preps.delete(chat.id);
       const took = ((Date.now() - began + (fresh?.took || 0)) / 1000).toFixed(1);
       if (!fallback && P.transcript?.length && L.withExcerpts !== false && (L.recallLimit ?? 1) > 0) this.logActivity('recall', tr('memoria.engine.log.rawRecall', { at: P.transcript.map(h => `#${h.from + 1}`).join(' · ') }));

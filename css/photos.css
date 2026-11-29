@@ -53,6 +53,9 @@ figure.illust[data-photo] { display: none; }
 
 /* ── 설정: 대화 모드의 삽화 ── */
 .ph-talk { margin-top: 4px; }
+/* 장면처럼 · 사진만 · 사진과 장면 삽화: 넓으면 셋 나란히, 휴대폰에서는 한 줄에 하나 */
+.ph-talk .sb-wf-tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+@media (max-width: 560px) { .ph-talk .sb-wf-tiles { grid-template-columns: minmax(0, 1fr); } .ph-talk .sb-wf-tile { min-height: 0; } }
 
 /* ── 밤의 게시판 ── */
 .ph-feed { margin-top: 12px; } .ph-feed > * { max-width: 440px; }

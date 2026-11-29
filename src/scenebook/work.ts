@@ -1,7 +1,7 @@
 // ════════ 그리기 요청 ════════ 대기열에 넣기 · 초안 · 장면 분석 · 장면 편집기 열기
 import { schedule } from './decorate';
 import { openComposer } from './Composer';
-import type { Chat, GenConfig, Msg, Scene, Slot } from './types';
+import type { Chat, Edit, GenConfig, Msg, Scene, Slot } from './types';
 
 import { toast } from '../ui';
 import { chatApi } from '../chat/actions';
@@ -19,7 +19,8 @@ export { flow };
 interface Batch { left: number; made: number; title: string }
 const doneFor = (msg: Msg, batch: Batch) => async (err?: Error | null) => {
   batch.left--;
-  if (err) { flow.note = t('scenebook.work.failNote', { error: err.message }); toast(t('scenebook.work.failToast', { error: err.message }), 'err'); }
+  if (err && (err as { code?: string }).code === 'CANCELLED') { flow.note = err.message; toast(err.message); }   // 취소(답변이 바뀜 · 그림을 지움 · 자동 처리를 끔)는 실패가 아니다
+  else if (err) { flow.note = t('scenebook.work.failNote', { error: err.message }); toast(t('scenebook.work.failToast', { error: err.message }), 'err'); }
   else batch.made++;
   const here = cur().msgs?.includes(msg);
   if (!err && here) { await chatApi.save(); chatApi.redraw(); }
@@ -29,13 +30,14 @@ const doneFor = (msg: Msg, batch: Batch) => async (err?: Error | null) => {
   flow.note = line;
   if (here) toast(line, 'ok'); else toast(t('scenebook.work.doneElsewhere'));
 };
-/** 장면들을 대기열에 넣는다. slot 을 주면 첫 장면은 그 자리의 새 버전이 된다. exact: 기록된 설정 그대로 (다시 그리기). 아니면 그림체 · 장면별 화면 비율을 적용한다 */
-export function draw(msg: Msg, scenes: Scene[], config?: GenConfig | null, slot: string | null = null, exact = false, quiet = false) {
+/** 장면들을 대기열에 넣는다. slot 을 주면 첫 장면은 그 자리의 새 버전이 된다. exact: 기록된 설정 그대로 (다시 그리기). 아니면 그림체 · 장면별 화면 비율을 적용한다. edit: 그림 손보기 */
+export function draw(msg: Msg, scenes: Scene[], config?: GenConfig | null, slot: string | null = null, exact = false, quiet = false, edit?: Edit) {
   const { chat } = cur(); mustBeOpen(msg);
   Illust.validate(Illust.genConfig(config));
-  const batch: Batch = { left: scenes.length, made: 0, title: scenes.length === 1 ? sceneLabel(scenes[0]) : '' };
-  scenes.forEach((sc, i) => Illust.enqueue(chat as Chat, msg, sc, doneFor(msg, batch), { manual: true, config, slot: i === 0 ? slot : null, exact }));
-  if (scenes.length && !quiet) toast(t('scenebook.work.queued'));
+  const batch: Batch = { left: scenes.length, made: 0, title: scenes.length === 1 ? sceneLabel(scenes[0]) : '' }, before = new Set(Illust.queue());
+  scenes.forEach((sc, i) => Illust.enqueue(chat as Chat, msg, sc, doneFor(msg, batch), { manual: true, config, slot: i === 0 ? slot : null, exact, ...(edit && i === 0 ? { edit } : {}) }));
+  // 바로 그리기 시작한 그림은 제 자리에서 진행이 보인다: 앞의 그림을 기다릴 때 · 일시정지일 때만 알린다
+  if (scenes.length && !quiet && Illust.queue().some(j => !before.has(j) && j.state === 'waiting')) toast(t(Illust.queuePaused() ? 'scenebook.work.queuedPaused' : 'scenebook.work.queuedWait'));
   schedule();
 }
 /** 같은 자리에 다시 그리기. 그림체 프리셋을 적용 중이면 그 그림체로 (크기 · 시드는 이 그림 그대로), 아니면 이 그림에 기록된 설정 그대로 */

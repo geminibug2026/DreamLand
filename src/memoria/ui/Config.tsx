@@ -120,7 +120,7 @@ export function Config({ st }: { st: St }) {
   const m = ensureCfg(), chat = st.chat, mem = st.mem, re = () => reinject(chat), api = m.embed.mode === 'api';
   const conns: [string, string][] = [['', t('memoria.config.model.connChat')], ...SX().conns.map(c => [c.id, `${c.name}${c.model ? ' · ' + c.model : ''}`] as [string, string])];
   const taskConns: [string, string][] = [['', t('memoria.config.model.connSame')], ...conns.slice(1)];   // 작업별 연결 — 비우면 사서 연결 (지워진 연결을 가리키면 엔진이 사서 연결로 돌아간다)
-  const langs: [string, string][] = [...Object.entries(LANGS), ...(LANGS[m.language] || !m.language ? [] : [[m.language, m.language] as [string, string]])];
+  const langs: [string, string][] = [...Object.keys(LANGS).map(k => [k, t('memoria.config.basic.language.opt.' + k)] as [string, string]), ...(LANGS[m.language] || !m.language ? [] : [[m.language, m.language] as [string, string]])];
   const outdated = pOutdated();
   const EMBED_KINDS = libEmbed.EMBED_KINDS;
 

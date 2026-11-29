@@ -1,11 +1,13 @@
-// 장기기억 — 검사 탭: 어긋난 곳 자동 감지(설정 · 보고서 · 바로잡기 메모) · 요약 검수(번호 점검과 한 번에 고치기 · 채점 · 고쳐 달라고 보내기)
+// 장기기억 — 검사 탭: 어긋난 곳 자동 감지(설정 · 보고서 · 바로잡기 메모) · 요약 검수(번호 점검과 한 번에 고치기 · 채점 · 고쳐 달라고 보내기) · 잊은 것 찾기
 import type { MouseEvent, ReactNode } from 'react';
 import { Btn, useEvents } from '../../kit';
-import { toast } from '../../ui';
+import { promptBox, toast } from '../../ui';
 import { fmtDate, t } from '../../i18n';
 import { Memory } from '../../lib/memory';
 import { Auditor, srcLabel } from '../engine/audit';
-import { liveFindings, sumSecs, whenOf } from '../engine/auditCore';
+import { liveFindings, sumSecs, turnRanges, whenOf } from '../engine/auditCore';
+import { FORGOT_SCENES, Forgot, forgotCalls } from '../engine/forgot';
+import { FORGOT_CAUSE, type ForgotHole } from '../forgot';
 import type { CheckMode, DriftFinding, GradeItem, SumIssue, SumSec } from '../engine/auditCore';
 import { None, Sec, busyBtn, ensureCfg, saveCfg, type StOpen } from './parts';
 import { onJump } from './viewsShared';
@@ -102,11 +104,51 @@ function Sums({ st, redraw }: { st: StOpen; redraw: () => void }) {
   </Sec>;
 }
 
+/** 3. 잊은 것 찾기 — 원문이 안 보이는 옛 장면을 몇 곳씩 훑어, 서고만으로 기억하지 못하는 일을 찾고 까닭에 맞춰 메운다 */
+function Lost({ st, redraw }: { st: StOpen; redraw: () => void }) {
+  const cfg = ensureCfg(), chat = st.chat, mem = st.mem, msgs = st.msgs, f = mem.forgot || null;
+  const before = Forgot.before(chat, msgs), people = Forgot.people(mem, msgs, before);
+  const who = people.some(p => p.name === st.fgWho) ? String(st.fgWho) : '';
+  const pool = Forgot.pool(mem, msgs, who).filter(x => x.at < before), total = pool.length, swept = f ? pool.filter(x => f.swept.includes(x.msgId)).length : 0;
+  const holes = Forgot.holes(mem), open = holes.filter(h => !h.done), auto = open.filter(h => FORGOT_CAUSE[h.cause]?.fix !== 'edit');
+  const ranges = turnRanges(mem, msgs), turnAt = new Map(mem.turns.map((x, i) => [x.msgId, i])), fromOf = (h: ForgotHole) => ranges[turnAt.get(h.msgId) ?? -1]?.[0];
+  const label = (h: ForgotHole) => t('memoria.audit.forgot.cause.' + h.cause);
+  const sweep = async () => {
+    try {
+      const r = await Forgot.sweep(chat, mem, msgs, who);
+      toast(!r ? t('memoria.audit.forgot.stopped') : [r.holes ? t('memoria.audit.forgot.found', { n: r.holes }) : t('memoria.audit.forgot.allKept', { n: r.scenes }), r.rechecked ? t('memoria.audit.forgot.rechecked', { n: r.rechecked, mended: r.mended }) : ''].filter(Boolean).join(' · '), r && !r.holes ? 'ok' : '');
+    } catch (e) { toast(t('memoria.audit.forgot.failed', { why: (e as Error)?.message || String(e) }), 'err'); }
+    redraw();
+  };
+  const mend = (h: ForgotHole) => async () => {
+    let text: string | null = null;
+    if (FORGOT_CAUSE[h.cause]?.fix === 'edit') {
+      const m = mem.memories.find(x => h.src?.kind === 'memory' && x.id === h.src.id && !x.disabled);
+      if (m) { text = await promptBox(t('memoria.audit.forgot.editTitle', { fact: h.fact }), m.summary, { area: true }); if (text == null) return; }
+    }
+    if (Forgot.mend(mem, h, text)) await Forgot.after(chat, mem);
+    redraw();
+  };
+  const mendAll = async () => { let n = 0; for (const h of auto) if (Forgot.mend(mem, h)) n++; if (n) { await Forgot.after(chat, mem); toast(t('memoria.audit.forgot.mendedAll', { n }), 'ok'); } redraw(); };
+  const line = !total ? (who ? t('memoria.audit.forgot.lineNoneWho') : t('memoria.audit.forgot.lineNone')) : !f ? t('memoria.audit.forgot.lineStart', { total, n: FORGOT_SCENES })
+    : `${t('memoria.audit.forgot.swept', { n: swept, total })} · ${open.length ? t('memoria.audit.forgot.open', { n: open.length }) : t('memoria.audit.forgot.openNone')}`;
+  return <Sec title={t('memoria.audit.forgot.title')} desc={t('memoria.audit.forgot.desc')}>
+    <div className="mm-au-row">{people.length ? <select className="inp auto" aria-label={t('memoria.audit.forgot.whoAria')} value={who} onChange={e => { st.fgWho = e.target.value; redraw(); }}>
+      <option value="">{t('memoria.audit.forgot.all')}</option>{people.map(p => <option key={p.name} value={p.name}>{t('memoria.audit.forgot.who', { name: p.name })}</option>)}</select> : null}
+      <button className="btn primary" type="button" disabled={!cfg.enabled || !total} title={t('memoria.audit.forgot.btnTitle', { n: FORGOT_SCENES, calls: forgotCalls(FORGOT_SCENES) })} onClick={run(sweep)}>{t('memoria.audit.forgot.btn')}</button></div>
+    <p className="mm-au-foot">{line}{auto.length > 1 ? <> <button className="btn ghost" type="button" title={t('memoria.audit.forgot.allTitle')} onClick={run(mendAll)}>{t('memoria.audit.forgot.mendAll')}</button></> : null}</p>
+    {holes.length ? <div className="mm-au-issues">{[...open, ...holes.filter(h => h.done)].map(h => <div key={h.id} className={`mm-au-issue${h.done ? ' done' : ''}`}><p>{h.fact}</p>
+      <div className="mm-au-acts"><Jump n={fromOf(h)} /><em className="mm-tag">{h.again ? t('memoria.audit.forgot.again', { label: label(h) }) : label(h)}</em>{h.said && h.held !== 'blank' ? <small>{t('memoria.audit.forgot.said', { text: h.said.length > 60 ? `${h.said.slice(0, 60)}…` : h.said })}</small> : null}
+        {h.done ? <em className="mm-tag on">{t('memoria.audit.forgot.done')}</em> : <><button className="btn" type="button" title={t('memoria.audit.forgot.tip.' + h.cause)} onClick={run(mend(h))}>{t('memoria.audit.forgot.mend')}</button><button className="btn ghost" type="button" onClick={run(async () => { await Forgot.skip(mem, h.id); redraw(); })}>{t('memoria.audit.forgot.skip')}</button></>}</div></div>)}</div>
+      : f ? <p className="mm-au-foot">{t('memoria.audit.forgot.clean', { n: f.last })}</p> : null}
+  </Sec>;
+}
+
 export function Audit({ st }: { st: StOpen }) {
   const redraw = useEvents('memory:job', 'memory:check', 'memory');   // 뒤에서 끝난 검사 · 기록이 이 탭을 다시 그린다
   st.mem = Memory.get(st.chat.id) || st.mem;
   const job = Auditor.status(), owed = Auditor.owedCount(), busy = Memory.busy();
   return <div className="mm-view mm-au" data-chat={st.chat.id} onClick={onJump(st)}>
     <p className="mm-au-status" role="status"><i className={`mm-lamp${job || busy ? ' busy' : ''}`} /><span>{job ? job.text : busy ? t('memoria.archive.state.busy') : t('memoria.audit.job.idle')}{owed && !job ? t('memoria.audit.job.owed', { n: owed }) : ''}</span></p>
-    <Drift st={st} redraw={redraw} /><Sums st={st} redraw={redraw} /></div>;
+    <Drift st={st} redraw={redraw} /><Sums st={st} redraw={redraw} /><Lost st={st} redraw={redraw} /></div>;
 }

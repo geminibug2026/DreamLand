@@ -47,7 +47,7 @@ Output every record in full, each under its own marker line, and nothing else �
 (the full rewritten record)`;
 
 // ════════ 지금 하는 일 (상태 줄) ════════
-export type JobKind = 'record' | 'drift' | 'grade' | 'repair' | 'fill';
+export type JobKind = 'record' | 'drift' | 'grade' | 'repair' | 'fill' | 'forgot';
 export interface JobStatus { kind: JobKind; chatId: string; text: string; waiting: number }
 const running: { kind: JobKind; chatId: string }[] = [];
 const jobStatus = (): JobStatus | null => {
@@ -57,7 +57,7 @@ const jobStatus = (): JobStatus | null => {
 };
 const tell = () => emit('memory:job', jobStatus());
 /** 줄에 선 순서대로 적어 둔다 — 맨 앞이 지금 하는 일이다 */
-async function track<T>(kind: JobKind, chatId: string, fn: () => Promise<T>): Promise<T> {
+export async function track<T>(kind: JobKind, chatId: string, fn: () => Promise<T>): Promise<T> {
   const j = { kind, chatId }; running.push(j); tell();
   try { return await fn(); } finally { const i = running.indexOf(j); if (i >= 0) running.splice(i, 1); tell(); }
 }

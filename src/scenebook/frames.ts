@@ -46,7 +46,7 @@ export function frameLayout(width: number, height: number, config: { frame?: str
     return { frame: 'art', wrapStyle: wrapStyle as CSSProperties, ornament: ornamentParts(id.slice(4), width, height) };
   }
   const frame = id.startsWith('image:') && store.get(id.slice(6));
-  if (frame && /^data:image\/(png|webp);base64,/.test(frame.data) && String(frame.mask).startsWith('data:image/png;base64,')) {
+  if (frame && /^data:image\/(png|webp);base64,/.test(frame.data) && /^data:image\/png;base64,[A-Za-z0-9+/]+=*$/.test(String(frame.mask)) && Array.isArray(frame.window) && frame.window.length === 4 && frame.window.every(Number.isFinite)) {   // 깨진 액자는 액자 없이 (마스크는 CSS url() 로 들어가므로 base64 PNG 만)
     const [x, y, w, h] = frame.window;
     return { frame: 'image', wrapStyle: { aspectRatio: `${frame.width} / ${frame.height}` }, art: frame.data,
       picStyle: { position: 'absolute', left: `${x * 100}%`, top: `${y * 100}%`, width: `${w * 100}%`, height: `${h * 100}%`, maskImage: `url("${frame.mask}")`, WebkitMaskImage: `url("${frame.mask}")` } };

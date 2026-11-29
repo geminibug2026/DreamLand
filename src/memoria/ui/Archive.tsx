@@ -40,9 +40,11 @@ let wired = false;
 function wire() {
   if (wired) return; wired = true;
   const { on, debounce } = core;
-  on('memory', debounce(refreshHeads, 150)); on('memory:busy', refreshHeads);
+  on('memory', debounce(refreshHeads, 150)); on('memory:busy', refreshHeads); on('memory:wait', refreshHeads);   // 사서를 기다리는 동안 걸린 시간을 고쳐 쓴다
   // 장부의 모양을 바꾸는 설정을 고쳤을 때(엔진의 reinjectNow) — 미리보기를 고치는 중이 아니면 개요를 다시 그린다
   on('memory:packet', (id?: string) => { for (const st of alive()) if (st.tab === 'overview' && st.chat && (!id || st.chat.id === id) && !document.activeElement?.classList?.contains('mm-preview')) st.draw(); });
+  // 답변을 위해 장부를 새로 실었을 때 — 개요의 「지난 주입」이 몇 턴 전 값으로 남지 않게 (미리보기를 고치는 중이면 그대로)
+  on('memory:last', debounce((id?: string) => { for (const st of alive()) if (st.tab === 'overview' && st.chat?.id === id && !document.activeElement?.classList?.contains('mm-preview')) st.draw(); }, 300));
   // 서고 · 대화 · 설정이 바뀌면 화면이 계산해 둔 것(장부 미리보기 · 맞지 않는 기록)을 버린다 — 탭만 오갈 때는 그대로 쓴다
   for (const ev of ['memory', 'memory:packet', 'memory:msgs', 'memory:check', 'settings', 'chat:open', 'message:sent', 'message:received', 'message:edited', 'message:updated', 'message:deleted', 'message:swiped']) on(ev, bumpRev);
 }
@@ -60,15 +62,21 @@ function RoomPick({ chats, st }: { chats: ChatM[]; st: St }) {
     </select>
     {away ? <button className="btn ghost mm-here" title={t('memoria.archive.room.goHereTitle')} onClick={() => void st.load(hereId)}>{t('memoria.archive.room.goHere')}</button> : null}</div>;
 }
+/** 걸린 시간 — "45초" · "1분 20초" */
+const fmtWait = (ms: number) => { const sec = Math.round(ms / 1000); return sec < 60 ? t('memoria.archive.wait.sec', { s: sec }) : sec % 60 ? t('memoria.archive.wait.minSec', { m: Math.floor(sec / 60), s: sec % 60 }) : t('memoria.archive.wait.min', { m: Math.floor(sec / 60) }); };
 function Head({ st }: { st: St }) {
   const M = Memory, cfg = M.cfg(), m = st.mem, failed = m?.turns.filter(t => t.failed).length || 0, busy = M.busy();
-  const state = !cfg.enabled ? t('memoria.archive.state.off') : !st.chat ? t('memoria.archive.state.noChat') : activity || (busy ? t('memoria.archive.state.busy') : t('memoria.archive.state.idle'));
+  // 사서를 기다리는 동안: 지금 하는 일(기록 · 요약 · 정리 · 점검), 15초가 넘으면 걸린 시간. 2분이 넘으면 「그만 기다리기」 — 저절로 끊지는 않는다 (느린 모델은 정상으로도 몇 분 걸린다)
+  const wait = cfg.enabled && st.chat ? M.waiting() : null, offer = !!wait && wait.ms >= 120000;
+  const waitText = wait ? `${t('memoria.archive.state.task.' + (['record', 'summary', 'light', 'check'].includes(wait.task) ? wait.task : 'record'))}${wait.ms >= 15000 ? ` ${fmtWait(wait.ms)}` : ''}` : '';
+  const state = !cfg.enabled ? t('memoria.archive.state.off') : !st.chat ? t('memoria.archive.state.noChat') : activity || waitText || (busy ? t('memoria.archive.state.busy') : t('memoria.archive.state.idle'));
+  const stopWait = () => { if (M.stopWaiting()) toast(t('memoria.archive.wait.stopped')); refreshHeads(); };
   const chats = [...S.chats].sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0)).slice(0, 80); if (st.chat && !chats.includes(st.chat)) chats.unshift(st.chat);
   const refresh = () => {
     const chat = st.chat!; st.draft = null; M.override(chat.id, null); M.reinjectNow?.(chat); st.tab = 'overview'; st.draw();   // 갱신은 수정본 · 초안 폐기를 겸한다
     toast(st.mem?.packetPin?.text ? t('memoria.archive.refresh.pinned') : t('memoria.archive.refresh.done'), st.mem?.packetPin?.text ? '' : 'ok');
   };
-  return <div className="mm-head"><div className="mm-status"><i className={`mm-lamp${!cfg.enabled ? ' off' : busy ? ' busy' : ''}`} /><div><b>{t('memoria.archive.state.label')}<em>{state}</em></b>
+  return <div className="mm-head"><div className="mm-status"><i className={`mm-lamp${!cfg.enabled ? ' off' : busy || wait ? ' busy' : ''}`} /><div><b>{t('memoria.archive.state.label')}<em>{state}</em>{offer ? <> <button type="button" className="btn ghost" title={t('memoria.archive.wait.stopTitle')} onClick={stopWait}>{t('memoria.archive.wait.stop')}</button></> : null}</b>
     <span>{m ? t('memoria.archive.head.counts', { turns: m.turns.length, memories: m.memories.length, cast: m.cast.length, canon: m.canon.length, status: m.status.length, pledges: m.pledges.filter(p => p.status === 'active').length, summaries: m.chunks.length + m.arcs.length }) : t('memoria.archive.openChat')}{failed ? <em className="mm-fail">{t('memoria.archive.head.failed', { count: failed })}</em> : null}</span></div></div>
     <div className="mm-head-tools">{chats.length ? <RoomPick chats={chats} st={st} /> : null}
       {st.chat ? <Btn label={t('memoria.archive.record.label')} ic="feather" title={t('memoria.archive.record.title')} onClick={async () => { await recordNow(st.chat!); void st.reload(); }} /> : null}

@@ -97,7 +97,7 @@ export function openFeedPhotos() { openModal({ title: t('photos.feedTitle'), wid
 export function TalkTiles({ onChange }: { onChange?: () => void }) {
   const c = cfg();
   return <div className="sb-wf-src ph-talk"><span className="field-label">{t('photos.talk.label')}</span>
-    <div className="sb-wf-tiles" role="radiogroup" aria-label={t('photos.talk.label')}>{(['scene', 'photo'] as const).map(id => { const sel = c.talk === id;
+    <div className="sb-wf-tiles" role="radiogroup" aria-label={t('photos.talk.label')}>{(['scene', 'photo', 'both'] as const).map(id => { const sel = c.talk === id;
       return <button key={id} type="button" role="radio" aria-checked={sel} className={'sb-wf-tile' + (sel ? ' on' : '')} onClick={() => { if (!sel) { setCfg({ talk: id }); onChange?.(); } }}><b>{t('photos.talk.' + id)}</b><small>{t('photos.talk.' + id + 'Sub')}</small></button>; })}</div>
     <p className="hint">{t('photos.talk.' + c.talk + 'Help')}</p></div>;
 }

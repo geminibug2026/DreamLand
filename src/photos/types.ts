@@ -36,7 +36,7 @@ export interface PhotoItem {
 
 /** 설정 (S.settings.photos) */
 export interface PhotoCfg {
-  /** 대화 모드의 삽화: scene = 장면처럼 (예전 그대로) · photo = 사진 주고받기 */ talk: 'scene' | 'photo';
+  /** 대화 모드의 삽화: scene = 장면처럼 (예전 그대로) · photo = 사진만 (장면 삽화 대신) · both = 사진과 장면 삽화 함께 */ talk: 'scene' | 'photo' | 'both';
   /** 앨범 채우기 한 번에 쓰는 장 수 */ albumN: number;
 }
 export const PHOTO_DEFAULTS: PhotoCfg = { talk: 'scene', albumN: 4 };

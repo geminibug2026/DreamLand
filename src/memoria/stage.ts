@@ -64,7 +64,8 @@ const TITLE_WORDS = new Set([
     '아저씨', '아줌마', '이모', '삼촌', '자기', '자기야', '여보', '당신', '아빠', '엄마', '아버지', '어머니', '할머니', '할아버지', '공주님', '왕자님', '전하', '폐하', '마마', '아씨', '나리', '대감',
     '꼬맹이', '아기', '애기', '귀염둥이', '바보', '멍청아', '꼬마', '손님', '보스', '마스터', '주군', '각하', '도령',
     'sir', "ma'am", 'madam', 'boss', 'master', 'captain', 'darling', 'honey', 'sweetheart', 'babe', 'baby', 'dear', 'kid', 'love', 'princess', 'my lord', 'my lady', 'your highness', 'your majesty',
-    'お兄ちゃん', 'お姉ちゃん', '先輩', '先生', 'ご主人様', 'お嬢様',
+    'お兄ちゃん', 'お姉ちゃん', '先輩', '先生', 'ご主人様', 'お嬢様', 'お兄様', 'お姉様', '兄さん', '姉さん', '師匠', '隊長', '殿下', '陛下',
+    '师兄', '师姐', '师父', '师傅', '哥哥', '姐姐', '老师', '前辈', '队长', '大人', '小姐', '少爷', '殿下', '陛下',
 ]);
 const lowc = (s: unknown) => String(s ?? '').toLowerCase().trim();
 
@@ -243,7 +244,7 @@ export function pickAddressLines(rows: AddressRow[], present: Set<string>, { min
  * ------------------------------------------------------------ */
 
 /** 누구인지 가리키지 못하는 부름말 — 호칭 낱말이어도 이것만으로는 사람을 짚지 않는다 */
-const VAGUE_TITLES = new Set(['당신', '자기', '자기야', '바보', '멍청아', '아기', '애기', 'baby', 'babe', 'dear', 'love', 'honey', 'darling', 'sweetheart', 'kid']);
+const VAGUE_TITLES = new Set(['당신', '자기', '자기야', '바보', '멍청아', '아기', '애기', 'baby', 'babe', 'dear', 'love', 'honey', 'darling', 'sweetheart', 'kid', 'あなた', 'きみ', '君', 'お前', 'あんた', '你', '您']);
 const isTitleWord = (t: string) => !!t && !VAGUE_TITLES.has(t) && (TITLE_WORDS.has(t) || /^[가-힣]{1,5}님$/.test(t));
 /** 호칭 뒤에 붙을 수 있는 조사 · 부름 꼬리 ("형이" · "형한테" · "형아") */
 const TITLE_TAIL = '(?:에게서|한테서|이라고|께서|에게|한테|이랑|하고|이야|라고|으로|부터|까지|처럼|보다|이|가|은|는|을|를|도|의|와|과|랑|야|아|께|로|만)?';
@@ -265,6 +266,8 @@ export function titlesInCalls(calls: unknown, nameForms: string[] = []): string[
 /** 글에 그 호칭이 낱말로 나오는가 — 앞은 글머리나 글자가 아닌 것, 뒤는 문장부호 · 띄어쓰기 · 조사 ("형, " · "형이 " · "선배님!"). "인형" · "형편" 은 아니다 */
 export function saysTitle(text: unknown, title: string): boolean {
     const t = lowc(title); if (!t) return false;
+    // 일본어 · 중국어 호칭("先輩 · 师兄 · 队长")은 띄어 쓰지 않는 글에 붙어 나온다 — 두 글자 이상은 그대로 찾고, 한 글자는 다른 한자 낱말 속이 아닐 때만
+    if (/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u.test(t)) return [...t].length >= 2 ? lowc(text).includes(t) : new RegExp(`(?:^|[^\\p{Script=Han}])${esc(t)}(?:$|[^\\p{Script=Han}])`, 'u').test(lowc(text));
     return new RegExp(`(?:^|[^\\p{L}\\p{N}])${esc(t)}${[...t].length >= 2 && !t.endsWith('님') ? '님?' : ''}${TITLE_TAIL}(?![\\p{L}\\p{N}])`, 'u').test(lowc(text));
 }
 /**

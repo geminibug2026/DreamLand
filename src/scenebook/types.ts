@@ -15,10 +15,14 @@ export interface IllustCfg extends GenConfig {
   /** 갤러리에서만 뺀 그림 id */ galleryHide?: string[]; /** 장면 쓰기(분석) 답 길이: 0 = 자동 */ analysisTokens?: number;
   /** 그림 형식: single · cuts · manga · comic · webtoon */ pageFormat?: string; /** 페이지 칸 수 (0 = 자동) */ panelCount?: number; speechBubbles?: boolean;
   /** 웹툰 컷 놓는 자리: story · stack */ cutLayout?: string; /** 터치 화면의 그림 위 도구: tap · always */ imageTools?: string;
+  /** 그림에 대사 자막 (화면에만) */ captions?: boolean; /** 갤러리 즐겨찾기 (그림 id) */ galleryFav?: string[];
 }
+/** 그림 손보기: img2img(그림 전체) · infill(마스크의 흰 곳만). image · mask 는 그림 크기의 PNG (base64) */
+export interface Edit { mode: 'img2img' | 'infill'; source: string; image: string; mask?: string; strength: number; noise: number }
 export interface Job {
   id: string; chat: Chat; msg: Msg; sw: Swipe; scene: Scene; slot: string | null; config: GenConfig; automatic: boolean;
   label: string; state: 'waiting' | 'running' | 'done' | 'failed' | 'uncertain' | 'cancelled'; error?: string; seen?: boolean; ts: number; preset?: string;
+  /** 그림 손보기 */ edit?: Edit; /** 그림이 도착했지만 대화 화면에는 아직 안 그려졌다 */ landed?: boolean;
 }
 /** 보관함(assets)의 그림 기록 */
 export interface Asset {
@@ -36,13 +40,15 @@ export interface ModelInfo { label: string; family: number; characters: number; 
 export type { Char, Chat };
 
 // ── 삽화 엔진(src/lib/illust.ts 의 Illust)을 이 묶음이 보는 꼴 ──
-export interface EnqueueOpts { manual?: boolean; config?: GenConfig | null; slot?: string | null; exact?: boolean }
+export interface EnqueueOpts { manual?: boolean; config?: GenConfig | null; slot?: string | null; exact?: boolean; edit?: Edit }
 export interface AnalyzeOpts { existing?: Scene[] | null; direction?: string; scope?: string; manual?: boolean; /** 이 답변만 다른 그림 형식으로 */ format?: string }
 export interface IllustApi {
   cfg(): IllustCfg;
   saveCfg(patch: Partial<IllustCfg>, o?: { reason?: string; force?: boolean }): IllustCfg;
   data(id: string): string;
   url(id: string): string;
+  /** 막 그려 도착한 그림인가 (파일이 풀릴 때까지 그리는 중 모습을 둔다) */
+  fresh(id: string): boolean;
   /** 목록용 작은 그림 주소 (없으면 '' 를 주고 만들러 간다 — onPic 으로 알린다) */
   thumb(id: string): string;
   thumbHold(id: string): () => void;
@@ -65,6 +71,8 @@ export interface IllustApi {
   blocks(text: string): { index: number; content: string }[]; strip(text: string): string;
   review(id: string, scene: Scene | undefined, chat?: Chat | null): Promise<Review>;
   library(chat?: Chat | null): LibPerson[];
+  /** AI 가 카드를 읽어 외형 태그 · 기본 복장을 쓴다 (AI 요청 1회) */
+  cardLooks(id: string, chat?: Chat | null): Promise<{ appearance: string; outfit: string }>;
   visualKey(chat?: Chat | null): string | null; hasVisual(chat: Chat | null | undefined, where: string): boolean; visualScope(chat?: Chat | null): string;
   visual(chat?: Chat | null, where?: string | null): Visual;
   saveVisual(chat: Chat | null | undefined, where: string, value: Visual): Promise<void>;

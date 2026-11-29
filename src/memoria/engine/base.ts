@@ -1,5 +1,5 @@
 // memory.js 1–372 줄(작은 도구 · 태그 처리 · 내장 검색 · 모듈 상태)을 그대로 옮긴 것. 본문은 고치지 않고 타입만 붙인다
-import { uid, msgText, on } from '../../lib/core';
+import { uid, msgText, on, emit } from '../../lib/core';
 import { tokens } from '../../lib/engine';
 import { t as tr } from '../../i18n';
 import { propsAsText } from '../../crew/props';
@@ -8,7 +8,7 @@ import type { PrepResult } from './part3';
 import type { Freeze, PacketResult, StableOpts } from './part4';
 import type { findStatusBars } from '../scene';
 import * as MP from '../prompts';
-import { createActivityLog } from '../craft';
+import { createActivityLog, wordsOf, jaStems, enStems, looseStem, verbStems, wordStem, toSimp } from '../craft';
 import type { RecallRun } from '../craft';
 
 /** 옛 모듈의 let 변수들 (다른 파일에서 바꿀 수 있게 한 객체에 모았다) */
@@ -49,7 +49,7 @@ export const SCOPES: string[] = ['session', 'world', 'region', 'location', 'fact
 export const LIBRARIAN_PROMPT = MP.DEFAULT_ARCHIVIST_PROMPT;
 export const PROMPTS: Record<string, string> = { archivist: MP.DEFAULT_ARCHIVIST_PROMPT, supervisor: MP.DEFAULT_SUPERVISOR_PROMPT, chunk: MP.DEFAULT_CHUNK_PROMPT, arc: MP.DEFAULT_ARC_PROMPT };
 export const NARRATOR = '__narrator__', PUBLIC_ONLY = '__public__';
-export const LANGS: Record<string, string> = { auto: '자동 (대화 언어)', ko: '한국어', en: '영어', ja: '일본어', hybrid: '하이브리드 (영어 서술 + 대사 원문)' };
+export const LANGS: Record<string, string> = { auto: '자동 (대화 언어)', ko: '한국어', en: '영어', ja: '일본어', zh: '중국어', hybrid: '하이브리드 (영어 서술 + 대사 원문)' };
 export const LANG_DIRECTIVES: Record<string, string> = MP.LANG_DIRECTIVES;
 /** 설정 기본값 (S.settings.memory 에 없는 키는 여기서 채운다) */
 /** 묶음 기록 한 번에 담는 글의 상한(토큰) — 답장 수가 안 찼어도 여기서 끊는다 (긴 RP 답장 여러 개가 너무 큰 기록 요청이 되지 않게) */
@@ -133,11 +133,11 @@ export const SLOT_ALIASES: Record<string, string> = {
   action: 'activity', current_action: 'activity', ongoing_action: 'activity', doing: 'activity',
 };
 export const VOLATILE = new Set(['mood', 'outfit', 'holding', 'activity', 'expression', 'condition']);
-export const PAST_QUERY_RE = /(처음|예전|옛날|그때|그 때|지난번|언제였|언제 였|기억나|기억 나|기억해|기억하|첫날|첫 만남|만났을 때|했었|였었|하던 때|remember when|back then|first met|first time|used to|at first|way back|昔|最初|あの時|あのとき|覚えて)/i;
+export const PAST_QUERY_RE = /(처음|예전|옛날|그때|그 때|지난번|언제였|언제 였|기억나|기억 나|기억해|기억하|첫날|첫 만남|만났을 때|했었|였었|하던 때|remember when|back then|first met|first time|used to|at first|way back|as a child|昔|最初|あの時|あのとき|あの頃|あのころ|あの日|前回|幼い頃|小さい頃|覚えて|曾经|当年|当初|那时|那时候|那次|那天|上次|第一次|还记得|记得吗|小时候|从小)/i;
 /** 지금 형편을 묻는 말 — 최근 기억에 조금 더 무게를 둔다 (지난 일을 묻는 말이 먼저다) */
-export const NOW_QUERY_RE = /(지금|현재|요즘|오늘|방금|아직도|어디야|어디 있|뭐 ?하고 있|뭐 ?해\?|right now|currently|at the moment|these days|nowadays|today|现在|目前|最近|いま|今は|今どこ)/i;
+export const NOW_QUERY_RE = /(지금|현재|요즘|오늘|방금|아직도|어디야|어디 있|뭐 ?하고 있|뭐 ?해\?|right now|currently|at the moment|these days|nowadays|today|现在|目前|最近|いま|今は|今どこ|如今|眼下|此刻|刚才|在哪儿|在哪里|在干嘛|在做什么|現在|さっき|どこにいる|何してる)/i;
 /** 자세한 사실을 묻는 말 — 이름 · 수 · 한 말 같은 낱말 일치와 원문 인용에 무게를 둔다 */
-export const DETAIL_QUERY_RE = /(정확히|자세히|구체적|몇 ?(?:개|명|살|번|시|일|년|월|층|호|마리|권|잔)|얼마(?:나|였|야|지)|이름이 뭐|이름이 뭐였|뭐라고 ?(?:했|말했|그랬)|무슨 말을|누가 ?(?:그랬|했|줬)|어디서 ?(?:샀|났|봤|만났|받)|exactly|precisely|in detail|how many|how much|how old|what was (?:the|her|his|their) name|what did .{1,24} say|which one|具体|到底|几个|多少|叫什么|正確に|詳しく|何人|いくつ|何て言)/i;
+export const DETAIL_QUERY_RE = /(정확히|자세히|구체적|몇 ?(?:개|명|살|번|시|일|년|월|층|호|마리|권|잔)|얼마(?:나|였|야|지)|이름이 뭐|이름이 뭐였|뭐라고 ?(?:했|말했|그랬)|무슨 말을|누가 ?(?:그랬|했|줬)|어디서 ?(?:샀|났|봤|만났|받)|exactly|precisely|in detail|how many|how much|how old|what was (?:the|her|his|their) name|what did .{1,24} say|which one|具体|到底|几个|多少|叫什么|正確に|詳しく|何人|いくつ|何て言|what(?:'s| is) (?:the|her|his|their) name|名字|多少钱|准确|详细|说了什么|名前|何という|何て名前)/i;
 export const DOSSIER_CHUNK = 700;
 export const DOSSIER_MAX = 400000;
 export const CHARACTER_LINES_MAX = 6, CHARACTER_GROWTH_MAX = 5, BOND_LOG_MAX = 8, BOND_SETTLE_TURNS = 4;
@@ -145,6 +145,31 @@ export const PROMPT_KEYS: string[] = ['archivist', 'supervisor', 'chunk', 'arc']
 
 export const empty: (id: string) => Mem = id => ({ id, turns: [], memories: [], canon: [], status: [], pledges: [], cast: [], chunks: [], arcs: [], items: [], milestones: [], dossier: [], bonds: [], chunked: 0, consolidatedAt: 0, arcAt: 0, clockDays: 0, bondRev: 1 });
 export const cache = new Map<string, Mem>();
+/*
+ * 지금 기다리는 사서 호출. 느린 모델은 정상으로도 몇 분 걸리므로 시간이 지났다고 끊지 않는다 —
+ * 걸린 시간을 상태 줄에 보이고, 오래 걸리면 「그만 기다리기」를 내어 사용자가 고를 때만 놓는다.
+ * 놓은 기록은 '기록 실패'로 남아 다음 기록 때(또는 도구 탭 색인으로) 다시 적힌다. 늦게 온 답은 버린다
+ */
+export interface AuxWait { since: number; task: string; stop: () => void }
+export const auxInflight = new Set<AuxWait>();
+/** 「그만 기다리기」를 내는 때 · 상태 줄에 걸린 시간을 붙이는 때 (ms) */
+export const WAIT_OFFER_MS = 120000, WAIT_SHOW_MS = 15000;
+let waitTicker: ReturnType<typeof setTimeout> | null = null;
+/** 기다리는 동안 5초마다 상태 줄을 다시 그리게 알린다 */
+const tickWait = () => { if (waitTicker) return; waitTicker = setTimeout(() => { waitTicker = null; emit('memory:wait'); if (auxInflight.size) tickWait(); }, 5000); };
+/** 호출 하나를 기다린다 — 「그만 기다리기」를 누르면 cancelled 오류로 끝난다 (호출 자체는 뒤에서 마저 끝나고 그 답은 버린다) */
+export function waitFor<T>(task: string, run: Promise<T>): Promise<T> {
+  let stop: () => void = () => { };
+  const cancelled = new Promise<never>((_, reject) => { stop = () => reject(Object.assign(new Error(tr('memoria.engine.wait.stopped')), { cancelled: true })); });
+  cancelled.catch(() => { }); run.catch(() => { });
+  const entry: AuxWait = { since: Date.now(), task, stop };
+  auxInflight.add(entry); tickWait(); emit('memory:wait');
+  return Promise.race([run, cancelled]).finally(() => { auxInflight.delete(entry); if (!auxInflight.size && waitTicker) { clearTimeout(waitTicker); waitTicker = null; } emit('memory:wait'); });
+}
+/** 가장 오래 기다린 호출 (없으면 null) */
+export const oldestWait = (): AuxWait | null => { let o: AuxWait | null = null; for (const e of auxInflight) if (!o || e.since < o.since) o = e; return o; };
+/** 서고를 마지막으로 저장한 때 — 답을 받은 직후의 저장을 뒤따르는 기록 저장에 싣는다 */
+export const savedAt = new WeakMap<Mem, number>();
 export const hash: (s: string) => string = s => { let h = 5381; for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0; return (h >>> 0).toString(36); };
 /** 턴 동일성 판별 — 사서가 보는 본문(visibleProse) 기준이어야 편집 · 숨은 태그와 맞추기가 어긋나지 않는다 */
 export const hashCache = new WeakMap<Msg, { text: string; h: string }>();   // 메시지 → { text, h } (맞추기가 답변마다 되풀이해 재지 않게 — 본문이 바뀌면 다시 잰다)
@@ -171,7 +196,7 @@ export const clipStr = (s: unknown, max: number) => {
 export const toSnake: (s: unknown) => string = s => String(s || '').trim().toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '_').replace(/^_+|_+$/g, '').slice(0, 64);
 export const num01 = (x: unknown, d = 0.5) => { const n = Number(x); return Number.isFinite(n) ? Math.max(0, Math.min(1, n)) : d; };
 /** 원문의 첫 문장만 (사서가 실패했을 때 사건 요약 대신 — 통째 복사 방지) */
-export const firstSentence = (s: unknown, max = 160) => { const t = cleanStr(s, 600), m = t.match(/^.*?[.!?。！？…](?=\s|$)/); return cleanStr(m ? m[0] : t, max); };
+export const firstSentence = (s: unknown, max = 160) => { const t = cleanStr(s, 600), m = t.match(/^.*?(?:[.!?](?=\s|$)|[。！？…])/); return cleanStr(m ? m[0] : t, max); };   // 일본어 · 중국어 마침표(。！？) 뒤에는 띄어쓰기가 없다
 /** 문자열 해시 — 저장된 프롬프트가 옛 기본값 그대로인지 가릴 때 쓴다 */
 export function getStringHash(str: unknown, seed = 0): number {
   if (typeof str !== 'string') return 0;
@@ -280,14 +305,25 @@ export function sanitizeRecord(raw: unknown): string {
 }
 // 같은 이름을 회상 한 번에 수만 번 되짚는다 (canonName 이 인물 카드마다 부른다) — 글자에서 글자로만 가는 계산이라 결과를 기억해 둔다
 const ekeys = new Map<string, string>();
-export const ekey: (s: unknown) => string = s => { const raw = String(s || ''); let k = ekeys.get(raw); if (k === undefined) { if (ekeys.size > 4000) ekeys.clear(); ekeys.set(raw, k = raw.toLowerCase().replace(/[\s._\-'"`]+/g, '').trim()); } return k; };
+// 전각 · 반각, 번체 · 간체를 한 이름으로 (ｱﾘｱ = アリア, 陳遠 = 陈远)
+export const ekey: (s: unknown) => string = s => { const raw = String(s || ''); let k = ekeys.get(raw); if (k === undefined) { if (ekeys.size > 4000) ekeys.clear(); ekeys.set(raw, k = toSimp(raw.normalize('NFKC').toLowerCase()).replace(/[\s._\-'"`・·]+/g, '').trim()); } return k; };
+/** 번체 맞추기 꼴이 바뀌었을 때 이름 열쇠 · 내장 벡터 캐시를 비운다 (모델 호출 없음) */
+export const clearWordCaches = () => { ekeys.clear(); vcache.clear(); dcache.clear(); quoteScriptMemo = new WeakMap(); };
 
 // ── 내장 검색: 해시 임베딩 (외부 API 불필요 · 언어 무관 · 결정적) + 어휘 겹침 —
 //    단어(1.0) · 단어 안 3글자 조각(0.32) · 글 전체 3글자 조각(0.08)을 128칸에 부호를 붙여 해시한다 ──
 export const DIM = 128;
 export function tokenizeForEmbedding(text: unknown): [string, number][] {
   const out: [string, number][] = [], lower = String(text || '').toLowerCase();
-  for (const w of lower.match(/[\p{L}\p{N}]+/gu) || []) { out.push([`w:${w}`, 1.0]); if (w.length >= 3) for (let i = 0; i <= w.length - 3; i++) out.push([`t:${w.slice(i, i + 3)}`, 0.32]); }
+  for (const w of wordsOf(lower)) {
+    out.push([`w:${w}`, 1.0]);
+    for (const js of jaStems(w)) out.push([`s:${js}`, 0.6]);   // 일본어 활용 차이 ("隠し" · "隠す" → 隠)
+    for (const es of enStems(w)) out.push([`s:${es}`, 0.7]);   // 영어 굴절 ("rings" → ring, "lent" → lend)
+    // 조사 · 어미를 뗀 줄기도 한 조각 더 — "그림은"과 "그림을"이 여기서 만난다. 용언 줄기 — "빚졌다"가 "빚이"와 같은 조각을 갖게
+    const st = looseStem(w); if (st !== w) out.push([`s:${st}`, 0.7]);
+    for (const vs of verbStems(w)) if (vs !== st) out.push([`s:${vs}`, [...vs].length >= 2 ? 0.6 : 0.4]);
+    if (w.length >= 3) for (let i = 0; i <= w.length - 3; i++) out.push([`t:${w.slice(i, i + 3)}`, 0.32]);
+  }
   const compact = lower.replace(/\s+/g, ' ');
   for (let i = 0; i <= compact.length - 3; i += 2) out.push([`c:${compact.slice(i, i + 3)}`, 0.08]);
   return out;
@@ -301,10 +337,29 @@ export function vec(text: unknown): Float32Array {
 export const cos = (a?: ArrayLike<number> | null, b?: ArrayLike<number> | null): number => { if (!a || !b || a.length !== b.length) return 0; let s = 0; for (let i = 0; i < a.length; i++) s += a[i] * b[i]; return s; };
 export const vcache = new Map<string, VecPair>();
 /** 회상 단서 글 — 원문 인용 · 떠올릴 단서 · 인물 이름만. 요약은 사서의 문체지만 인용 · 단서는 장면의 말 그대로라 따로 잰다 */
-export const cueText: (m: Pick<MemItem, 'quote' | 'hints' | 'entities'>) => string = m => `${m.quote || ''} ${(m.hints || []).join(' ')} ${(m.entities || []).join(' ')}`.trim();
-/** 기억을 찾을 때 임베딩 · 어휘 매칭에 쓰는 글 */
-export const indexText: (m: Pick<MemItem, 'summary' | 'entities' | 'tags' | 'hints'>) => string = m => `${m.summary} ${(m.entities || []).join(' ')} ${(m.tags || []).join(' ')} ${(m.hints || []).join(' ')}`;
-export const vecOf: (m: Pick<MemItem, 'id' | 'summary' | 'quote' | 'entities' | 'tags' | 'hints'>) => VecPair = m => { const it = indexText(m), c = cueText(m), k = m.id + ':' + hash(it + '|' + c); if (!vcache.has(k)) { if (vcache.size > 6000) vcache.clear(); vcache.set(k, { sum: vec(it), cue: c.length >= 4 ? vec(c) : null }); } return vcache.get(k)!; };
+export const cueText: (m: Pick<MemItem, 'quote' | 'hints' | 'entities' | 'cues'>) => string = m => `${m.quote || ''} ${(m.hints || []).join(' ')} ${(m.cues || []).join(' ')} ${(m.entities || []).join(' ')}`.trim();
+/** 글의 주된 글자 — 한글 · 로마자 · 한자/가나 (요약 언어가 채팅과 다른지 가늠할 때) */
+export function mainScript(text: unknown): string {
+  const s = String(text || ''), n = (rx: RegExp) => (s.match(rx) || []).length;
+  const counts: [string, number][] = [['hangul', n(/[가-힣]/g)], ['latin', n(/[a-z]/gi) / 3], ['cjk', n(/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/gu)]];
+  return counts.sort((a, b) => b[1] - a[1])[0][1] > 0 ? counts[0][0] : '';
+}
+let quoteScriptMemo = new WeakMap<object, { s: string; e: string; d: boolean }>();
+/**
+ * 기억을 찾을 때 임베딩 · 어휘 매칭에 쓰는 글. 요약 언어가 채팅 언어와 다르면(영어 요약 · 한국어 채팅) 원문 대사와 채팅 말 단서도 넣는다 — 채팅 말로 물어도 찾게.
+ * 같은 말로 쓰인 채팅에서는 예전과 똑같다. 글자 세기는 요약 · 인용이 바뀔 때만 다시 한다
+ */
+export const indexText: (m: Pick<MemItem, 'summary' | 'entities' | 'tags' | 'hints' | 'cues' | 'quote'>) => string = m => {
+  const cues = Array.isArray(m.cues) && m.cues.length ? ` ${m.cues.join(' ')}` : '';
+  let differs = false;
+  if (m.quote && !(m.tags || []).includes('episode_raw')) {
+    const memo = quoteScriptMemo.get(m);
+    if (memo && memo.s === m.summary && memo.e === m.quote) differs = memo.d;
+    else { differs = mainScript(m.quote) !== mainScript(m.summary); quoteScriptMemo.set(m, { s: m.summary, e: m.quote, d: differs }); }
+  }
+  return `${m.summary} ${(m.entities || []).join(' ')} ${(m.tags || []).join(' ')} ${(m.hints || []).join(' ')}${cues}${differs ? ` ${m.quote}` : ''}`;
+};
+export const vecOf: (m: Pick<MemItem, 'id' | 'summary' | 'quote' | 'entities' | 'tags' | 'hints' | 'cues'>) => VecPair = m => { const it = indexText(m), c = cueText(m), k = m.id + ':' + hash(it + '|' + c); if (!vcache.has(k)) { if (vcache.size > 6000) vcache.clear(); vcache.set(k, { sum: vec(it), cue: c.length >= 4 ? vec(c) : null }); } return vcache.get(k)!; };
 export const cleanMultiline = (s: unknown, max = 2000) => String(s ?? '').replace(/\r/g, '').replace(/[ \t]+/g, ' ').replace(/\n{3,}/g, '\n\n').trim().slice(0, max);
 /** 같은 등급 · 같은 소유자의 기억인가 — 서고 정리와 연상 회상은 이 경계를 넘지 않는다 */
 export const normScope: (v: unknown) => string = v => String(v ?? '').normalize('NFKC').trim().toLowerCase();
@@ -317,14 +372,16 @@ export function fossilShape(f?: Partial<Cfg['fossil']> | number | null): Cfg['fo
   return { settling: n * 0.3, fossilized: n, deep: n * 3 };
 }
 export const storyFossilWeight: (d: number) => number = d => d < 2 ? 1 : d < 30 ? 0.7 : d < 365 ? 0.35 : 0.12;
-export const words: (t: unknown) => Set<string> = t => new Set(low(t).match(/[\p{L}\p{N}]+/gu) || []);
-export const grams: (t: unknown) => Set<string> = t => { const s = low(t).replace(/[^\p{L}\p{N}]+/gu, ''), g = new Set<string>(); for (let i = 0; i < s.length - 1; i++) g.add(s.slice(i, i + 2)); return g; };
-export const lexical = (q: Set<string>, text: unknown) => { if (!q.size) return 0; const w = words(text); if (!w.size) return 0; let hit = 0; for (const t of q) if (w.has(t)) hit++; return hit / Math.sqrt(q.size * w.size); };
+export const words: (t: unknown) => Set<string> = t => new Set(wordsOf(t));
+/** 두 글자 조각 — 번체 · 간체를 같은 조각으로 */
+export const grams: (t: unknown) => Set<string> = t => { const s = toSimp(low(t)).replace(/[^\p{L}\p{N}]+/gu, ''), g = new Set<string>(); for (let i = 0; i < s.length - 1; i++) g.add(s.slice(i, i + 2)); return g; };
+/** 낱말 겹침 — 조사만 다른 같은 낱말도 맞힌다 ("반지를"과 "반지가") */
+export const lexical = (q: Set<string>, text: unknown) => { if (!q.size) return 0; const w = words(text); if (!w.size) return 0; const stems = new Set([...w].map(wordStem)); let hit = 0; for (const t of q) if (w.has(t) || stems.has(wordStem(t))) hit++; return hit / Math.sqrt(q.size * w.size); };
 export const gramOverlap = (q: Set<string>, text: unknown) => { if (q.size < 6) return 0; const g = grams(text); if (g.size < 6) return 0; let hit = 0; for (const x of q) if (g.has(x)) hit++; return hit / Math.sqrt(q.size * g.size); };
 /** 두 글의 겹침 비율 (짧은 쪽 기준, 단어 · 2글자 조각 중 높은 쪽) */
 export function overlap(a: unknown, b: unknown): number {
   const min = (sa: Set<string>, sb: Set<string>) => { if (!sa.size || !sb.size) return 0; let hit = 0; for (const w of sa) if (sb.has(w)) hit++; return hit / Math.min(sa.size, sb.size); };
-  const w: (t: unknown) => Set<string> = t => new Set(low(t).match(/[\p{L}\p{N}]{2,}/gu) || []);
+  const w: (t: unknown) => Set<string> = t => new Set(toSimp(low(t)).match(/[\p{L}\p{N}]{2,}/gu) || []);   // 번체 · 간체를 같은 글로
   const ga = grams(a), gb = grams(b);
   return Math.max(min(w(a), w(b)), ga.size >= 8 && gb.size >= 8 ? min(ga, gb) : 0);
 }
@@ -456,5 +513,5 @@ export const queryEmbedCache = new Map<string, Float32Array>();   // 임베딩 �
 export const freezes = new Map<string, Freeze>();     // chatId → 얼려 둔 장부의 안정 구간 { chatId, key, level, opts, turn, entries, text, tokens }
 export const preps = new Map<string, PrepResult>();       // chatId → 답변 전 준비(임베딩 왕복)에 걸린 시간 · 대기 상한에 걸렸는지
 export const PACKET_HEADER = '<memoria_ledger>', PACKET_FOOTER = '</memoria_ledger>', NOW_HEADER = '<memoria_now>', NOW_FOOTER = '</memoria_now>';
-export const STABLE_OPT_KEYS: (keyof StableOpts)[] = ['summaryLimit', 'ruleLimit', 'charLimit', 'extraLimit'];
+export const STABLE_OPT_KEYS: (keyof StableOpts)[] = ['summaryLimit', 'ruleLimit', 'charLimit', 'extraLimit', 'compactArcs'];   // 가운데 연대기를 줄여 뜬 장부는 줄인 꼴 그대로 견준다
 

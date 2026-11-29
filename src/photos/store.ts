@@ -25,7 +25,7 @@ export function setCfg(patch: Partial<PhotoCfg>) { Object.assign(cfg(), patch); 
 export function changed() { emit('photos:changed'); schedule(); }
 
 /** 지금 이 대화가 사진 주고받기로 문자하는 중인가: 설정이 켜져 있고, 대화 모드이고, 마주 보는 장면이 열려 있지 않고, 통화(음성 메시지 포함) 중이 아니다 */
-export const photoTalk = (chat: Chat | null | undefined, call = false): boolean => !!chat && cfg().talk === 'photo' && chat.mode === 'talk' && !(chat as LiveChat).sceneLive && !chat.scene?.on && !call && !inCall(chat);
+export const photoTalk = (chat: Chat | null | undefined, call = false): boolean => !!chat && (cfg().talk === 'photo' || cfg().talk === 'both') && chat.mode === 'talk' && !(chat as LiveChat).sceneLive && !chat.scene?.on && !call && !inCall(chat);
 
 // ── 자료 ──
 export const photosOf = (sw: Swipe | undefined): SentPhoto[] => (sw?.photos as SentPhoto[] | undefined) || [];
@@ -57,7 +57,7 @@ export function takeCommand(chat: Chat, _msgs: Msg[], target: Msg, c: TalkCmd): 
   if (Illust.cfg().automatic === 'generate') void drawing().then(d => d.drawSent(chat, target, p, true));   // 바로 그리기: 지금 그린다. 초안만 · 끄기: 사진 카드로 두고 누를 때 그린다
   changed(); return true;
 }
-/** 이 답장에 장면 삽화를 따로 그리지 않는다: 사진 주고받기에서 문자로 주고받은 답장 (마주 보는 장면의 답장은 그대로) */
+/** 이 답장에 장면 삽화를 따로 그리지 않는다: 사진만 주고받는 문자 답장 (사진과 함께 · 마주 보는 장면의 답장은 그대로) */
 export const noScene = (chat: Chat, m: Msg) => cfg().talk === 'photo' && chat.mode === 'talk' && !m.scene;
 /** 명령 안내의 사진 줄: 사진 주고받기면 따로 싣는 <photos> 안내가 맡고, 장면처럼이면 예전 셀카 줄. 통화 · 음성 메시지에는 없다 */
 export const photoLine = (chat: Chat) => inCall(chat) ? '' : photoTalk(chat) ? '' : TALK_SELFIE_LINE;

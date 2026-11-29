@@ -6,7 +6,8 @@ import { X } from '../lib/hooks';
 import { talkPhotos } from '../lib/engine';
 import { photoHook } from '../chat/actions';
 import { decorators } from '../scenebook/decorate';
-import { historyText, noScene, photoLine, promptPieces, takeCommand } from '../photos/store';
+import { cfg, historyText, noScene, photoLine, photoTalk, promptPieces, takeCommand } from '../photos/store';
+import { Illust } from '../lib/illust';
 import { decorateSent } from '../photos/chat';
 import { hideCommands } from '../photos/cmd';
 
@@ -19,6 +20,7 @@ function setup() {
   X.filters.push({ owner: OWNER, fn: (text, info) => info?.role === 'user' ? text : hideCommands(String(text)) });   // 받는 중에 사진 명령이 비치지 않게 (화면만)
   talkPhotos.line = photoLine; talkPhotos.history = historyText;
   photoHook.take = takeCommand; photoHook.noScene = noScene;
+  Illust.planOff = chat => cfg().talk === 'photo' && photoTalk(chat as Parameters<typeof photoTalk>[0]);   // 사진만: 답변에 장면 삽화 지시를 넣지 않는다 (답변 토큰을 아낀다)
   if (!decorators.includes(decorateSent)) decorators.push(decorateSent);
 }
 export const feature: FeatureDef = { name: OWNER, setup };

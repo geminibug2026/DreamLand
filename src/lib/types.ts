@@ -25,7 +25,7 @@ export interface IllustGenConfig {
 export interface IllustReview { summary?: string; issues?: string[]; created?: number }
 export interface IllustVersion { id: string; seed?: number | null; ts?: number; scene?: IllustScene; config?: IllustGenConfig | null; review?: IllustReview; /** 그릴 때 쓴 그림체 프리셋 이름 */ preset?: string }
 /** 답변에 붙은 삽화 한 자리 (버전 여러 장) */
-export interface IllustSlot { id: string; slotId: string; title?: string; anchor?: string; at?: number; hidden?: boolean; sel: number; versions: IllustVersion[]; /** 웹툰 컷 (액자 없이 이어 보인다) · 그릴 때의 놓는 자리 */ cut?: boolean; place?: string }
+export interface IllustSlot { id: string; slotId: string; title?: string; anchor?: string; at?: number; hidden?: boolean; sel: number; versions: IllustVersion[]; /** 웹툰 컷 (액자 없이 이어 보인다) · 그릴 때의 놓는 자리 */ cut?: boolean; place?: string; /** 대사 자막: 직접 쓴 것 ('' = 자막 없이, 없으면 답변에서 고른다) */ caption?: string }
 export interface IllustPlanRecord { status?: string; raw?: string; error?: string; repairs?: string[]; warnings?: string[]; seen?: boolean; ts?: number }
 /** 메시지에 붙은 삽화 자리 (버전 여러 장). 옛 판의 한 장짜리 { id, title, camera, prompt, characters } 도 같은 자리에 있다 */
 export type IllustItem = IllustSlot & { camera?: string; prompt?: string; negative?: string; characters?: (string | IllustWho)[]; [k: string]: unknown };

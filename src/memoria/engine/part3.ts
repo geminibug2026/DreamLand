@@ -4,11 +4,15 @@ import { S, DB, uid, msgText } from '../../lib/core';
 import { embedTexts, embedKind, embedModel } from '../../lib/embed';
 import type { MemoryApi } from './api';
 import type { StatusBar } from './part1';
-import type { CastCard, Cfg, ChatM, Mem, MemItem, Msg, Summary, SummarySrc, Turn } from '../types';
+import type { CastCard, Cfg, ChatM, Mem, MemItem, Milestone, Msg, Summary, SummarySrc, Turn } from '../types';
+import { mainScript, turnMatches } from './base';
 import { G, NARRATOR, PUBLIC_ONLY, PAST_QUERY_RE, NOW_QUERY_RE, DETAIL_QUERY_RE, str, list, clip, low, cleanStr, visibleProse, sanitizeRecord, ekey, vec, cos, cueText, indexText, vecOf, cleanMultiline, normScope, sameKnowledgeScope, storyFossilWeight, grams, lexical, gramOverlap, calibrate, parseLoose, toDays, ago, dcache, dvec, normLockKind, normVisibility, overrides, pendingEmbeds, queryEmbedCache, preps, overlap, canonSlot, VOLATILE, STANDING_KINDS, SETTLED_AT_SUMMARY, recallRuns, mergeTraits } from './base';
 import * as MP from '../prompts';
 import { chunkTurnsOf } from './base';
-import { THREAD_KINDS, SECRET_KINDS, withDeadline, hasPhrase, splitClosedLine, isEndedValue, ungroundedFigures, recallCooldown, rareQueryWords, rareStrong, strayHidden, pickTranscript, transcriptTerms } from '../craft';
+import { THREAD_KINDS, SECRET_KINDS, withDeadline, hasPhrase, splitClosedLine, isEndedValue, ungroundedFigures, recallCooldown, rareQueryWords, rareStrong, strayHidden, pickTranscript, transcriptTerms, wordsOf, contentWords, isNoSpaceCjk, looseStem, toSimp, adnominalStems, conceptTags, cjkStop, verbStems, enStems, jaStems } from '../craft';
+import { lexStats, queryVecOf, bareNamesInText, nameIn, cardNamedIn, toCharGrams, stemSet, lexScore, tokenSim, hintForms, syncSimpMode, chatSense, cueNameList, summaryScriptWithoutNames, assignTurnCues, lockCues, badKoCue, dropLexStats, ONE_CHAR_SKIP, CJK_ONE_CHAR_SKIP, ASK_FILLER, HINT_FILLER, type BgLine, type LexQuery, type CueCtx, ARC_ANCHOR, keyFactsBlock, newCallsIn, peopleLost } from './lexicon';
+import { storyOnly as storyOnlyText } from '../guards';
+import { titleTargets } from '../stage';
 import type { TranscriptHit } from '../craft';
 import { prose, clipStr } from './base';
 import { t as tr } from '../../i18n';
@@ -88,7 +92,7 @@ interface CuratorMerge { keep?: unknown; absorb?: unknown; summary?: unknown }
 interface CuratorReweight { id?: unknown; importance?: unknown }
 interface CuratorPlan { merge?: unknown; drop?: unknown; reweight?: unknown }
 /** 회상 후보 (v = 요약 축 내장 벡터) */
-interface Cand { m: MemItem; score: number; v: ReturnType<typeof vec> }
+interface Cand { m: MemItem; score: number; v: ReturnType<typeof vec>; /** 물음에 내용이 있는데 이름만 겹쳤다 · 내용이 맞았다 · 맞은 인물 열쇠 */ nameOnlyRisk?: boolean; topicHit?: boolean; whoKeys?: string[] }
 /** 회상이 읽는 한 줄 — 대화 메시지이거나 조립된 기록 */
 type Line = Msg | HistoryMsg;
 
@@ -109,7 +113,8 @@ export interface Part3 {
   summarize(chat: Chat, mem: Mem, opts?: SummarizeOpts): Promise<number>;
   rebuildAllSummaries(chat: Chat, mem: Mem, opts?: RebuildOpts): Promise<number | null>;
   rebuildSummaries(chat: Chat, mem: Mem, opts?: RebuildOpts): Promise<number | null>;
-  arcText(chat: Chat, parts: SummarySrc[], signal?: AbortSignal, opts?: { extra?: string; max?: number }): Promise<string>;
+  /** mem: 사람이 빠졌는지 볼 인물 카드 · points: 접는 구간의 큰 전환점(빠지면 한 번 더) · anchor: 지금의 옛 이야기 (거기 있던 사람도 지킨다) */
+  arcText(chat: Chat, parts: SummarySrc[], signal?: AbortSignal, opts?: { extra?: string; max?: number; mem?: Mem | null; points?: Milestone[]; anchor?: string }): Promise<string>;
   /** keepOnFail: 합치지 못했으면(실패 · 검수에 걸림) 묶음을 그대로 두고 false 를 돌려준다 (기본은 묶음의 앞머리를 이어 붙여서라도 연대기를 만든다) */
   pushArcFromChunks(chat: Chat, mem: Mem, merging: Summary[], signal?: AbortSignal, keepOnFail?: boolean): Promise<boolean>;
   pushArc(chat: Chat, mem: Mem, merging: Summary[], signal?: AbortSignal): Promise<boolean>;
@@ -146,10 +151,14 @@ export interface Part3 {
   authorizedEntities(chat: Chat, mem: Mem): Set<string>;
   authorized(chat: Chat, mem: Mem): Set<string>;
   knowsMemory(m: MemItem, auth: Set<string>): boolean;
-  findAssociations(mem: Mem, memories: MemItem[], seeds: RecallSeed[], opts?: { limit?: number }): AssocLink[];
+  findAssociations(mem: Mem, memories: MemItem[], seeds: RecallSeed[], opts?: { limit?: number; canonicalName?: (n: string) => string }): AssocLink[];
   associations(mem: Mem, rows: MemItem[], seeds: RecallSeed[], limit?: number): AssocLink[];
   recallInputs(mem: Mem, history: HistoryMsg[] | null | undefined, opt?: RecallOpts): RecallInputs;
   recallEx(chat: Chat, mem: Mem, history?: HistoryMsg[] | null, opt?: RecallOpts): RecallResult;
+  /** 단서를 고를 때 함께 넘기는 것 — 인물 카드 · 두 주인공 이름 · 최근 대화 */
+  cueCtx(chat: Chat, mem: Mem, msgs: Msg[]): CueCtx;
+  /** 채팅 말 단서 채우기 (모델 호출 없음, 채팅마다 한 번). 반환: 손댄 기억 · 서약 수 */
+  backfillCues(chat: Chat, mem: Mem, msgs: Msg[]): number;
   retrieveMemories(chat: Chat, mem: Mem, history?: HistoryMsg[] | null, opt?: RecallOpts): RecallResult;
   recall(mem: Mem, history?: HistoryMsg[] | null): MemItem[];
   pickRecalledChapter(mem: Mem, query: string | null | undefined, sceneText?: string | null, shown?: Set<string> | null): Summary | null;
@@ -223,7 +232,7 @@ export const part3: Part3 & ThisType<MemoryApi> = {
     let text = '', unverified: string[] = [];
     try {
       const refBlock = await this.buildReferenceBlock(chat, { lean: true });   // 카드 본문은 다시 보내지 않는다 — 이름만
-      const userPrompt = [refBlock, this.previousSummariesForContext(mem), threadBlock, staleBlock, `Turn digests to weave:\n${parts.join('\n')}`].filter(Boolean).join('\n');
+      const userPrompt = [refBlock, this.previousSummariesForContext(mem), threadBlock, staleBlock, keyFactsBlock(mem, from, to, parts.join(' ')), `Turn digests to weave:\n${parts.join('\n')}`].filter(Boolean).join('\n');
       const sysPrompt = `${this.promptText('chunk')}${threadDirective}${staleDirective}\n\n${this.languageDirective()}`;
       let reply = splitClosedLine(await this.call(chat, sysPrompt, userPrompt, 4000, signal, 'summary'));
       text = cleanMultiline(sanitizeRecord(reply.text), 2000);
@@ -233,17 +242,22 @@ export const part3: Part3 & ThisType<MemoryApi> = {
       // 요약 언어를 도중에 바꿨으면 턴 기록과 요약의 말이 달라 글자로 견줄 수 없다 — 전체가 어느 정도 겹칠 때만 본다
       const missedIn = (rec: string) => (overlap(parts.join(' '), rec) >= 0.3 ? pivotal.filter(x => overlap(x.t.digest, rec) < 0.2) : []);
       let loose = text ? ungroundedFigures(text, userPrompt) : [], missed = text ? missedIn(text) : [];
-      if (loose.length || missed.length) {
+      // 이 구간에서 새로 정해진 부르는 말이 요약에 한 번도 안 나오면 빠뜨린 것이다 (두 글자 이상인 말만 — 요약 언어가 다르면 견줄 수 없다)
+      const newCalls = newCallsIn(mem.bonds, from, to), comparable = (rec: string) => overlap(parts.join(' '), rec) >= 0.3;
+      const callsMissedIn = (rec: string) => (comparable(rec) ? newCalls.filter(c => !low(rec).includes(low(c.term))) : []);
+      let callsMissed = text ? callsMissedIn(text) : [];
+      if (loose.length || missed.length || callsMissed.length) {
         const notes = [
           loose.length ? `it contained figures that appear nowhere in the material above (${loose.slice(0, 12).join(', ')}) — every number, date and amount must be copied from the material, and where the material gives no figure, write none` : '',
           missed.length ? `it left out pivotal turns marked ★ — each must have its own bullet: ${missed.slice(0, 4).map(x => `"${cleanStr(x.t.digest, 160)}"`).join(' / ')}` : '',
+          callsMissed.length ? `it left out how people now address each other — keep it in SHIFTS: ${callsMissed.map(c => `${c.from} now calls ${c.to} "${c.term}"`).join(' / ')}` : '',
         ].filter(Boolean).join('; and ');
         try {
           const again = splitClosedLine(await this.call(chat, sysPrompt, `${userPrompt}\n\n(Your previous record had problems: ${notes}. Write the record again in the same structure.)`, 4000, signal, 'summary'));
           const retext = cleanMultiline(sanitizeRecord(again.text), 2000);
-          if (retext) { const reloose = ungroundedFigures(retext, userPrompt), remissed = missedIn(retext); if (reloose.length + remissed.length < loose.length + missed.length) { reply = again; text = retext; loose = reloose; missed = remissed; } }
+          if (retext) { const reloose = ungroundedFigures(retext, userPrompt), remissed = missedIn(retext), recalls = callsMissedIn(retext); if (reloose.length + remissed.length + recalls.length < loose.length + missed.length + callsMissed.length) { reply = again; text = retext; loose = reloose; missed = remissed; callsMissed = recalls; } }
         } catch (e: any) { if (e?.name === 'AbortError' || signal?.aborted) throw e; console.debug('[장기기억] 요약 다시 쓰기 실패 — 처음 것을 남깁니다', e); }   // 다시 쓰기가 실패해도 처음 요약은 쓸 수 있다 (표시만 남긴다)
-        const left = [loose.length ? tr('memoria.engine.audit.figures', { list: loose.slice(0, 6).join(', ') }) : '', missed.length ? tr('memoria.engine.audit.missed', { n: missed.length }) : ''].filter(Boolean).join(' · ');
+        const left = [loose.length ? tr('memoria.engine.audit.figures', { list: loose.slice(0, 6).join(', ') }) : '', missed.length ? tr('memoria.engine.audit.missed', { n: missed.length }) : '', callsMissed.length ? tr('memoria.engine.audit.callsMissed', { n: callsMissed.length }) : ''].filter(Boolean).join(' · ');
         this.logActivity(left ? 'error' : 'summary', left ? tr('memoria.engine.log.auditLeft', { from: from + 1, to: to + 1, left }) : tr('memoria.engine.log.auditFixed', { from: from + 1, to: to + 1 }));
       }
       unverified = [...loose, ...missed.map(x => `★t${x.n}`)].slice(0, 12);
@@ -319,16 +333,33 @@ export const part3: Part3 & ThisType<MemoryApi> = {
   },
   rebuildSummaries(chat, mem, opts) { return this.rebuildAllSummaries(chat, mem, opts); },
   /** 여러 요약(묶음 · 연대기)을 하나의 연대기 글로 줄인다. extra: 프롬프트에 덧붙일 지시. 실패하면 '' */
-  async arcText(chat, parts, signal, { extra = '', max = 2400 } = {}) {
+  async arcText(chat, parts, signal, { extra = '', max = 2400, mem = null, points = [], anchor = '' } = {}) {
     try {
-      const sys = `${this.promptText('arc')}${extra}\n\n${this.languageDirective()}`, user = parts.map(c => `[t${c.from + 1}–t${c.to + 1}]\n${c.text}`).join('\n\n'), span = { from: (parts[0]?.from ?? 0) + 1, to: (parts[parts.length - 1]?.to ?? 0) + 1 };
+      // 사람 사이의 처음과 부르는 말은 끝까지 남긴다 (ARC_ANCHOR)
+      const sys = `${this.promptText('arc')}${extra}${ARC_ANCHOR}\n\n${this.languageDirective()}`, user = parts.map(c => `[t${c.from + 1}–t${c.to + 1}]\n${c.text}`).join('\n\n'), span = { from: (parts[0]?.from ?? 0) + 1, to: (parts[parts.length - 1]?.to ?? 0) + 1 };
       const ask = async (note = '') => cleanMultiline(sanitizeRecord(await this.call(chat, sys, user + note, 4000, signal, 'summary')), max);
       const text = await ask();
       if (this.refusedReply(text)) { this.logActivity('error', tr('memoria.engine.log.refused', span)); return ''; }   // 거절 · 사과문은 연대기로 받지 않는다 (부른 쪽이 묶음을 이어 붙이거나 그대로 둔다)
       // 합치기 검수 (모델을 따로 부르지 않는다): 넣은 것에 비해 너무 짧거나 가장 앞 기록의 내용이 사라졌으면 무엇이 빠졌는지 짚어 한 번 다시 쓰게 하고, 그래도 그러면 합치지 않는다 — 부른 쪽이 옛 글을 그대로 둔다
-      const src = parts.map(p => p.text), loss = mergeLoss(src, text, max); if (!loss) return text;
-      let again = ''; try { again = await ask(`\n\n(Your previous record ${loss === 'short' ? 'was far too short for this much material' : 'dropped the earliest records — the beginning of the story is missing'}. Write it again in the same structure, covering every record above from the first to the last.)`); } catch (e: any) { if (e?.name === 'AbortError' || signal?.aborted) throw e; }
-      if (again && !this.refusedReply(again) && !mergeLoss(src, again, max)) { this.logActivity('summary', tr('memoria.engine.log.mergeFixed', span)); return again; }
+      // 사람이 빠졌는가 — 여러 기록에 나왔거나 옛 이야기에 있던 인물이 새 글에서 사라졌으면, 접는 구간의 큰 전환점이 사라졌으면 한 번 더 쓰게 한다 (문제없으면 호출은 늘지 않는다)
+      const src = parts.map(p => p.text), loss = mergeLoss(src, text, max), lost = (t: string) => peopleLost(mem, src, t, anchor);
+      // 남았는가: 짧은 제목("고백")은 활용형("고백했다")으로 들어 있어도 남은 것이다. 전환점 기록과 새 글의 글자가 다르면(요약 언어를 바꿨다) 견줄 수 없으니 묻지 않는다
+      const pointKept = (e: Milestone, t: string) => { const title = low(e.title).trim(); if ([...title].length >= 2 && low(t).includes(title)) return true; return overlap(`${e.title} ${e.summary || ''}`, t) >= 0.2 || overlap(e.title, t) >= 0.34; };
+      const pointsLost = (t: string) => points.filter(e => mainScript(`${e.title} ${e.summary || ''}`) === mainScript(t) && !pointKept(e, t));
+      const worse = (t: string) => lost(t).length + pointsLost(t).length;
+      const gone = lost(text), missedPoints = pointsLost(text);
+      if (!loss && !gone.length && !missedPoints.length) return text;
+      const notes = [loss ? `Your previous record ${loss === 'short' ? 'was far too short for this much material' : 'dropped the earliest records — the beginning of the story is missing'}. Write it again in the same structure, covering every record above from the first to the last.` : 'Write it again in the same structure.',
+        gone.length ? `Your previous draft lost these people entirely: ${gone.join(', ')}. Keep who each of them is to the others.` : '',
+        missedPoints.length ? `It also lost these turning points — each needs its own PLOT bullet: ${missedPoints.map(e => `"${cleanStr(e.title, 80)}"`).join(' / ')}.` : ''].filter(Boolean).join(' ');
+      let again = ''; try { again = await ask(`\n\n(${notes})`); } catch (e: any) { if (e?.name === 'AbortError' || signal?.aborted) throw e; }
+      const usable = !!again && !this.refusedReply(again) && !mergeLoss(src, again, max);
+      if (!loss) {   // 합친 글 자체는 쓸 만하다 — 다시 쓴 글이 덜 잃었을 때만 바꾼다 (합치기는 막지 않는다)
+        if (usable && worse(again) < gone.length + missedPoints.length) { this.logActivity('summary', tr('memoria.engine.log.mergePeople', span)); return again; }
+        return text;
+      }
+      const strict = points.length > 0 || !!anchor;   // 옛 이야기 접기는 사람 · 전환점을 더 잃은 글을 받지 않는다
+      if (usable && (!strict || worse(again) <= gone.length + missedPoints.length)) { this.logActivity('summary', tr('memoria.engine.log.mergeFixed', span)); return again; }
       this.logActivity('error', tr('memoria.engine.log.mergeKept', span)); return '';
     }
     catch (e: any) { if (e?.name === 'AbortError' || signal?.aborted) throw e; console.debug('[장기기억] 연대기 병합 실패', e); return ''; }
@@ -336,7 +367,7 @@ export const part3: Part3 & ThisType<MemoryApi> = {
   /** 묶음 여러 개를 하나의 연대기로 줄여 밀어 넣는다. 병합 전 묶음 경계(src)를 남겨 둔다 — 나중에 삭제로 연대기 일부만 걸리면 안 걸린 묶음을 되살릴 수 있게 */
   async pushArcFromChunks(chat, mem, merging, signal, keepOnFail = false) {
     if (!merging.length) return false;
-    let text = await this.arcText(chat, merging, signal); if (!text && keepOnFail) return false;
+    let text = await this.arcText(chat, merging, signal, { mem }); if (!text && keepOnFail) return false;
     if (!text) text = merging.map(c => cleanMultiline(c.text, Math.max(200, Math.floor(2400 / merging.length) - 1))).join('\n');   // 합치지 못했는데 꼭 줄여야 할 때: 묶음마다 앞머리를 고르게 남긴다 (통째로 이어 붙여 자르면 뒤쪽 묶음이 사라진다 — 원래 글은 src 에 남는다)
     mem.arcs.push({ id: 'a' + uid(), from: merging[0].from, to: merging[merging.length - 1].to, text, src: merging.map(c => ({ from: c.from, to: c.to, text: c.text })) });
     return true;
@@ -370,7 +401,7 @@ export const part3: Part3 & ThisType<MemoryApi> = {
   regroup(chat, mem, signal) { return this.regroupChunksIntoArcs(chat, mem, signal); },
   /** 연대기 여러 개를 하나로 다시 줄인다 (src 는 이어 붙여 보존) */
   async mergeArcsIntoOne(chat, mem, arcs, signal): Promise<Keep<typeof mem, Summary | null>> {
-    const text = await this.arcText(chat, arcs, signal); if (!text) return null;   // 합치지 못했으면(실패 · 검수에 걸림) 옛 연대기를 그대로 둔다 — 이어 붙여 자르면 뒤쪽 이야기를 잃는다
+    const text = await this.arcText(chat, arcs, signal, { mem }); if (!text) return null;   // 합치지 못했으면(실패 · 검수에 걸림) 옛 연대기를 그대로 둔다 — 이어 붙여 자르면 뒤쪽 이야기를 잃는다
     return { id: 'a' + uid(), from: arcs[0].from, to: arcs[arcs.length - 1].to, text, src: arcs.flatMap(a => Array.isArray(a.src) && a.src.length ? a.src : [{ from: a.from, to: a.to, text: a.text }]) };
   },
   /**
@@ -408,7 +439,10 @@ export const part3: Part3 & ThisType<MemoryApi> = {
     if (mem.foldHold != null && mem.turns.length >= mem.foldHold && mem.turns.length - mem.foldHold < 10) return false;   // 접은 글이 검수에 걸려 미뤄 둔 접기 — 턴이 열 개 더 쌓인 뒤에 다시 해 본다
     const folding = local.slice(0, Math.max(3, local.length - keep + 2));
     const directive = '\n\nThese are the OLDEST records of a long story, being folded into its single standing "story so far". Up to 10 PLOT bullets. Spend them on what the whole story still stands on: how the characters met and what they became to each other, the turning points, lasting promises, secrets and who holds them, deaths, and anything still unresolved. Let routine scenes go.';
-    const text = await this.arcText(chat, folding, signal, { extra: directive, max: 2800 });
+    // 접는 구간의 큰 전환점(고정했거나 major) — 접을수록 사람 이름은 남아도 "처음 만난 날 · 고백 · 배신"이 닳아 없어졌다. 지금의 옛 이야기에 있던 사람도 지킨다
+    const span0 = folding[0].from, span1 = folding[folding.length - 1].to;
+    const points = (mem.milestones || []).filter(e => !e.disabled && (e.pinned || e.grade === 'major') && (e.turn ?? -1) >= span0 && (e.turn ?? -1) <= span1).sort((a, b) => (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0)).slice(0, 4);
+    const text = await this.arcText(chat, folding, signal, { extra: directive, max: 2800, mem, points, anchor: folding.find(a => a.saga)?.text || '' });
     if (!text || (this.get(mem.id) || mem) !== mem) { if (!text) mem.foldHold = mem.turns.length; return false; }
     delete mem.foldHold;
     await this.checkpoint(mem, '옛 이야기 접기 전').catch(() => { });   // 접기 전 줄거리는 복구 지점으로 남는다 (도구 탭에서 되돌릴 수 있다)
@@ -680,9 +714,9 @@ export const part3: Part3 & ThisType<MemoryApi> = {
   /** 이 시점(auth)이 비공개 기억을 아는가 — 소유자이거나, 아는 사람 목록에 있거나 */
   knowsMemory(m, auth) { if (m.owner && auth.has(low(m.owner))) return true; return (m.knowers || []).some(k => auth.has(low(k))); },
   /** 드문 공통 단서로 이어진 기억을 더 찾는다. 직접적이고 흔치 않은 증거만 잇고, 등급 · 소유자 경계는 넘지 않으며, 연상을 다시 연상으로 잇지 않는다 */
-  findAssociations(mem, memories, seeds, { limit = 2 } = {}) {
+  findAssociations(mem, memories, seeds, { limit = 2, canonicalName: keyOf } = {}) {
     const generic = new Set(['manual', 'carried', 'episode_raw', 'event', 'relationship', 'fact', 'secret', '사건', '관계', '기억']);
-    const knowledgeKey: (m: MemItem) => string = m => JSON.stringify([m.visibility || 'public', normScope(m.owner)]), canonicalName: (n: string) => string = n => ekey(this.canonName(mem, n));
+    const knowledgeKey: (m: MemItem) => string = m => JSON.stringify([m.visibility || 'public', normScope(m.owner)]), canonicalName: (n: string) => string = keyOf || (n => ekey(this.canonName(mem, n)));
     const rows = memories.filter(m => !m.disabled), cues = new Map<string, Set<string>>(rows.map(m => [m.id, new Set<string>([...(m.tags || []), ...(m.hints || [])].map(normScope).filter(s => s.length >= 2 && !generic.has(s)))]));
     const scopes = new Map<string, { size: number; frequency: Map<string, number> }>();
     for (const m of rows) { const k = knowledgeKey(m); if (!scopes.has(k)) scopes.set(k, { size: 0, frequency: new Map() }); const sc = scopes.get(k)!; sc.size++; for (const t of cues.get(m.id)!) sc.frequency.set(t, (sc.frequency.get(t) || 0) + 1); }
@@ -738,11 +772,15 @@ export const part3: Part3 & ThisType<MemoryApi> = {
    * 이름을 뺀 낱말 가운데 둘 이상이 입력에 있어야 한다. 조사 · 어미가 붙는 말은 끝 글자를 떼고 견준다
    */
   raisedDirectly(m, queryLower, names = []) {
-    const own = (m.entities || []).map(e => low(e)), isName = (t: string) => [...names, ...own].some(n => n.includes(t) || t.includes(n)); let hits = 0;
-    for (const t of new Set(low(m.summary).match(/[\p{L}\p{N}]{2,}/gu) || [])) {
-      const latin = /^[a-z0-9]+$/.test(t); if ((latin && t.length < 4) || isName(t)) continue;
+    // 낱말은 간체로 쪼개졌다 — 물음(queryLower)도 같은 글자로 받는다. 이름 목록은 물음에 실제로 나온 낱말이 있을 때만 만든다 (기억마다 · 낱말마다 이름 전부를 견주던 것)
+    let pool: string[] | null = null, hits = 0;
+    for (const t of new Set(wordsOf(m.summary).filter(w => [...w].length >= 2 && !cjkStop(w)))) {
+      const latin = /^[a-z0-9]+$/.test(t); if (latin && t.length < 4) continue;
       const stem = !latin && t.length >= 3 ? t.slice(0, t.length - 1) : t;
-      if (queryLower.includes(stem) && ++hits >= 2) return true;
+      if (!queryLower.includes(stem)) continue;
+      pool ??= [...names, ...(m.entities || []).map(e => low(e))];
+      if (pool.some(n => n.includes(t) || t.includes(n))) continue;
+      if (++hits >= 2) return true;
     }
     return false;
   },
@@ -754,20 +792,53 @@ export const part3: Part3 & ThisType<MemoryApi> = {
   recallEx(chat, mem, history, opt = {}) {
     const cfg = this.cfg(), T = mem.turns.length, inp = opt.inputs || this.recallInputs(mem, history, opt), query = String(inp.query || '');
     const out: RecallResult = { selected: [], pinned: [], triggered: [], hidden: 0, trace: new Map(), query, inputs: inp };
+    // 회상의 배경 — 대화 원문 (최신부터, 막간은 뺀다). 번체 맞추기 판정 · 낱말 축의 드문 정도를 여기서 잰다
+    const byMsgs = Array.isArray(opt.msgs), lines: (Msg | HistoryMsg)[] = byMsgs ? opt.msgs! : (history || []);
+    const bg: BgLine[] = [];
+    for (let i = lines.length - 1; i >= 0 && bg.length < 400; i--) {
+      const m = lines[i]; if (!m || m.role === 'system' || (byMsgs && this.isSideMessage(m as Msg))) continue;
+      const raw = byMsgs ? msgText(m as Msg) : String(m.content || ''); bg.push({ obj: m, raw, text: () => visibleProse(raw) });
+    }
+    syncSimpMode(mem, bg.filter(x => x.raw).slice(0, 12).map(x => x.text()));   // 판정이 바뀌면 다음 저장에 함께 실린다
+    if ((mem.cuesRev || 0) < 4 && byMsgs) this.backfillCues(chat, mem, opt.msgs!);   // 읽는 길이라 다음 저장에 함께 싣는다
     const active = mem.memories.filter(m => !m.disabled); if (!active.length) return out;
     const tune = cfg.recallTune !== false;   // 짧은 입력 · 질문 종류 · 흔한 결 거르기
     // 볼 수 있는 기억만 후보: 비공개 기억은 소유자, 또는 "아는 사람"으로 적힌 인물의 시점에서만
     const auth = this.authorizedEntities(chat, mem), cands: Cand[] = [], eligible: MemItem[] = [];
     const aux = inp.aux.slice(0, cfg.multiQueryRecent), sceneText = String(inp.scene || '');
-    const qv = vec(query), auxV = aux.map(vec), sv = sceneText.trim() ? vec(sceneText.slice(0, 2400)) : null;   // 장면 연속 보정: 입력이 짧아도 직전 답변이 담은 장면으로 회상을 이어간다
-    const qT = new Set(low(query).match(/[\p{L}\p{N}]+/gu) || []), qG = grams(query), ql = low(query);
+    let me = ''; try { me = chat ? S.persona(chat)?.name || '' : ''; } catch { /* 페르소나를 못 읽어도 회상은 한다 */ }
+    const leads = [me, ...(chat?.charIds || []).map(id => S.get('chars', id)?.name || '')].filter(Boolean);
+    const ql = low(query);
+    // 다른 이름 · 호칭으로 불린 사람 — "선배가 그때 뭐라 했지?"의 "선배", 별명이나 옛 이름으로 부른 사람도 그 사람의 기억과 맞게 한다 (기억의 인물 칸은 카드 이름으로 적혀 있다)
+    const calledKeys = new Set<string>();
+    if (tune && ql.trim()) {
+      for (const c of mem.cast) if (!c.disabled && (c.aka || []).some(n => n && ([...String(n)].length >= 2 ? ql.includes(low(n)) : /^[가-힣]$/.test(n) && nameIn(ql, String(n))))) calledKeys.add(ekey(c.name));
+      const calls = (mem.bonds || []).filter(b => !b.disabled && this.bondNow(b)?.calls).map(b => { const card = mem.cast.find(c => ekey(c.name) === ekey(this.canonName(mem, b.to))); return { to: card?.name || b.to, calls: String(this.bondNow(b)!.calls), forms: card?.aka || [] }; });
+      for (const hit of calls.length ? titleTargets(ql, calls) : []) calledKeys.add(ekey(hit.to));
+    }
+    const lexW = lexStats(mem, active, bg, lines.length);
+    // 낱말 축 · 문장 벡터에서는 물음 속 이름에 붙은 조사를 뗀다 — "마르코가 만드는 요리"가 같은 "마르코가"가 든 다른 기억에 조사까지 맞아 이기던 것. 이름 찾기는 원래 물음 그대로 한다
+    const lexQuery = bareNamesInText(query, mem.cast, leads);
+    // 입력으로 만드는 문장 벡터는 그 채팅에서 드문 정도로 무게를 매긴다 (장면 글은 흐름을 잇는 몫이라 그대로 — 늘 나오는 이름 · 말까지 빠지면 이어 받을 때 회상이 비었다)
+    const qv = queryVecOf(lexQuery, lexW), auxV = aux.map(t => queryVecOf(t, lexW)), sv = sceneText.trim() ? vec(sceneText.slice(0, 2400)) : null;
+    const qT = new Set(wordsOf(lexQuery)), qG = toCharGrams(lexQuery);
     const pastQ = PAST_QUERY_RE.test(ql);   // 과거 회상형 질의면 최신성 페널티(화석화)를 걸지 않는다 — 오래된 기억도 동등하게 겨룬다
     // 질문 종류: 지난 일(위) · 자세한 사실(이름 · 수 · 한 말) · 지금 형편 — 저마다 문맥 · 낱말 · 중요도 · 최신성의 비중을 조금씩 옮긴다
     const intent: RecallIntent = !tune || !ql.trim() ? '' : pastQ ? 'history' : DETAIL_QUERY_RE.test(ql) ? 'detail' : NOW_QUERY_RE.test(ql) ? 'current' : '';
-    const W = intent === 'current' ? { c: 0.58, lex: 0.16, imp: 0.10, rec: 0.16 } : intent === 'detail' ? { c: 0.54, lex: 0.28, imp: 0.10, rec: 0.08 } : { c: 0.62, lex: 0.18, imp: 0.12, rec: 0.08 };
-    // 짧은 입력("응", "그래서?", 행동 한 줄): 입력만으로는 낱말이 닿지 않는다 — 직전 장면의 끝을 낱말 축에 함께 넣고, 장면 문맥을 거의 입력만큼 믿는다
-    const bare = ql.replace(/[\s\p{P}\p{S}]+/gu, ''), shortQ = tune && !!sceneText.trim() && (bare.length < 12 || qT.size < 3);
-    const tail = shortQ ? sceneText.slice(-500) : '', tT = shortQ ? new Set(low(tail).match(/[\p{L}\p{N}]+/gu) || []) : null, tG = shortQ ? grams(tail) : null, sW = shortQ ? 0.95 : 0.85;
+    let W = intent === 'current' ? { c: 0.58, lex: 0.16, imp: 0.10, rec: 0.16 } : intent === 'detail' ? { c: 0.54, lex: 0.28, imp: 0.10, rec: 0.08 } : { c: 0.62, lex: 0.18, imp: 0.12, rec: 0.08 };
+    // 짧은 입력("응", "그래서?", 행동 한 줄): 입력만으로는 낱말이 닿지 않는다 — 직전 장면의 끝을 낱말 축에 함께 넣고, 장면 문맥을 거의 입력만큼 믿는다.
+    // 한국어는 여덟아홉 글자면 온전한 물음이다("리아는 어디서 지내?") — 무엇을 묻는 말에 내용 낱말이 있거나 질문 종류가 읽히면 짧은 입력으로 보지 않는다
+    const bare = ql.replace(/[\s\p{P}\p{S}]+/gu, '');
+    const asks = /[?？]|(?:^|[^\p{L}])(?:뭐|뭘|무엇|무슨|왜|어디|언제|누구|누가|얼마|어떻게|어떤|몇)/u.test(ql) || /\b(?:what|why|where|when|who|how|which)\b/.test(ql)
+      || /(?:何|どこ|いつ|誰|だれ|なぜ|なんで|どう|どんな|どの|いくら|どれ|いくつ)/.test(ql) || /(?:什么|哪儿|哪里|哪|谁|为什么|为何|怎么|怎样|多少|几|吗|呢)/.test(ql);
+    // "그래서 뭐야?"처럼 맞장구 말만 있는 물음은 짧은 입력 그대로. 띄어 쓰지 않는 일본어 · 중국어는 내용 낱말 하나에 의문 표지면 온전한 물음이다 ("指輪はどこ？")
+    const askWords = [...contentWords(query)], realAsk = askWords.filter(w => !ASK_FILLER.has(w)), noSpace = isNoSpaceCjk(bare);
+    const pointedAsk = asks && realAsk.length >= 1 && (noSpace || askWords.length >= 2);
+    // 물음이 아닌 짧은 입력: 일본어 · 중국어는 여섯 자 미만("うん · 嗯 · 好的")만, 띄어 쓰는 말은 예전 기준
+    const shortQ = tune && !!sceneText.trim() && !intent && !pointedAsk && (noSpace ? bare.length < 6 : (bare.length < 12 || qT.size < 3));
+    const tail = shortQ ? sceneText.slice(-500) : '', tT = shortQ ? new Set(wordsOf(tail)) : null, tG = shortQ ? toCharGrams(tail) : null;
+    // 직전 장면 문맥의 몫 — 짧은 입력은 장면을 거의 입력만큼 믿고, 제대로 된 질문은 질문 자체가 앞선다 (장면의 흔한 서술어가 질문 점수를 덮지 않게)
+    let sW = shortQ ? 0.95 : intent === 'detail' || intent === 'history' ? 0.4 : 0.6;
     out.intent = intent; out.shortQ = shortQ;
     const ages = cfg.storyClock !== false ? this.storyAges(mem) : null;   // 이야기 속에서 흐른 시간도 노화 축으로 (시간을 자주 건너뛰는 롤플 대응)
     const sceneQuery = sv ? sceneText.slice(0, 2400) : '', rawFloor = Number(cfg.embed.floor), floor = Number.isFinite(rawFloor) ? Math.max(0, Math.min(0.9, rawFloor)) : 0.35;
@@ -778,17 +849,55 @@ export const part3: Part3 & ThisType<MemoryApi> = {
     out.centered = !!C;
     // 장면 인물 사전확률: 지금 장면에 있는 인물(이름 · 다른 이름이 최근 글에 나옴). 한국어 롤플은 대명사 · 호칭 생략이 많아 질의에 이름이 없어도 장면 속 인물과 얽힌 기억이 관련 있을 확률이 높다
     const presence: Keep<typeof model, string> = low(`${query}\n${inp.aux.join('\n')}\n${sceneText}`), present = new Set<string>();
-    for (const c of mem.cast) if (!c.disabled && [c.name, ...(c.aka || [])].some(n => n && String(n).length >= 2 && presence.includes(low(n)))) present.add(low(c.name));
+    for (const c of mem.cast) if (!c.disabled && cardNamedIn(presence, c)) present.add(ekey(c.name));
+    // 이름 맞추기는 이번 회상 안에서 한 번만 — 기억마다 · 씨앗마다 인물 카드 전체를 다시 훑지 않게
+    const keyMemo = new Map<string, string>(), keyOf = (e: unknown) => { const r = String(e); let k = keyMemo.get(r); if (k === undefined) keyMemo.set(r, k = ekey(this.canonName(mem, r))); return k; };
     // 회상 쉬어가기: 앞선 답변들에 연달아 실렸던 기억은 점수를 깎는다. 지금 다시 쓰는 답변(다시 생성 · 스와이프)의 몫은 세지 않는다 — 같은 입력에 다른 장부가 나가지 않게
     const coolHistory = cfg.recallCooldown !== false ? recallRuns.get(mem.id) || [] : [];
     const coolBefore = Array.isArray(opt.msgs) && (opt.type === 'regen' || opt.type === 'swipe') && opt.msgs[opt.msgs.length - 1]?.role === 'assistant' ? opt.msgs.length - 1 : Infinity;
-    let me = ''; try { me = chat ? S.persona(chat)?.name || '' : ''; } catch { /* 페르소나를 못 읽어도 회상은 한다 */ }
-    const knownNames = [me, ...(chat?.charIds || []).map(id => S.get('chars', id)?.name), ...mem.cast.flatMap(c => [c.name, ...(c.aka || [])])].map(n => low(n || '')).filter(n => n.length >= 2);
+    // 쉬어가기가 실제로 걸릴 수 있는 기억 — recallCooldown 과 같은 창(그 앞의 마지막 세 번). 여기 없는 기억은 "직접 가리킴"이 쉬어가기를 바꾸지 못한다
+    const coolIds = new Set(coolHistory.filter(h => (h?.at ?? -1) < coolBefore).slice(-3).flatMap(h => h.ids || []));
+    const knownNames = [...leads, ...mem.cast.flatMap(c => [c.name, ...(c.aka || [])])].map(n => low(n || '')).filter(n => n.length >= 2);
     // 이 대화에서 회상하지 않을 말 — 그 말이 든 기억은 후보에서 뺀다 (지우지 않는다. 고정한 기억은 사용자의 뜻이라 그대로)
     const mute = list<string>(mem.recallMute).map(w => low(w)).filter(w => w.length >= 2);
     const muted = (m: MemItem) => mute.length > 0 && !m.pinned && mute.some(w => low(`${m.summary} ${m.quote || ''} ${(m.hints || []).join(' ')}`).includes(w));
-    // 드문 낱말: 입력의 낱말 가운데 서고 전체에서 몇 기억에만 나오는 것 — 그 기억을 가리키는 강한 단서 (기억이 8개 미만이면 쓰지 않는다)
-    const indexLower = new Map(active.map(m => [m.id, low(indexText(m))])), rareWords = rareQueryWords(query, [...indexLower.values()]);
+    // 드문 낱말: 입력의 낱말 가운데 서고 전체에서 몇 기억에만 나오는 것 — 그 기억을 가리키는 강한 단서 (기억이 8개 미만이면 쓰지 않는다).
+    // 낱말이 간체로 쪼개졌으니 같은 글자로 견준다. 낱말 축이 이미 쪼개 둔 같은 글이면 그 소문자 꼴을 다시 쓴다
+    const indexLower = new Map(active.map(m => { const text = indexText(m), d = lexW.docs.get(m.id); return [m.id, d && d.text === text ? (d.low ??= toSimp(low(text))) : toSimp(low(text))]; }));
+    // 기억 글에서도, 대화 원문에서도 드물어야 한다 — 기억 한 곳에만 적힌 "받은 · 했던"이 직접 가리킨 것으로 잡혀 엉뚱한 기억을 밀어 올렸다.
+    // 이름의 일부일 뿐인 말("리아"가 "아리아" 속에)은 드문 낱말로 치지 않는다 (이름 · 다른 이름 자체는 인물 일치가 맡는다). 원래 꼴과 간체 꼴을 함께
+    const allNames = [...new Set([...leads, ...mem.cast.flatMap(c => [c.name, ...(c.aka || [])])].map(n => low(n || '')).filter(Boolean).flatMap(n => [n, toSimp(n)]))];
+    const isNameBit = (w: string) => { const st = looseStem(w); return allNames.some(n => n.includes(st) || n.includes(w)); };
+    const rareWords = rareQueryWords(query, [...indexLower.values()]).filter(r => (lexW.wordDf.get(r.word) || 0) <= Math.max(2, lexW.n * 0.02) && !isNameBit(r.word));
+    // 낱말 축의 무게: 그 채팅에서 드문 낱말 · 조각일수록 무겁다. "깬 게 뭐였지 · 빌린 거" — 매인 이름씨 앞 꾸밈꼴의 줄기도 물음 낱말로
+    const qStems = stemSet(lexQuery);
+    for (const st of adnominalStems(wordsOf(lexQuery))) qStems.add(st);
+    const qConcepts = [...conceptTags(qStems)];
+    for (const c of qConcepts) qStems.add(c);
+    const qLex: LexQuery = { stems: qStems, grams: qG, raw: qT };
+    // 서고에 드문 개념 묶음이 물음과 같으면 드문 낱말처럼 친다 ("싸웠던" ↔ "다투었다"). 흔한 묶음은 치지 않는다
+    const rareConcepts = qConcepts.map(c => ({ c, df: lexW.wordDf.get(c) || 0 })).filter(x => x.df >= 1 && x.df <= Math.max(2, Math.floor(active.length * 0.04))).map(x => ({ word: x.c, idf: lexW.idf(x.df) }));
+    // 한 글자 이름씨("배 · 검 · 빚" · 한자 "船 · 伞")가 붙어 쓴 겹낱말 끝("돛단배 · 帆船")에 든 기억 — 드물 때만 드문 낱말처럼 친다 (드문 낱말로 이미 센 한 글자는 다시 세지 않는다)
+    const oneCharHits = new Map<string, { word: string; idf: number }[]>(), rareWordSet = new Set(rareWords.map(r => r.word));
+    const oneCharQuery = [...qT].map(looseStem).filter(w => ((/^[가-힣]$/.test(w) && !ONE_CHAR_SKIP.has(w)) || (/^\p{Script=Han}$/u.test(w) && !cjkStop(w) && !CJK_ONE_CHAR_SKIP.has(w))) && !isNameBit(w) && !rareWordSet.has(w));
+    for (const ch of new Set(oneCharQuery)) {
+      const han = /^\p{Script=Han}$/u.test(ch), script = han ? /^\p{Script=Han}+$/u : /^[가-힣]+$/, ids: string[] = [];
+      for (const m of active) { const d = lexW.docs.get(m.id); if (d && (d.words.has(ch) || [...d.raw].some(rw => { const w = han ? rw : looseStem(rw); return w.length >= 2 && w.length <= 4 && w.endsWith(ch) && script.test(w) && !w.endsWith(`${ch}${ch}`); }))) ids.push(m.id); }   // 조사를 뗀 꼴로 겹낱말 끝을 본다
+      if (!ids.length || ids.length > Math.max(2, Math.floor(active.length * 0.04))) continue;
+      const idf = lexW.idf(ids.length);
+      for (const id of ids) oneCharHits.set(id, [...(oneCharHits.get(id) || []), { word: ch, idf }]);
+    }
+    // 드문 낱말 · 드문 개념 묶음 · 한 글자 이름씨 가운데 하나라도 닿으면 무언가를 콕 집은 입력이다 ("카엘이 부르던 노래") — 장면 쪽을 덜 믿는다
+    const pointed = rareWords.length > 0 || rareConcepts.length > 0 || oneCharHits.size > 0;
+    // 물음에 사람 이름 말고 다른 내용이 있는가 — 같은 사람의 기억끼리 동점일 때 내용이 맞은 쪽이 이기게 쓴다
+    const topicWords = [...contentWords(query)].filter(w => !isNameBit(w) && !ASK_FILLER.has(w) && !HINT_FILLER.has(w));
+    const topicForms = topicWords.flatMap(w => [w, looseStem(w), ...verbStems(w), ...enStems(w), ...jaStems(w)]);
+    const hasTopic = topicWords.length > 0 || rareConcepts.length > 0 || oneCharHits.size > 0;
+    if (pointed) sW = Math.min(sW, shortQ ? 0.55 : 0.35);
+    // 의미 임베딩이 없으면 문맥 유사도는 내장 해시 벡터뿐이다 — 아무 상관 없는 기억도 우연히 0.2~0.3을 받는다. 그때는 낱말 축에 무게를 옮긴다 (아무것도 콕 집지 않은 짧은 입력만 장면 문맥을 주 신호로)
+    if (tune && !apiQ && !apiS && (!shortQ || pointed)) W = intent === 'current' ? { c: 0.30, lex: 0.44, imp: 0.10, rec: 0.16 } : intent === 'detail' ? { c: 0.24, lex: 0.56, imp: 0.12, rec: 0.08 } : { c: 0.30, lex: 0.48, imp: 0.12, rec: 0.10 };
+    const tLex: LexQuery | null = tT && tG && !pointed ? { stems: stemSet(tail), grams: tG, raw: tT } : null;
+    const hay = toSimp(ql);   // 직접 가리킴: 낱말은 간체로 쪼개졌다 — 번체로 쓴 물음도 같은 글자로 견준다
     for (const m of active) {
       if (muted(m)) continue;
       if (m.visibility !== 'public' && !this.knowsMemory(m, auth)) { out.hidden++; continue; }
@@ -800,61 +909,92 @@ export const part3: Part3 & ThisType<MemoryApi> = {
       if (sv) c = Math.max(c, cos(sv, v.sum) * sW);
       if (v.cue) { let cc = cos(qv, v.cue); if (sv) cc = Math.max(cc, cos(sv, v.cue) * sW); c = Math.max(c, cc * 0.97); }   // 단서 축: 인용 · 단서는 장면의 말 그대로라 입력과 결이 맞는다
       // 임베딩이 양쪽에 다 있으면 의미 유사도를 보정 스케일로 — 요약 축과 단서 축 모두에 질의 · 보조 질의 · 장면을 각각 잰다 (감쇠는 내장 축과 같은 계수)
-      let sem = 0, gate = 1;
+      // apiTopic: 물음 자체와 의미로 맞은 정도 — 낱말이 바꿔 말해졌어도 내용이 맞은 기억을 "이름만 겹침"으로 깎지 않게
+      let sem = 0, gate = 1, apiTopic = 0;
       if ((apiQ || apiS) && m.av instanceof Float32Array && this.vecOk(m.avm)) {
-        sem = apiQ ? calibrate(cos(apiQ, m.av), floor) : 0;
+        sem = apiQ ? calibrate(cos(apiQ, m.av), floor) : 0; apiTopic = sem;
         for (const aq of apiAux) if (aq) sem = Math.max(sem, calibrate(cos(aq, m.av), floor) * 0.92);
         if (apiS) sem = Math.max(sem, calibrate(cos(apiS, m.av), floor) * sW);
-        if (m.acv instanceof Float32Array) { if (apiQ) sem = Math.max(sem, calibrate(cos(apiQ, m.acv), floor) * 0.97); if (apiS) sem = Math.max(sem, calibrate(cos(apiS, m.acv), floor) * sW * 0.97); }
-        if (C && sem > 0) { const cc = [cQ && centeredCos(C, cQ.q, cQ.qm, cQ.qq, m), cS && centeredCos(C, cS.q, cS.qm, cS.qq, m)].filter((x): x is number => typeof x === 'number'); gate = cc.length ? genericGate(Math.max(...cc)) : 1; sem *= gate; }
+        if (m.acv instanceof Float32Array) { if (apiQ) { const qc = calibrate(cos(apiQ, m.acv), floor) * 0.97; sem = Math.max(sem, qc); apiTopic = Math.max(apiTopic, qc); } if (apiS) sem = Math.max(sem, calibrate(cos(apiS, m.acv), floor) * sW * 0.97); }
+        if (C && sem > 0) { const cc = [cQ && centeredCos(C, cQ.q, cQ.qm, cQ.qq, m), cS && centeredCos(C, cS.q, cS.qm, cS.qq, m)].filter((x): x is number => typeof x === 'number'); gate = cc.length ? genericGate(Math.max(...cc)) : 1; sem *= gate; apiTopic *= gate; }
         c = Math.max(c, sem);
       }
-      // 어휘 축: 단어 일치와 글자 조각 일치 중 더 강하게 닿는 쪽 — 한국어는 조사 · 어미 변형 때문에 단어 축만으로는 절반이 샌다
-      const idx = indexText(m), lex = Math.max(lexical(qT, idx), gramOverlap(qG, idx) * 0.9, tT && tG ? Math.max(lexical(tT, idx), gramOverlap(tG, idx) * 0.9) * 0.8 : 0);
-      const hitEnts = (m.entities || []).filter(e => e && ql.includes(low(e))), entityHit = hitEnts.length > 0;
-      const hintHit = (m.hints || []).some(h => { const hl = low(h); return hl.length >= 2 && ql.includes(hl) && !hitEnts.some(e => low(e).includes(hl)); });   // 이미 맞은 인물 이름에 통째로 든 단서는 같은 일치의 중복이다
-      const presenceHit = !entityHit && present.size > 0 && (m.entities || []).some(e => present.has(low(e)));
-      // 드문 낱말이 닿았는가 — 흔한 낱말이 겹치는 것(문맥 유사도의 잡음)보다 확실히 앞서도록 (그 낱말을 가진 기억은 몇 개뿐이다)
-      const idxLower = indexLower.get(m.id) || '', rareHits = rareWords.filter(r => idxLower.includes(r.word)), rare = rareStrong(rareHits);
-      const rareBoost = Math.min(0.2, rareHits.reduce((a, r) => a + 0.03 * r.idf, 0)) + (rare ? 0.06 : 0);
+      // 어휘 축: 맞은 낱말 · 글자 조각을 그 채팅에서 드문 정도로 무게 매겨 견준다 (흔한 말만 겹치면 예전 셈의 절반까지)
+      const lex = lexScore(lexW, m.id, qLex, tLex);
+      const hitEnts = (m.entities || []).filter(e => e && (ql.includes(low(e)) || (calledKeys.size > 0 && calledKeys.has(keyOf(e))))), entityHit = hitEnts.length > 0;
+      // 단서는 글자 그대로 들어 있거나, 줄기로 맞으면 맞은 것으로 친다 — 한 낱말 단서는 줄기 하나, 여러 낱말 단서는 서로 다른 낱말 둘 이상(그중 내용 낱말 하나). 이미 맞은 인물 이름에 통째로 든 단서는 중복이다
+      const hintHit = (m.hints || []).some(h => {
+        const hl = low(h).trim(); if (hl.length < 2 || hitEnts.some(e => low(e).includes(hl))) return false;
+        if (ql.includes(hl)) return true;
+        const forms = hintForms(hl);
+        if (forms.length === 1) return forms[0].some(t => !HINT_FILLER.has(t) && qStems.has(t));
+        let hitWords = 0, content = false;
+        for (const wf of forms) { const f = wf.filter(t => qStems.has(t)); if (!f.length) continue; hitWords++; if (f.some(t => !HINT_FILLER.has(t))) content = true; }
+        return hitWords >= 2 && content;
+      });
+      const presenceHit = !entityHit && present.size > 0 && (m.entities || []).some(e => present.has(keyOf(e)));
+      // 드문 낱말이 닿았는가 — 흔한 낱말이 겹치는 것(문맥 유사도의 잡음)보다 확실히 앞서도록 (그 낱말을 가진 기억은 몇 개뿐이다). 조사만 다른 꼴도 맞힌다
+      const idxLower = indexLower.get(m.id) || '', rareHits = rareWords.filter(r => { if (idxLower.includes(r.word)) return true; const st = looseStem(r.word); return st.length >= 2 && st !== r.word && idxLower.includes(st); }), rare = rareStrong(rareHits);
+      // 같은 개념 묶음 · 한 글자 이름씨 — 낱말은 달라도 같은 일을 말한다. 드문 낱말보다 조금 약하게, "직접 가리킴"으로는 치지 않는다
+      const docWords = lexW.docs.get(m.id)?.words, oneHits = oneCharHits.get(m.id) || [];
+      const conceptHits = [...(docWords ? rareConcepts.filter(r => docWords.has(r.word)) : []), ...oneHits];
+      const rareBoost = Math.min(0.2, rareHits.reduce((a, r) => a + 0.03 * r.idf, 0) + conceptHits.reduce((a, r) => a + 0.025 * r.idf, 0)) + (rare ? 0.06 : 0);
       // 관문: 사전확률만으로는 절반의 의미 유사도라도 있어야 통과 (무관한 기억이 쏟아지지 않게)
-      if (c < cfg.minCosine && lex < 0.035 && !entityHit && !hintHit && !rareHits.length && !(presenceHit && c >= cfg.minCosine * 0.5)) continue;
-      // 지나간 기억(잃어버린 물건, 이미 치른 약속, 뒤집힌 사실)은 평소 회상에서 빠진다. 사용자가 그 일을 직접 꺼내거나 옛일을 되짚을 때만 후보가 되고, 실릴 때 "지금은 이렇다"가 붙는다
-      const direct = hintHit || rare || this.raisedDirectly(m, ql, knownNames);
-      if (m.retired && !pastQ && !direct) continue;
+      if (c < cfg.minCosine && lex < 0.035 && !entityHit && !hintHit && !rareHits.length && !conceptHits.length && !(presenceHit && c >= cfg.minCosine * 0.5)) continue;
+      // 지나간 기억(잃어버린 물건, 이미 치른 약속, 뒤집힌 사실)은 평소 회상에서 빠진다. 사용자가 그 일을 직접 꺼내거나 옛일을 되짚을 때만 후보가 되고, 실릴 때 "지금은 이렇다"가 붙는다.
+      // "직접 가리킴"은 그것이 쓰일 때만 따진다 (기억마다 요약을 쪼개 이름과 견주는 일이 회상의 큰 몫이었다)
       const age = Math.max(0, T - 1 - (m.turn ?? T));
+      const needDirect = (!!m.retired && !pastQ) || (coolIds.has(m.id) && !rare) || (m.when === 'dream' && intent !== 'current' && intent !== 'history') || (!!m.closed && !pastQ && age > 8);
+      const direct = needDirect && (hintHit || rare || this.raisedDirectly(m, hay, knownNames));
+      if (m.retired && !pastQ && !direct) continue;
       let fossil = this.fossilWeight(age, cfg);   // 화석화: 턴 나이와 이야기 나이 중 더 오래됐다고 말하는 쪽 (10년을 건너뛰면 직전 턴도 옛일)
       if (ages) fossil = Math.min(fossil, storyFossilWeight(ages.get(m.turn!) ?? 0));
       if ((m.importance || 0) >= 0.75) fossil = Math.max(fossil, 0.7);   // "잊으면 이야기가 깨지는 급" 기억은 깊은 화석화를 면한다
       // 옛일을 되짚는 질문이거나, 그 기억에만 있는 드문 낱말로 직접 가리켰으면 나이로 깎지 않는다 · 연달아 실렸어도 미루지 않는다
       const rec = pastQ ? 0.55 : rare ? Math.max(0.55, Math.exp(-age / 18) * fossil) : Math.exp(-age / 18) * fossil, bonus = (entityHit ? 0.08 : 0) + (hintHit ? 0.07 : 0) + (presenceHit ? 0.05 : 0) + rareBoost;
       const cool = coolHistory.length && !rare ? recallCooldown(coolHistory, m.id, { before: coolBefore, direct: direct || pastQ, echoed: (m.echoes || 0) > 0 && !((m.coldRun || 0) > 0) }) : 1;
-      // 그때의 일(회상 · 꿈 · 들은 말)은 지금 형편을 물을 때 덜 앞세운다 (그 내용을 바로 꺼냈어도 — 지금을 묻는 말이다). 꿈은 따로 꺼내지 않으면 조금 뒤로. 자세한 사실을 물으면 원문 인용이 있는 기억을 조금 앞세운다
+      // 그때의 일(회상 · 꿈 · 들은 말)은 지금 형편을 물을 때 덜 앞세운다. 꿈은 따로 꺼내지 않으면 조금 뒤로. 자세한 사실을 물으면 원문 인용이 있는 기억을 조금 앞세운다
       const era = m.when ? (intent === 'current' ? 0.85 : m.when === 'dream' && intent !== 'history' && !direct ? 0.92 : 1) : 1, quoteBonus = intent === 'detail' && m.quote ? 0.03 : 0;
-      const score = (W.c * Math.max(0, c) + W.lex * lex + W.imp * (m.importance || 0) + W.rec * rec + bonus + quoteBonus) * cool * era * (m.retired ? 0.7 : 1);
+      // 매듭지은 일은 직접 꺼내거나 옛일을 물을 때가 아니면 평소 회상의 자리를 조금 양보한다
+      const settled = m.closed && !pastQ && !direct && age > 8 ? 0.88 : 1;
+      // 물음에 내용이 있는데 이 기억은 사람 이름만 겹쳤다 — 감점은 아래에서, 같은 사람의 기억 가운데 내용이 맞은 것이 실제로 있을 때만
+      const topicHit = hintHit || rareHits.length > 0 || conceptHits.length > 0 || apiTopic >= 0.25 || (!!docWords && topicForms.some(w => docWords.has(w)));
+      const score = (W.c * Math.max(0, c) + W.lex * lex + W.imp * (m.importance || 0) + W.rec * rec + bonus + quoteBonus) * cool * era * settled * (m.retired ? 0.7 : 1);
       if (score < cfg.minScore) continue;
-      cands.push({ m, score, v: v.sum });
-      out.trace.set(m.id, { mode: 'direct', score, parts: { cos: Math.max(0, c), lex, imp: m.importance || 0, rec, bonus, sem }, reason: [rareHits.length && tr('memoria.engine.why.rare', { words: rareHits.map(r => r.word).join(', ') }), cool < 0.8 && tr('memoria.engine.why.cooled'), m.retired && tr('memoria.engine.why.retired'), gate < 0.8 && tr('memoria.engine.why.generic'), era < 1 && tr('memoria.engine.why.era'), entityHit && tr('memoria.engine.why.entity'), hintHit && tr('memoria.engine.why.hint'), presenceHit && tr('memoria.engine.why.present'), lex >= 0.035 && tr('memoria.engine.why.lexical'), c >= cfg.minCosine && tr('memoria.engine.why.context')].filter(Boolean).join(' · ') || tr('memoria.engine.why.score') });
+      cands.push({ m, score, v: v.sum, nameOnlyRisk: entityHit && hasTopic && !topicHit, topicHit, whoKeys: hitEnts.map(keyOf) });
+      out.trace.set(m.id, { mode: 'direct', score, parts: { cos: Math.max(0, c), lex, imp: m.importance || 0, rec, bonus, sem }, reason: [rareHits.length && tr('memoria.engine.why.rare', { words: rareHits.map(r => r.word).join(', ') }), conceptHits.length > oneHits.length && tr('memoria.engine.why.concept'), oneHits.length && tr('memoria.engine.why.oneChar', { words: oneHits.map(r => r.word).join(', ') }), cool < 0.8 && tr('memoria.engine.why.cooled'), m.retired && tr('memoria.engine.why.retired'), gate < 0.8 && tr('memoria.engine.why.generic'), era < 1 && tr('memoria.engine.why.era'), entityHit && tr('memoria.engine.why.entity'), hintHit && tr('memoria.engine.why.hint'), presenceHit && tr('memoria.engine.why.present'), lex >= 0.035 && tr('memoria.engine.why.lexical'), c >= cfg.minCosine && tr('memoria.engine.why.context')].filter(Boolean).join(' · ') || tr('memoria.engine.why.score') });
+    }
+    // 물음에 내용이 있는데 이름만 겹친 기억 — 같은 사람의 다른 기억이 내용으로 맞았을 때만 그 뒤로 민다 (모두 의역이라 아무것도 안 맞았으면 깎지 않는다)
+    const steppedOut = new Set<string>();   // 이름만 겹쳐 문턱 아래로 내려간 기억 — 연상으로 다시 들어오지 않게
+    if (hasTopic) {
+      const solved = new Set<string>(); for (const x of cands) if (x.topicHit) for (const k of x.whoKeys || []) solved.add(k);
+      for (let i = cands.length - 1; i >= 0; i--) {
+        const x = cands[i]; if (!x.nameOnlyRisk || !(x.whoKeys || []).some(k => solved.has(k))) continue;
+        x.score *= 0.85;
+        if (x.score < cfg.minScore) { cands.splice(i, 1); out.trace.delete(x.m.id); steppedOut.add(x.m.id); continue; }
+        const t = out.trace.get(x.m.id); if (t) { t.score = x.score; t.reason = `${tr('memoria.engine.why.nameOnly')} · ${t.reason}`; }
+      }
     }
     cands.sort((a, b) => b.score - a.score);
     if (cfg.associative !== false) {
       const seeds = cands.filter(c => c.score >= Math.max(0.18, (cands[0]?.score || 0) * 0.75)).slice(0, 3);
-      for (const link of this.findAssociations(mem, eligible.filter(m => !m.retired), seeds)) {
-        if (out.triggered.some(m => m.id === link.m.id)) continue;
+      for (const link of this.findAssociations(mem, eligible.filter(m => !m.retired), seeds, { canonicalName: keyOf })) {
+        if (out.triggered.some(m => m.id === link.m.id) || steppedOut.has(link.m.id)) continue;
         const ex = cands.find(c => c.m.id === link.m.id); if (ex && ex.score >= link.score) continue;
         if (ex) ex.score = link.score; else cands.push({ m: link.m, score: link.score, v: vecOf(link.m).sum });
         out.trace.set(link.m.id, { reason: tr('memoria.engine.why.link', { cues: link.cues.join(', ') }), mode: 'association', via: link.via, score: link.score });
       }
       cands.sort((a, b) => b.score - a.score);
     }
-    // MMR 다양화 + 종류 · 턴별 상한. 직접 적은 · 이어받은 기억은 턴 번호가 의미 없으므로 턴 상한을 나눠 쓰지 않는다
+    // MMR 다양화 + 종류 · 턴별 상한. 직접 적은 · 이어받은 기억은 턴 번호가 의미 없으므로 턴 상한을 나눠 쓰지 않는다.
+    // 닮음은 문장 벡터와 함께 낱말 겹침(자카드)도 본다 — 틀만 같은 기억("날씨 이야기를 나눴다 / 바람 이야기를 나눴다")을 가릴 때만 (같은 사람 이야기라 이름이 겹치는 것까지 닮음으로 치지 않게)
     const pool = cands.slice(0, 80), picked: Cand[] = [], perKind: Record<string, number> = {}, perTurn: Record<string | number, number> = {}, lam = cfg.mmrLambda, topK = opt.topK || cfg.topK, tk: (m: MemItem) => string | number = m => m.manual ? m.id : m.turn!;
     while (picked.length < topK && pool.length) {
       let best = -1, bestV = -Infinity;
       for (let i = 0; i < pool.length; i++) {
         const x = pool[i]; if ((perKind[x.m.kind] || 0) >= cfg.maxPerKind || (perTurn[tk(x.m)] || 0) >= cfg.maxPerTurn) continue;
         let maxSim = 0, dupe = false;
-        for (const p of picked) { const s = cos(x.v, p.v); maxSim = Math.max(maxSim, s); if (tk(p.m) === tk(x.m) && s > 0.82) { dupe = true; break; } }   // 같은 턴의 사실상 같은 기억(원문 발췌 vs 사서의 사건 기억)은 하나만
+        for (const p of picked) { const cs = cos(x.v, p.v), ts = tokenSim(lexW, x.m.id, p.m.id), s = ts >= 0.5 ? Math.max(cs, ts) : cs; maxSim = Math.max(maxSim, s); if (tk(p.m) === tk(x.m) && s > 0.82) { dupe = true; break; } }   // 같은 턴의 사실상 같은 기억(원문 발췌 vs 사서의 사건 기억)은 하나만
         if (dupe) continue;
         const val = lam * x.score - (1 - lam) * maxSim; if (val > bestV) { bestV = val; best = i; }
       }
@@ -865,13 +1005,75 @@ export const part3: Part3 & ThisType<MemoryApi> = {
     return out;
   },
   retrieveMemories(chat, mem, history, opt) { return this.recallEx(chat, mem, history, opt); },
+  cueCtx(chat, mem, msgs) {
+    let me = ''; try { me = chat ? S.persona(chat)?.name || '' : ''; } catch { /* 페르소나가 없어도 된다 */ }
+    const leads = [me, ...(chat?.charIds || []).map(id => S.get('chars', id)?.name || '')].filter(Boolean);
+    const sense = chatSense(`${mem.id}|${msgs.length}`, () => { const out: string[] = []; for (let i = msgs.length - 1; i >= 0 && out.length < 200; i--) { const m = msgs[i]; if (m && msgText(m) && !this.isSideMessage(m)) out.push(visibleProse(msgText(m))); } return out; });
+    return { cast: mem.cast, leads, sense };
+  },
+  /**
+   * 채팅 말 단서 채우기 — 단서를 남기기 전에 다른 말로 요약된 기억은 채팅 말 물음으로 찾을 길이 없다.
+   * 기억의 원문 메시지가 기록할 때 그대로면(턴의 해시) 그 턴의 내 말 · 답에서 단서를 고른다. 모델 호출 없음, 채팅마다 한 번.
+   * 지워졌거나 바뀐(스와이프 · 편집) 메시지, 직접 쓴 기억은 건드리지 않는다. 같은 말로 요약한 채팅은 해시도 세지 않고 지나간다
+   */
+  backfillCues(chat, mem, msgs) {
+    if (!msgs.length) return 0;   // 대화가 아직 안 열렸으면 다음 회상 때
+    // 채팅의 주된 글자 — 요약(속 채팅 말 이름은 빼고)이 같은 글자인 기억은 볼 것도 없다. 표본이 비었으면 다음 기회에
+    const recent: string[] = []; for (let i = msgs.length - 1; i >= 0 && recent.length < 12; i--) { const m = msgs[i]; if (m && msgText(m) && !this.isSideMessage(m)) recent.push(visibleProse(msgText(m))); }
+    const chatScript = mainScript(recent.join('\n')); if (!chatScript) return 0;
+    const ctx = this.cueCtx(chat, mem, msgs), names = cueNameList(null, ctx), at = new Map(msgs.map((m, i) => [m.id, i])), cfg = this.cfg();
+    const seen = (m: Msg, user = false) => { const x = visibleProse(msgText(m)); return cfg.skipOoc !== false ? storyOnlyText(x, user) : x; };
+    /** 원문이 기록할 때 그대로인 답변의 자리 (아니면 -1) */
+    const sameAt = (turnNo: number | null | undefined, msgId: string | undefined) => {
+      const i = msgId ? at.get(msgId) : undefined, t = turnNo != null ? mem.turns[turnNo] : undefined, msg = i != null ? msgs[i] : null;
+      return msg && t && t.msgId === msgId && msgText(msg) && msg.role !== 'user' && !this.isSideMessage(msg) && turnMatches(t, msg) ? i! : -1;
+    };
+    type Row = { summary: string; entities?: string[]; hints?: string[]; excerpt: string | null; m: MemItem };
+    const byMsg = new Map<number, Row[]>(), need = new Set<Row>();
+    // 예전에 고른 단서는 두 글자 이름씨를 버리고 용언 조각을 넣었고, 한 턴의 기억들이 같은 단서를 나눠 가졌다 — 원문이 그대로면 한 번 다시 고른다
+    const redo = (mem.cuesRev || 0) < 2;
+    for (const m of mem.memories) {
+      if (m.manual || (m.tags || []).includes('episode_raw') || !m.msgId) continue;
+      if (summaryScriptWithoutNames(m.summary, [...new Set([...names, ...(m.entities || []).map(e => low(e))])], chatScript) === chatScript) continue;
+      const i = sameAt(m.turn, m.msgId); if (i < 0) continue;
+      const row: Row = { summary: m.summary, entities: m.entities, hints: m.hints, excerpt: m.quote || null, m };
+      if (!byMsg.has(i)) byMsg.set(i, []);
+      byMsg.get(i)!.push(row);   // 단서가 이미 있는 기억도 문장 나누기에는 함께 둔다
+      if (!m.cues?.length || redo) need.add(row);
+    }
+    let filled = 0;
+    for (const [i, rows] of byMsg) {
+      if (!rows.some(r => need.has(r))) continue;
+      const u = this.findPrecedingUserMessage(msgs, i), src = { user: u && !this.isSideMessage(u) ? seen(u, true) : '', reply: seen(msgs[i]) };
+      for (const [r, cues] of assignTurnCues(rows, src, ctx, { keep: need })) { if (!cues.length) continue; r.m.cues = cues; filled++; }   // 내장 벡터는 글이 바뀌면 다시 잰다 · 임베딩 API 벡터는 그대로 (다국어 임베딩은 요약만으로도 닿는다)
+    }
+    // 서약 — 마지막으로 적힌 턴의 원문이 그대로면 그 턴에서 단서를 고른다
+    for (const l of mem.pledges || []) {
+      if (l.manual || l.cueSum === l.summary || !['active', 'dormant'].includes(l.status) || normLockKind(l.kind) === 'author_plan') continue;
+      const t = l.turn != null ? mem.turns[l.turn] : undefined, i = sameAt(l.turn, t?.msgId); if (i < 0) continue;
+      const u = this.findPrecedingUserMessage(msgs, i);
+      lockCues(l, { user: u && !this.isSideMessage(u) ? seen(u, true) : '', reply: seen(msgs[i]) }, ctx);
+      if (l.cues?.length) filled++;
+    }
+    // 용언 꾸밈꼴과 모양이 같은 두 글자("깨진 · 꿰매 · 주워 · 옮겨 · 피가")를 단서로 고르던 것 — 이미 단 단서에서 한 번 걸러 낸다
+    if ((mem.cuesRev || 0) < 4) {
+      for (const x of [...(mem.memories || []), ...(mem.pledges || [])]) {
+        if (!Array.isArray(x.cues) || !x.cues.some(c => badKoCue(c, ctx.sense))) continue;
+        x.cues = x.cues.filter(c => !badKoCue(c, ctx.sense)); if (!x.cues.length) delete x.cues;
+        filled++;
+      }
+    }
+    mem.cuesRev = 4;
+    if (filled) dropLexStats(mem);
+    return filled;
+  },
   recall(mem, history) { const r = this.recallEx(S.get('chats', mem.id), mem, history); return [...r.pinned, ...r.triggered, ...r.selected]; },
   /** 주입 창(마지막 3개) 밖으로 밀려난 묶음 요약 가운데 지금 질의와 가장 맞는 하나 (문턱 미달이면 null). 기억 조각은 파편이지만 묶음 요약은 그 시절의 이어진 맥락을 준다 */
   pickRecalledChapter(mem, query, sceneText, shown = null) {
     const mute = list<string>(mem.recallMute).map(w => low(w)).filter(w => w.length >= 2);   // 회상하지 않을 말이 든 옛 묶음은 소환하지 않는다
     // 이미 "지금까지의 이야기"에 실리는 묶음은 다시 떠올리지 않는다 (shown). 실리지 않은 것 가운데 맨 뒤 하나는 아직 원문으로 보이는 구간의 것이라 뺀다
     const old = (shown ? mem.chunks.filter(c => !shown.has(c.id)).slice(0, -1) : mem.chunks.slice(0, -3)).filter(c => !mute.some(w => low(c.text).includes(w))), q = String(query || '').trim(); if (!old.length || q.length < 4) return null;
-    const qv = vec(q), sv = String(sceneText || '').trim() ? vec(String(sceneText).slice(0, 2400)) : null, qT = new Set(low(q).match(/[\p{L}\p{N}]+/gu) || []), qG = grams(q), pastQ = PAST_QUERY_RE.test(low(q));
+    const qv = vec(q), sv = String(sceneText || '').trim() ? vec(String(sceneText).slice(0, 2400)) : null, qT = new Set(wordsOf(q)), qG = grams(q), pastQ = PAST_QUERY_RE.test(low(q));
     const cfg = this.cfg(), rawFloor = Number(cfg.embed.floor), floor = Number.isFinite(rawFloor) ? Math.max(0, Math.min(0.9, rawFloor)) : 0.35;
     const apiQ = this.queryVec(q) || this.queryVec(String(query || '')), apiS = sv ? this.queryVec(String(sceneText).slice(0, 2400)) : null;   // 임베딩이 켜져 있으면 이 축도 그 임베딩을 따른다 (벡터는 prepare 가 채워 둔다)
     let best = null, bestScore = 0;
@@ -888,7 +1090,7 @@ export const part3: Part3 & ThisType<MemoryApi> = {
   /** 자료실에서 지금 장면과 관련된 대목 고르기 → [{ title, text, score }] */
   dossierPick(mem, query, aux, max = 3) {
     const docs = (mem.dossier || []).filter(d => !d.disabled && d.chunks?.length); if (!docs.length || !str(query)) return [];
-    const qv = vec(query), av = (aux || []).slice(0, 2).map(vec), qT = new Set(low(query).match(/[\p{L}\p{N}]+/gu) || []), scored: DossierExcerpt[] = [];
+    const qv = vec(query), av = (aux || []).slice(0, 2).map(vec), qT = new Set(wordsOf(query)), scored: DossierExcerpt[] = [];
     for (const d of docs) d.chunks.forEach((text, i) => { const v = dvec(d.id, i, text); let c = cos(qv, v); for (const a of av) c = Math.max(c, cos(a, v) * 0.9); const score = 0.7 * Math.max(0, c) + 0.3 * lexical(qT, text); if (score >= 0.09) scored.push({ title: d.title, text, score }); });   // 관련 없는 대목은 아예 싣지 않는다
     return scored.sort((a, b) => b.score - a.score).slice(0, max);
   },
@@ -948,7 +1150,8 @@ export const part3: Part3 & ThisType<MemoryApi> = {
     const vis = visNorm === 'public' ? '' : ` [${visNorm}${m.owner ? `:${m.owner}` : ''}${known}]`;
     // 인용은 짧을 때만 — 원문 발췌 기억(episode_raw)의 인용은 요약이 이미 담고 있어 싣지 않는다. 40턴이 지난 옛 대사는 모델이 되풀이하기 쉬워 요약만 남긴다 (고정 · 핵심 기억은 예외).
     // 삼갈 표현이 든 옛 대사는 걷어내면 말이 깨지므로 인용째로 뺀다
-    const back = Math.max(0, T - 1 - (m.turn ?? T)), fresh = back <= 40 || m.pinned || (m.importance ?? 0) >= 0.8;
+    // 매듭지은 일은 대사를 오래 싣지 않는다 — 끝난 다툼의 말을 다시 꺼내면 그 장면이 되풀이된다
+    const back = Math.max(0, T - 1 - (m.turn ?? T)), fresh = m.closed ? back <= 8 || !!m.pinned : back <= 40 || m.pinned || (m.importance ?? 0) >= 0.8;
     const quote = withExcerpt && !(m.tags || []).includes('episode_raw') && fresh && m.quote && m.quote.length <= 160 && !(banned?.length && hasPhrase(m.quote, banned)) ? m.quote : null;
     const d = ages?.get(m.turn!) ?? 0;
     const dated = m.retired ? ` [no longer current${m.retired.now ? ` — now: ${m.retired.now}` : ''}]` : notes?.has(m.id) ? ` [as of then — ${notes.get(m.id)}]` : '';
@@ -956,8 +1159,9 @@ export const part3: Part3 & ThisType<MemoryApi> = {
     const when = m.manual || m.turn == null ? 'noted' : back <= 0 ? 'this exchange' : back === 1 ? 'last exchange' : `${back} exchanges back`;   // 절대 턴 번호 대신 상대 최신성
     const core = (m.importance ?? 0) >= 0.8 || m.pinned ? ' · core' : '';   // 오래돼도 무거운 기억에는 core 표시
     // 그때의 일: 회상 장면 · 꿈 · 전해 들은 이야기 — 지금 상태가 아니다
-    const era = m.when === 'past' ? ' · flashback, not the present' : m.when === 'dream' ? ' · a dream, not what happened' : m.when === 'told' ? ' · as told by someone, not seen' : '';
-    return `- (${m.kind}${core}${era}, ${when}${agoNote})${vis} ${m.summary}${quote ? ` — ${speaker}"${quote}"` : ''}${gaps}${dated}`;
+    const era = (m.when === 'past' ? ' · flashback, not the present' : m.when === 'dream' ? ' · a dream, not what happened' : m.when === 'told' ? ' · as told by someone, not seen' : '') + (m.closed ? ' · over and settled' : '');
+    // 이야기 속에서 지난 날이 있으면 그것 하나로 — 시간을 두 번 적으면 꼬리표가 본문보다 길어진다
+    return `- (${m.kind}${core}${era}${agoNote || `, ${when}`})${vis} ${m.summary}${quote ? ` — ${speaker}"${quote}"` : ''}${gaps}${dated}`;
   },
   /** 인물 한 줄. c.brief: 장면 밖 인물 — 누구인지와 핵심 한 줄만. c.sceneNow: 지금 장면에 있다 (외형을 싣는다) */
   formatCharacterLine(c) {

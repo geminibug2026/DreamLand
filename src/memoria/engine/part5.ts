@@ -11,7 +11,9 @@ const SHOWN_ROWS = 24, SHOWN_MISS = 8, SHOWN_KEEP = 30;
 import { KINDS, LOCKS, VIS, SCOPES, NARRATOR, PUBLIC_ONLY, SHELVES, SHELF_LABELS, DOSSIER_MAX, CHARACTER_LINES_MAX, CHARACTER_GROWTH_MAX, empty, clamp01, str, list, snake, clip, low, cleanStr, toSnake, canonSlot, copy, cleanRecord, visibleProse, prose, ekey, cleanMultiline, parseLoose, fmtDays, ago, normKind, normLockKind, normVisibility, overrides, audits, lasts, freezes, recallRuns, PACKET_HEADER, PACKET_FOOTER } from './base';
 import * as MP from '../prompts';
 import { t as tr } from '../../i18n';
-import { stripPhrases, pushRecallHistory, findConflicts, isEndedValue } from '../craft';
+import { stripPhrases, pushRecallHistory, findConflicts, isEndedValue, wordsOf, cjkStop, jaStems, enStems, enStop, wordStem, isNoSpaceCjk } from '../craft';
+import { cueNameList, summaryScriptWithoutNames } from './lexicon';
+import { mainScript, savedAt } from './base';
 import type { Claim, Conflict } from '../craft';
 import { VOLATILE } from './base';
 import { hostNoteOf, liftTies } from './ties';
@@ -72,10 +74,10 @@ interface ShelfRow {
 }
 /** 다른 형식(memoria-export)의 서고 — 칸 이름이 다르다. 칸마다 믿을 수 없어 읽을 때 걸러 낸다 */
 interface ForeignStore {
-  memories?: { summary: string; kind: string; excerpt?: string; importance?: number; entities?: string[]; tags?: string[]; hints?: string[]; visibility: string; owner?: string; knowers?: unknown[]; pinned?: boolean; manual?: boolean; disabled?: boolean; trigger?: string; retired?: { now?: string } | null }[];
+  memories?: { summary: string; kind: string; excerpt?: string; importance?: number; entities?: string[]; tags?: string[]; hints?: string[]; cues?: string[]; visibility: string; owner?: string; knowers?: unknown[]; pinned?: boolean; manual?: boolean; disabled?: boolean; trigger?: string; retired?: { now?: string } | null }[];
   worldRules?: { key: string; value?: string; scope: string; scopeName?: string }[];
   entityStates?: { entity: string; slot?: string; value?: string; claim?: string; owner?: string }[];
-  locks?: { summary: string; kind?: string; status: string; resolution?: string; priority: number | string; owner?: string; manual?: boolean }[];
+  locks?: { summary: string; kind?: string; status: string; resolution?: string; priority: number | string; owner?: string; manual?: boolean; cues?: string[] }[];
   characters?: {
     name: string; aliases?: string[]; role?: string; age?: string; occupation?: string; appearance?: string; voice?: string; core?: string;
     lines?: { text: string; pinned?: boolean }[]; growth?: { text: string }[]; traits?: string[]; relationships?: Relation[]; locked?: boolean; provisional?: boolean; disabled?: boolean;
@@ -196,18 +198,35 @@ export const part5: Part5 & ThisType<MemoryApi> = {
     const mem0 = this.get(chat.id), fresh = !!a && now() - a.at <= 30 * 60000;
     // 이 답(스와이프마다 따로)을 만들 때 실린 기억 · 아깝게 빠진 기억을 적어 둔다 — 메시지 메뉴의 "이 답에 실린 기억"이 보여 준다 (모델 호출 없음)
     const logged = !!mem0 && fresh && this.noteShown(mem0, msg, lasts.get(chat.id));
-    const mem = mem0; if (!mem || !a?.ids.length || this.cfg().audit === false || !fresh) { if (mem && logged) await this.save(mem); return; }   // 낡은 감사표는 버린다
-    const reply = low(visibleProse(msgText(msg))); if (reply.length < 40) { if (logged) await this.save(mem); return; }   // 너무 짧은 답변은 판단 근거가 못 된다
-    let touched = logged;
+    // 실린 기억만 적었으면 따로 저장하지 않는다 — 답을 받은 직후라 곧 있을 기록이 서고를 저장한다 (그사이 저장이 없으면 조금 뒤에 한 번)
+    const cfg = this.cfg(), ride = cfg.enabled && cfg.auto !== false, keep = async (mem: Mem) => { if (!ride) return this.save(mem); const at = now(); setTimeout(() => { if ((savedAt.get(mem) || 0) < at && this.get(mem.id) === mem) void this.save(mem).catch(() => { }); }, 15000); };
+    const mem = mem0; if (!mem || !a?.ids.length || cfg.audit === false || !fresh) { if (mem && logged) await keep(mem); return; }   // 낡은 감사표는 버린다
+    // 너무 짧은 답변은 판단 근거가 못 된다 — 띄어 쓰지 않는 일본어 · 중국어는 스무 자 남짓이면 두 문장이다
+    const reply = low(visibleProse(msgText(msg))); if (reply.length < (isNoSpaceCjk(reply) ? 16 : 40)) { if (logged) await keep(mem); return; }
+    let touched = false, replyScript: string | undefined;
+    let me = ''; try { me = S.persona(chat)?.name || ''; } catch { /* 페르소나가 없어도 된다 */ }
+    const names0 = { cast: mem.cast, leads: [me, ...(chat.charIds || []).map(id => S.get('chars', id)?.name || '')].filter(Boolean) };
+    // 반영 판정의 낱말 — 한국어는 줄기(조사를 뗀 말)로 부분 문자열 매칭, 일본어 · 중국어는 쪼갠 낱말(기능어 빼고, 한자는 한 글자 내용어도), 영어는 굴절을 뗀 꼴로
+    const stems = (text: string) => wordsOf(text).flatMap(w => (/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u.test(w) && !/[가-힣]/.test(w)
+      ? (cjkStop(w) || (!/\p{Script=Han}/u.test(w) && [...w].length < 2) ? [] : [jaStems(w)[0] || w])
+      : /^[a-z0-9]+$/.test(w) ? (w.length >= 3 && !enStop(w) ? [enStems(w)[0] || w] : [])
+      : [wordStem(w)].filter(t => [...t].length >= 2)));
     for (const id of a.ids) {
       const m = mem.memories.find(x => x.id === id); if (!m || m.pinned || m.manual || m.disabled) continue;
-      const toks = [...new Set(low(`${m.summary} ${(m.entities || []).join(' ')}`).match(/[\p{L}\p{N}]{2,}/gu) || [])]; if (toks.length < 3) continue;
-      const hits = toks.filter(t => reply.includes(t)).length, echoed = hits >= 2 && hits / toks.length >= 0.35;   // 조사 · 어미가 붙는 한국어라 부분 문자열로 맞춘다
+      // 요약은 서술이고 답은 장면이라 같은 낱말을 다 쓰지 않는다: 줄기로 보고 문턱을 낮춘다. 요약 언어가 답의 말과 다르면 채팅 말 단서 · 회상 단서 · 원문 인용으로 본다 (그런 기억이 늘 "무시됨"으로 식지 않게)
+      replyScript ??= mainScript(reply);
+      const crossLang = !!replyScript && summaryScriptWithoutNames(m.summary, cueNameList(m, names0), replyScript) !== replyScript;
+      const basis = crossLang ? [...(m.cues || []), ...(m.hints || []), ...(m.quote ? [m.quote] : [])].filter(x => mainScript(x) === replyScript).join(' ') : m.summary;
+      const toks = [...new Set(stems(`${basis} ${(m.entities || []).join(' ')}`))]; if (toks.length < (crossLang ? 2 : 3)) continue;
+      // 이름만 겹친 것은 반영이 아니다 — 두 주인공 이름은 어느 답에나 나와, 평범한 기억이 "반영됨"으로 쳐져 중요도가 계속 오를 수 있었다
+      const names = new Set(stems((m.entities || []).join(' '))); if (crossLang && !toks.some(t => !names.has(t))) continue;
+      const hits = toks.filter(t => reply.includes(t)).length, contentHits = toks.filter(t => !names.has(t) && reply.includes(t)).length;
+      const echoed = contentHits >= 1 && hits >= 2 && hits / toks.length >= 0.25;
       m.shown = (m.shown || 0) + 1;
       if (echoed) { m.echoes = (m.echoes || 0) + 1; m.coldRun = 0; m.importance = Math.min(0.95, (m.importance || 0.5) + 0.02); touched = true; }
       else { m.coldRun = (m.coldRun || 0) + 1; if (m.coldRun >= 4 && (m.importance || 0.5) < 0.8) { m.importance = Math.max(0.25, m.importance - 0.02); m.coldRun = 0; touched = true; } }
     }
-    if (touched) await this.save(mem);
+    if (touched) await this.save(mem); else if (logged) await keep(mem);
   },
   noteShown(mem, msg, last) {
     if (!last || last.fixed || !last.diag || !msg?.id) return false;
@@ -446,7 +465,9 @@ export const part5: Part5 & ThisType<MemoryApi> = {
     m.memories = m.memories.filter(x => typeof x.summary === 'string'); m.cast = m.cast.filter(x => typeof x.name === 'string'); m.dossier = m.dossier.filter(x => Array.isArray(x.chunks));
     for (const x of m.memories) if (x.knowers != null && !Array.isArray(x.knowers)) x.knowers = [];
     // 덧붙은 칸 — 모양이 어긋난 것만 걷어 낸다 (없으면 옛 기록 그대로)
-    for (const x of m.memories) { for (const k of ['witnesses', 'guessers', 'dim', 'learned'] as const) if (x[k] != null && !Array.isArray(x[k])) delete x[k]; }
+    for (const x of m.memories) { for (const k of ['witnesses', 'guessers', 'dim', 'learned', 'cues'] as const) if (x[k] != null && !Array.isArray(x[k])) delete x[k]; }
+    for (const x of m.pledges) if (x.cues != null && !Array.isArray(x.cues)) delete x.cues;   // 채팅 말 단서
+    if (m.forgot != null && (typeof m.forgot !== 'object' || !Array.isArray(m.forgot.holes) || !Array.isArray(m.forgot.swept))) delete m.forgot;   // 잊은 것 찾기
     for (const t of m.turns) { if (t.parts != null && !Array.isArray(t.parts)) delete t.parts; if (t.beats != null && !Array.isArray(t.beats)) delete t.beats; }
     if (m.trackers != null && !Array.isArray(m.trackers)) delete m.trackers; if (m.dateFix != null && !Array.isArray(m.dateFix)) delete m.dateFix;
     if (m.shifts != null && !Array.isArray(m.shifts)) delete m.shifts;
@@ -501,10 +522,10 @@ export const part5: Part5 & ThisType<MemoryApi> = {
     if (payload?.type === 'memoria-export' && payload.store) {
       const st = payload.store as ForeignStore, arr: <T>(v: T[] | null | undefined) => T[] = v => Array.isArray(v) ? v : [];
       return { foreign: true, label: payload.chatId || '이전 채팅', store: { ...empty('import'),
-        memories: arr(st.memories).filter(m => m?.summary).map(m => ({ id: uid(), kind: KINDS[m.kind as keyof typeof KINDS] ? m.kind : 'fact', summary: str(m.summary), quote: str(m.excerpt), importance: clamp01(m.importance, 0.5), entities: arr(m.entities), tags: arr(m.tags), hints: arr(m.hints), visibility: VIS[m.visibility as keyof typeof VIS] ? m.visibility : 'public', owner: str(m.owner), knowers: arr(m.knowers).map(str).filter(Boolean), pinned: !!m.pinned, manual: !!m.manual, disabled: !!m.disabled, trigger: str(m.trigger), ...(m.retired ? { retired: { turn: -1, now: str(m.retired.now), manual: true } } : {}) })),
+        memories: arr(st.memories).filter(m => m?.summary).map(m => ({ id: uid(), kind: KINDS[m.kind as keyof typeof KINDS] ? m.kind : 'fact', summary: str(m.summary), quote: str(m.excerpt), importance: clamp01(m.importance, 0.5), entities: arr(m.entities), tags: arr(m.tags), hints: arr(m.hints), visibility: VIS[m.visibility as keyof typeof VIS] ? m.visibility : 'public', owner: str(m.owner), knowers: arr(m.knowers).map(str).filter(Boolean), pinned: !!m.pinned, manual: !!m.manual, disabled: !!m.disabled, trigger: str(m.trigger), ...(arr(m.cues).length ? { cues: arr(m.cues).map(str).filter(Boolean) } : {}), ...(m.retired ? { retired: { turn: -1, now: str(m.retired.now), manual: true } } : {}) })),
         canon: arr(st.worldRules).filter(r => r?.key).map(r => ({ id: uid(), scope: SCOPES.includes(r.scope) ? r.scope : 'world', scopeName: str(r.scopeName), key: snake(r.key), value: str(r.value) })) as CanonRow[],
         status: arr(st.entityStates).filter(s => s?.entity).map(s => ({ id: uid(), entity: str(s.entity), slot: snake(s.slot), value: str(s.value), claim: s.claim === 'belief' ? 'belief' : 'objective', owner: str(s.owner) })) as StatusRow[],
-        pledges: arr(st.locks).filter(l => l?.summary).map((l, i) => ({ id: 'p' + (i + 1), kind: normLockKind(l.kind), summary: str(l.summary), status: ['resolved', 'dormant'].includes(l.status) ? l.status : 'active', resolution: l.status === 'resolved' ? str(l.resolution) || null : null, priority: +l.priority || 2, owner: str(l.owner), manual: !!l.manual })),
+        pledges: arr(st.locks).filter(l => l?.summary).map((l, i) => ({ id: 'p' + (i + 1), kind: normLockKind(l.kind), summary: str(l.summary), status: ['resolved', 'dormant'].includes(l.status) ? l.status : 'active', resolution: l.status === 'resolved' ? str(l.resolution) || null : null, priority: +l.priority || 2, owner: str(l.owner), manual: !!l.manual, ...(arr(l.cues).length ? { cues: arr(l.cues).map(str).filter(Boolean), cueSum: str(l.summary) } : {}) })),
         cast: arr(st.characters).filter(c => c?.name).map(c => ({ id: uid(), name: str(c.name), aka: arr(c.aliases), role: str(c.role), age: str(c.age), occupation: str(c.occupation), appearance: str(c.appearance), voice: str(c.voice), core: cleanStr(c.core, 500), coreTurn: null, lines: arr(c.lines).filter(l => l?.text).map(l => ({ text: cleanStr(l.text, 160), turn: 0, ...(l.pinned ? { pinned: true } : {}) })).slice(-CHARACTER_LINES_MAX), growth: arr(c.growth).filter(g => g?.text).map(g => ({ text: cleanStr(g.text, 200), turn: 0 })).slice(-CHARACTER_GROWTH_MAX),
           traits: arr(c.traits), relationships: arr(c.relationships), locked: !!c.locked, provisional: !!c.provisional, disabled: !!c.disabled })),
         bonds: arr(st.bonds).filter(b => b?.from && b?.to && arr(b.log).some(e => e?.stage)).map(b => { const row: Bond = { id: uid(), from: cleanStr(b.from, 60), to: cleanStr(b.to, 60), manual: !!b.manual, disabled: !!b.disabled, log: arr(b.log).filter(e => e?.stage).map(e => ({ turn: Math.max(0, (+e.turn || 0) - 1), stage: cleanStr(e.stage, 120), basis: cleanStr(e.basis, 200), calls: cleanStr(e.calls, 100), unsaid: cleanStr(e.unsaid, 160), ...(e.manual ? { manual: true } : {}) })) }; if (!st.bondRev) this.compactBondLog(row); return row; }),
@@ -530,7 +551,7 @@ export const part5: Part5 & ThisType<MemoryApi> = {
       mem.memories.push({ ...rest, ...(retired ? { retired: { turn: -1, now: String(retired.now || ''), manual: true } } : {}), id: uid(), turn: T, manual: true, kind: normKind(m.kind), visibility: normVisibility(m.visibility), tags: [...new Set([...(m.tags || []), 'carried'])] }); n.memories++;
     }
     for (const r of list(src.canon)) { if (!r?.key || !r?.value) continue; this.upsertWorldRule(mem, { scope: r.scope || 'session', scopeName: r.scopeName || '', key: r.key, value: r.value }, T); n.canon++; }
-    for (const l of list(src.pledges)) { if (!l?.summary || l.status !== 'active') continue; this.upsertLock(mem, { kind: normLockKind(l.kind), summary: l.summary, status: 'active', priority: l.priority || 2, owner: l.owner || '' }, T); n.pledges++; }
+    for (const l of list(src.pledges)) { if (!l?.summary || l.status !== 'active') continue; const row = this.upsertLock(mem, { kind: normLockKind(l.kind), summary: l.summary, status: 'active', priority: l.priority || 2, owner: l.owner || '' }, T); if (l.cues?.length && row.summary === l.summary) { row.cues = [...l.cues]; row.cueSum = row.summary; } n.pledges++; }   // 채팅 말 단서도 함께 (이어받은 서약은 그 턴의 원문이 없다)
     for (const c of list(src.cast)) {
       if (!c?.name) continue;
       const card = this.upsertCast(mem, { name: c.name, role: c.role, age: c.age, occupation: c.occupation, appearance: c.appearance, voice: c.voice, core: typeof c.core === 'string' ? cleanStr(c.core, 500) : '', traits: c.traits || [], relationships: c.relationships || [], aka: c.aka || c.aliases || [], locked: c.locked === true }, T);   // 고정한 프로필은 고정째로

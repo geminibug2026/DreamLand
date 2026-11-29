@@ -14,7 +14,7 @@ import { UC_PRESETS, mergeTags, sceneLabel } from './tagrules';
 import { INKS } from './ornaments';
 import { fixModel } from './Composer';
 import { guide, imageImport, promptEditor, showPlans, exportChat } from './dialogs';
-import { inspect, review, showReview, viewer, withPreset, type ViewItem } from './slot';
+import { inspect, isFav, review, setFav, showReview, viewer, withPreset, type ViewItem } from './slot';
 import { compose, draw, flow, generateDrafts, pendingDrafts } from './work';
 import type { Asset, Chat, GenConfig, HistoryEntry, IllustCfg, Job, LibPerson, Msg, RefUse, Visual } from './types';
 
@@ -30,7 +30,7 @@ import { fmtDate, locale, t, tn } from '../i18n';
 
 type TabId = 'gen' | 'cast' | 'refs' | 'gallery' | 'queue';
 let studioTab: TabId = 'gen', castScope: string | null = null;
-const GEN_EXTRA = ['naiKey', 'maxScenes', 'every', 'contextMessages', 'analysisMode', 'placement', 'displayWidth', 'compact', 'autoSize', 'look', 'leanPrompt', 'frame', 'frameWide', 'frameInk', 'analysisTokens', 'pageFormat', 'panelCount', 'speechBubbles', 'cutLayout', 'imageTools'];
+const GEN_EXTRA = ['naiKey', 'maxScenes', 'every', 'contextMessages', 'analysisMode', 'placement', 'displayWidth', 'compact', 'captions', 'autoSize', 'look', 'leanPrompt', 'frame', 'frameWide', 'frameInk', 'analysisTokens', 'pageFormat', 'panelCount', 'speechBubbles', 'cutLayout', 'imageTools'];
 const TIERS = ['Paper', 'Tablet', 'Scroll', 'Opus'];
 const tierName = (t?: number | null) => t != null ? (TIERS[t] || t) : null;
 const queueText = () => { const I = Illust, w = I.queue().filter(x => x.state === 'waiting').length; return I.queueRunning() && I.queue().some(x => x.state === 'running') ? t('scenebook.studio.q.drawing') + (w ? t('scenebook.studio.q.waitSuffix', { n: w }) : '') : I.queuePaused() ? t('scenebook.studio.q.paused') + (w ? t('scenebook.studio.q.waitSuffix', { n: w }) : '') : w ? t('scenebook.studio.q.wait', { n: w }) : ''; };
@@ -185,7 +185,7 @@ function GenPage({ reopen }: { reopen: () => void }) {
       { k: 'useCoords', label: t('scenebook.studio.useCoords'), type: 'check' }, { k: 'useOrder', label: t('scenebook.useOrder'), type: 'check' },
       nai && v5 && { k: 'transparent', label: t('scenebook.gen.transparent'), type: 'check' },
       nai && { k: 'budgetGuard', label: t('scenebook.gen.budget'), type: 'check', hint: t('scenebook.studio.budgetHint') }])}</Group>
-    <Group title={t('scenebook.studio.g.display')}>{f([{ k: 'placement', label: t('scenebook.anchor'), type: 'select', opts: [['end', t('scenebook.para.end')], ['inline', t('scenebook.studio.inline')], ['auto', t('scenebook.studio.placeAuto')]], half: true, hint: t('scenebook.studio.placeHint') }, { k: 'displayWidth', label: t('scenebook.studio.widthPx'), type: 'num', min: 240, max: 1200, step: 10, half: true }, { k: 'compact', label: t('scenebook.studio.compact'), type: 'check' },
+    <Group title={t('scenebook.studio.g.display')}>{f([{ k: 'placement', label: t('scenebook.anchor'), type: 'select', opts: [['end', t('scenebook.para.end')], ['inline', t('scenebook.studio.inline')], ['auto', t('scenebook.studio.placeAuto')]], half: true, hint: t('scenebook.studio.placeHint') }, { k: 'displayWidth', label: t('scenebook.studio.widthPx'), type: 'num', min: 240, max: 1200, step: 10, half: true }, { k: 'compact', label: t('scenebook.studio.compact'), type: 'check', hint: t('scenebook.studio.compactHint') }, { k: 'captions', label: t('scenebook.studio.captions'), type: 'check', hint: t('scenebook.studio.captionsHint') },
       { k: 'imageTools', label: t('scenebook.studio.imageTools'), type: 'select', opts: [['tap', t('scenebook.studio.imageTools.tap')], ['always', t('scenebook.studio.imageTools.always')]], hint: t('scenebook.studio.imageToolsHint') }])}
       {cuts ? <small className="hint">{t('scenebook.studio.placeCutsNote')}</small> : null}
       <span className="field-label">{t('scenebook.guide.topic.frame.title')}</span>
@@ -215,9 +215,9 @@ function CharCard({ item, i, n, later, commit, change }: { item: LibPerson; i: n
     <summary><span className="sb-char-no">{String(i + 1).padStart(2, '0')}</span><span>{item.name || t('scenebook.studio.cast.newPerson')}</span><em className="badge" hidden={!item.player}>{t('scenebook.myChar')}</em><small>{[item.appearance, item.outfit].filter(Boolean).join(' · ').slice(0, 80)}</small></summary>
     <div className="col">
       <Text obj={item} k="name" label={t('scenebook.studio.cast.name')} ph={t('scenebook.studio.cast.namePh')} onInput={() => { bump(); later(); }} />
-      <Area obj={item} k="appearance" label={t('scenebook.studio.cast.appearance')} rows={3} ph="long silver hair, amber eyes, slender build …" onInput={later} hint={t('scenebook.studio.cast.appearanceHint')} />
+      <Area obj={item} k="appearance" label={t('scenebook.studio.cast.appearance')} rows={3} ph="girl, long hair, pink hair, purple eyes, petite · boy, mature male, tall male, broad shoulders" onInput={later} hint={t('scenebook.studio.cast.appearanceHint')} />
       <Area obj={item} k="outfit" label={t('scenebook.studio.cast.outfit')} rows={2} ph="white blouse, navy pleated skirt …" onInput={later} hint={t('scenebook.studio.cast.outfitHint')} />
-      <Area obj={item} k="negative" label={t('scenebook.personNeg')} rows={2} onInput={later} />
+      <Area obj={item} k="negative" label={t('scenebook.personNeg')} rows={2} ph={t('scenebook.studio.cast.negPh')} onInput={later} />
       <Chk label={t('scenebook.studio.cast.player')} checked={item.player} onChange={val => { item.player = val; bump(); commit(); }} />
       <details className="sb-fold"><summary>{tn('scenebook.studio.cast.profiles', profiles.length)}</summary>
         {profiles.map((p, pi) => <div className="sb-profile" key={p.id || pi}><Text obj={p} k="name" label={t('scenebook.studio.cast.profileName')} ph={t('scenebook.studio.cast.profileNamePh')} onInput={later} /><Area obj={p} k="condition" label={t('scenebook.studio.cast.condition')} rows={2} ph={t('scenebook.studio.cast.conditionPh')} onInput={later} /><Area obj={p} k="appearance" label={t('scenebook.studio.cast.profileAppearance')} rows={2} onInput={later} /><Area obj={p} k="outfit" label={t('scenebook.studio.cast.profileOutfit')} rows={2} onInput={later} />
@@ -254,7 +254,12 @@ function CastPage({ reopen }: { reopen: () => void }) {
   const render = () => { m.ver++; bump(); };
   const add = (base?: Partial<LibPerson>) => { remember(); m.drafts.push({ id: C.uid(), name: '', appearance: '', outfit: '', negative: '', player: false, profiles: [], ...base }); render(); if (base?.name) commit(); };
   const fromCards = (anchor: Element) => { const me = chat ? S.persona(chat) : undefined, cards = chat ? [...chat.charIds.map(id => S.get('chars', id)), me].filter(x => !!x) : [...S.chars]; if (!cards.length) return toast(t('scenebook.studio.cast.noCards'));
-    menu(anchor, cards.slice(0, 40).map(p => ({ label: p.name, ic: 'user', onclick: () => { const vis = (p as { visual?: { appearance?: string; outfit?: string; negative?: string } }).visual; if (m.drafts.some(x => x.name === p.name)) return toast(t('scenebook.studio.cast.exists')); add({ id: p.id, name: p.name, appearance: vis?.appearance || '', outfit: vis?.outfit || '', negative: vis?.negative || '', player: !!chat && p === me }); if (!vis?.appearance) toast(t('scenebook.studio.cast.noVisual')); } }))); };
+    // 편집기에 외형을 적어 두지 않은 카드는 AI 가 카드를 읽어 외형 태그 · 기본 복장을 채운다 (AI 요청 1회). 못 하면 빈 칸으로 넣고 알린다
+    menu(anchor, cards.slice(0, 40).map(p => ({ label: chat && p === me ? t('scenebook.studio.cast.me', { name: p.name }) : p.name, ic: 'user', onclick: async () => { const vis = (p as { visual?: { appearance?: string; outfit?: string; negative?: string } }).visual; if (m.drafts.some(x => x.name === p.name)) return toast(t('scenebook.studio.cast.exists'));
+      let looks: { appearance: string; outfit: string } | null = null;
+      if (!vis?.appearance) { toast(t('scenebook.studio.cast.aiReading', { name: p.name })); try { looks = await I.cardLooks(p.id, chat); } catch (e) { toast(t('scenebook.studio.cast.aiFail', { error: errText(e) }), 'err'); } if (!alive.current) return; }
+      add({ id: p.id, name: p.name, appearance: vis?.appearance || looks?.appearance || '', outfit: vis?.outfit || looks?.outfit || '', negative: vis?.negative || '', player: !!chat && p === me });
+      if (looks) toast(t('scenebook.studio.cast.aiFilled', { name: p.name }), 'ok'); else if (!vis?.appearance) toast(t('scenebook.studio.cast.noVisual')); } }))); };
   const copyMenu = (anchor: Element) => menu(anchor, choices.filter(([w]) => w !== scope).map(([w]) => ({ label: t('scenebook.studio.scope.copyTo', { scope: scopeName(w) }), ic: 'copy', onclick: guard(async () => {
     if (w !== 'account' && I.hasVisual(chat, w) && !(await confirmBox(t('scenebook.studio.scope.copyAsk', { scope: scopeName(w) }), t('scenebook.studio.copy')))) return;
     if (w === 'account' && !(await confirmBox(t('scenebook.studio.scope.copyAskAccount'), t('scenebook.studio.copy')))) return;
@@ -313,7 +318,8 @@ function RefsPage({ reopen, refs }: { reopen: () => void; refs: Card[] }) {
   const active = () => [...m.rows.values()].filter(r => r.enabled);
   const [act] = useState(() => {
     const commit = () => { Illust.saveCfg({ references: active().map(rowRef) });
-      try { Illust.validate(Illust.genConfig()); m.state = t('scenebook.studio.autoSaved'); m.bad = false; } catch (e) { m.state = t('scenebook.studio.needCheck', { error: errText(e) }); m.bad = true; } bump(); };
+      try { (Illust.cfg().references || []).forEach(IL.normalizeRef); Illust.validate(Illust.genConfig()); m.state = t('scenebook.studio.autoSaved');   // 저장할 때는 깨진 참조를 알린다 (그릴 때는 그 줄만 뺀다)
+        m.bad = false; } catch (e) { m.state = t('scenebook.studio.needCheck', { error: errText(e) }); m.bad = true; } bump(); };
     return { commit, later: C.debounce(commit, 300) };
   });
   const { commit, later } = act;
@@ -345,12 +351,15 @@ function RefsPage({ reopen, refs }: { reopen: () => void; refs: Card[] }) {
   // 지금 모델이 못 쓰는 참조와 그 까닭, 그리고 더 드는 값
   const on = active(), plan = sp ? referencePlan(c.model, on.map(rowRef)) : [], skipOf = new Map(plan.map((x, i) => [on[i].id, x.skip]));
   const applied = plan.filter(x => !x.skip), precise = applied.filter(x => x.ref.kind === 'precise').length;
+  // NovelAI 는 인물 참조 여러 장을 사람마다 따로 그리지 않고 한 사람으로 섞는다 (NovelAI 문서)
+  const people = applied.filter(x => x.ref.kind === 'precise' && ['character', 'character&style'].includes(x.ref.mode || 'character')).length;
   return <div className="sb-refs">
     <p className="hint">{t('scenebook.studio.refs.intro')}</p>
     {!nai ? <div className="sb-note"><Icon name="image" size={15} /><span>{t('scenebook.studio.refs.offEngine')}</span></div> : null}
     <div className="row wrap"><Btn label={t('scenebook.studio.refs.add')} ic="plus" onClick={upload} /><Btn label={t('scenebook.studio.refs.fromAvatars')} ic="user" cls="ghost" onClick={fromAvatars} />{refs.length ? <Btn label={t('scenebook.studio.refs.clearAll')} cls="ghost" onClick={() => { Illust.saveCfg({ references: [] }); reopen(); }} /> : null}<span className="sb-grow" /><span className={'sb-state' + (m.bad ? ' bad' : '')}>{m.state}</span></div>
     <small className="hint">{t('scenebook.studio.refs.fromAvatarsHint')}</small>
     {nai && refs.length ? <p className="sb-ref-cost" role="status">{!applied.length ? t('scenebook.studio.refs.costNone') : t('scenebook.studio.refs.cost', { n: applied.length }) + (precise ? t('scenebook.studio.refs.costPrecise', { n: precise, anlas: precise * 5 }) : '') + t('scenebook.studio.refs.costOpus')}</p> : null}
+    {nai && people >= 2 ? <div className="sb-note" role="status"><Icon name="users" size={15} /><span>{t('scenebook.studio.refs.blend', { n: people })}</span></div> : null}
     {!refs.length ? <Empty>{t('scenebook.studio.refs.empty')}</Empty> : <div className="sb-ref-grid">{refs.map(r => { const row = m.rows.get(r.id) as RefRow, vibe = row.use === 'vibe', skip = row.enabled ? skipOf.get(r.id) : '';
       const pickUse = (val: string) => { row.use = val; if (val === 'character' || val === 'character&style') row.sameOutfit = val === 'character&style'; if (val === 'vibe') row.strength = Math.min(row.strength, 1); commit(); };
       const toggle = (val: boolean) => { if (val && active().length >= REFERENCE_LIMIT) { toast(t('scenebook.studio.refs.limit', { n: REFERENCE_LIMIT })); return; } row.enabled = val; commit(); };
@@ -403,21 +412,23 @@ const dayKey = (ts: number) => { const d = new Date(ts); return `${d.getFullYear
 /** 갤러리: 날짜별로 이어 보고(쪽 넘기기 없이 내려가면 더 불러온다), 대화별로 묶어 보고, 골라서 여러 장 지운다. 목록은 가벼운 정보 · 칸은 작은 그림만 */
 function GalleryPage({ reopen, all }: { reopen: () => void; all: Card[] }) {
   const S = C.S, I = Illust, chat = cur().chat;
-  const [query, setQuery] = useState(''), [scope, setScope0] = useState('all'), [limit, setLimit] = useState(PAGE), [picking, setPicking] = useState(false), [sel, setSel] = useState<Set<string>>(() => new Set());
+  const [query, setQuery] = useState(''), [scope, setScope0] = useState('all'), [limit, setLimit] = useState(PAGE), [picking, setPicking] = useState(false), [sel, setSel] = useState<Set<string>>(() => new Set()), [person, setPerson] = useState(''), [, reFav] = useState(0);
   const more = useRef<HTMLDivElement>(null);
   // 갤러리에서만 뺀 그림: 대화 · 그림 파일은 그대로 두고 목록에만 안 보인다 (숨긴 그림 보기에서 다시 보이게 할 수 있다)
-  const hidden = new Set(Illust.cfg().galleryHide || []);
+  const hidden = new Set(Illust.cfg().galleryHide || []), favs = new Set(Illust.cfg().galleryFav || []);
+  // 즐겨찾기: 게임 CG 모음처럼 간직할 그림을 모은다 (하트 · 큰 그림의 더 보기)
+  const fav = (id: string, on: boolean) => { setFav([id], on); reFav(n => n + 1); };
   const hide = (ids: string[]) => Illust.saveCfg({ galleryHide: [...new Set([...(Illust.cfg().galleryHide || []), ...ids])].filter(id => known.has(id) || ids.includes(id)) });
   const unhide = (ids: string[]) => Illust.saveCfg({ galleryHide: (Illust.cfg().galleryHide || []).filter(id => !ids.includes(id)) });
   const known = new Set(all.map(a => a.id));
-  const setScope = (v: string) => { setScope0(v); setLimit(PAGE); setSel(new Set()); };
+  const setScope = (v: string) => { setScope0(v); setLimit(PAGE); setSel(new Set()); setPerson(''); };
   const chatOf = (a: { owner: string }) => String(a.owner).replace(/^chat:/, '');
   const chatName = (a: { owner: string }) => { const c = S.get('chats', chatOf(a)); return c ? (c.name || c.charIds.map(id => S.get('chars', id)?.name).filter(Boolean).join(', ') || t('scenebook.studio.gal.chat')) : t('scenebook.studio.gal.deletedChat'); };
   const [used] = useState(() => new Set((cur().msgs || []).flatMap(m => (m.swipes || []).flatMap(sw => (sw.illust || []).flatMap(it => [it.id, ...(it.versions || []).map(v => v.id)])))));
   const target = () => { const m = lastReply(); if (!m) throw new Error(t('scenebook.studio.gal.openChatFirst')); return m; };
   const openJob = (j: Job) => openModal({ title: j.label || jobOff()[j.state] || '', cls: 'col', actions: [
     { label: t('scenebook.record'), ic: 'note', cls: 'ghost', onclick: () => { inspect({ scene: j.scene, config: j.config, ts: j.ts }); return false; } },
-    (j.state === 'failed' || j.state === 'uncertain') && cur().msgs?.includes(j.msg) && { label: t('scenebook.retry'), cls: 'primary', onclick: () => { try { j.seen = true; draw(j.msg, [j.scene], j.config, j.slot, true); reopen(); } catch (e) { toast(errText(e), 'err'); return false; } } }] },
+    (j.state === 'failed' || j.state === 'uncertain') && cur().msgs?.includes(j.msg) && { label: t('scenebook.retry'), cls: 'primary', onclick: () => { try { j.seen = true; draw(j.msg, [j.scene], j.config, j.slot, true, false, j.edit); reopen(); } catch (e) { toast(errText(e), 'err'); return false; } } }] },
     () => <><p>{j.error || t('scenebook.studio.gal.notFinal')}</p><small className="hint">{[configLine(j.config), when(j.ts)].filter(Boolean).join(' · ')}</small></>);
   const item = (a: Asset): ViewItem => ({ title: withPreset(sceneLabel(a) || chatName(a), a.preset), src: a.data, sub: [chatName(a), when(a.ts), configLine(a.config), a.seed != null ? `Seed ${a.seed}` : ''].filter(Boolean).join(' · '),
     actions: [
@@ -425,7 +436,7 @@ function GalleryPage({ reopen, all }: { reopen: () => void; all: Card[] }) {
       { label: t('scenebook.openAsScene'), ic: 'sliders', run: () => compose(target(), { initial: [a.scene || { ...blankScene(), title: a.title || '', prompt: a.prompt || '' }], config: a.config ? { ...a.config, seed: -1 } : null }) },
       hidden.has(a.id) ? { label: t('scenebook.studio.gal.unhide'), ic: 'eye', run: () => { unhide([a.id]); toast(t('scenebook.studio.gal.unhidden'), 'ok'); reopen(); } }
         : { label: t('scenebook.delete'), ic: 'trash', run: async () => { const how = await removeHow(1, sizeText(Math.round(String(a.data).length * 0.75))); if (!how) return; if (how === 'hide') { hide([a.id]); toast(t('scenebook.studio.gal.hiddenOne')); } else { await purgeAsset(a); toast(t('scenebook.studio.gal.deleted')); } reopen(); } }],
-    more: [{ label: t('scenebook.review.run'), ic: 'search', onclick: guard(() => review(a)) }, ...(a.review ? [{ label: t('scenebook.review.last'), ic: 'eye', onclick: () => showReview(a.review || {}) }] : []), { label: t('scenebook.record'), ic: 'note', onclick: () => inspect(a) }, ...(S.get('chats', chatOf(a)) ? [{ label: t('scenebook.studio.gal.goChat'), ic: 'chat', onclick: () => go('chat', chatOf(a)) }] : [])] });
+    more: [{ label: favs.has(a.id) ? t('scenebook.fav.remove') : t('scenebook.fav.add'), ic: 'heart', onclick: () => { const on = !isFav(a.id); fav(a.id, on); toast(on ? t('scenebook.fav.added') : t('scenebook.fav.removed')); } }, { label: t('scenebook.review.run'), ic: 'search', onclick: guard(() => review(a)) }, ...(a.review ? [{ label: t('scenebook.review.last'), ic: 'eye', onclick: () => showReview(a.review || {}) }] : []), { label: t('scenebook.record'), ic: 'note', onclick: () => inspect(a) }, ...(S.get('chats', chatOf(a)) ? [{ label: t('scenebook.studio.gal.goChat'), ic: 'chat', onclick: () => go('chat', chatOf(a)) }] : [])] });
   const read = async (c: Card) => { const a = await C.DB.get('assets', c.id) as unknown as Asset | undefined; return a?.data ? a : null; };
   // 목록은 가벼운 정보만 들고 있다: 그림을 열 때 그 한 장만 읽는다. 큰 그림에서 넘기면 지금 보이는 목록(검색 · 범위 그대로)의 앞뒤 그림으로 간다
   const open = guard(async (c: Card) => { const a = await read(c); if (!a) { toast(t('scenebook.studio.gal.gone')); reopen(); return; } const list = [...pics]; viewer(item(a), { count: list.length, index: Math.max(0, list.findIndex(x => x.id === c.id)), load: async i => { const x = await read(list[i]); return x ? item(x) : null; } }); });
@@ -433,7 +444,10 @@ function GalleryPage({ reopen, all }: { reopen: () => void; all: Card[] }) {
   const jobs = off ? [...I.queue()].reverse().filter(j => jobOff()[j.state] && (!q || [j.label, j.scene?.prompt, ...(j.scene?.characters || []).map(x => x.name)].join(' ').toLowerCase().includes(q))) : [];
   // 사진: 이 대화(또는 게시판)에 보낸 사진 · 앨범 — 그리지 않은 것도 글로 보인다 (src/photos)
   const photoScope = scope === 'photos' ? (chat?.id || '') : scope === 'feedphotos' ? 'feed' : '';
-  const hidScope = scope === 'hidden', pics = off || photoScope ? [] : all.filter(a => hidden.has(a.id) === hidScope && (scope !== 'chat' || mine(a)) && (scope !== 'loose' || (mine(a) && !used.has(a.id))) && (!inChat || chatOf(a) === inChat) && (!q || `${a.find || ''} ${chatName(a).toLowerCase()}`.includes(q)));
+  const hidScope = scope === 'hidden', favScope = scope === 'fav', inScope = off || photoScope ? [] : all.filter(a => hidden.has(a.id) === hidScope && (!favScope || favs.has(a.id)) && (scope !== 'chat' || mine(a)) && (scope !== 'loose' || (mine(a) && !used.has(a.id))) && (!inChat || chatOf(a) === inChat) && (!q || `${a.find || ''} ${chatName(a).toLowerCase()}`.includes(q)));
+  // 인물별 앨범: 이 범위의 그림에 많이 나오는 사람 (둘 이상일 때만 고르기를 보인다)
+  const tally = new Map<string, number>(); for (const a of inScope) for (const n of a.people || []) tally.set(n, (tally.get(n) || 0) + 1);
+  const names = [...tally.entries()].sort((x, y) => y[1] - x[1]).slice(0, 12).map(([n]) => n), pics = person ? inScope.filter(a => a.people?.includes(person)) : inScope;
   // 대화별 묶음: 가장 최근에 그린 대화부터, 표지는 그 대화의 가장 새 그림
   const groups = folders ? [...pics.reduce((m, a) => { const k = chatOf(a), g = m.get(k) || { id: k, n: 0, size: 0, top: a }; g.n++; g.size += a.size || 0; if (a.ts > g.top.ts) g.top = a; return m.set(k, g); }, new Map<string, { id: string; n: number; size: number; top: Card }>()).values()].sort((x, y) => y.top.ts - x.top.ts) : [];
   const total = off ? jobs.length : folders ? groups.length : pics.length, bytes = pics.reduce((n, a) => n + (a.size || 0), 0);
@@ -467,28 +481,32 @@ function GalleryPage({ reopen, all }: { reopen: () => void; all: Card[] }) {
         <p className="hint">{t('scenebook.studio.gal.st.note')}</p>
       </>);
   });
-  const scopeLabel = off ? t('scenebook.studio.gal.scopeUnfinished') : inChat ? chatName({ owner: 'chat:' + inChat }) : scope === 'chat' ? t('scenebook.studio.gal.thisChat') : scope === 'loose' ? t('scenebook.studio.gal.scopeLoose') : hidScope ? t('scenebook.studio.gal.scopeHidden') : t('scenebook.studio.gal.scopeAll');
+  const scopeLabel = (off ? t('scenebook.studio.gal.scopeUnfinished') : inChat ? chatName({ owner: 'chat:' + inChat }) : scope === 'chat' ? t('scenebook.studio.gal.thisChat') : scope === 'loose' ? t('scenebook.studio.gal.scopeLoose') : hidScope ? t('scenebook.studio.gal.scopeHidden') : favScope ? t('scenebook.studio.gal.scopeFav') : t('scenebook.studio.gal.scopeAll')) + (person ? ` · ${person}` : '');
   const countLine = folders ? t('scenebook.studio.gal.chatsLine', { chats: groups.length, n: pics.length, size: sizeText(bytes) }) : tn('scenebook.studio.gal.count', total, { scope: scopeLabel }) + (!off && bytes ? ` · ${t('scenebook.studio.gal.sizeAbout', { size: sizeText(bytes) })}` : '');
   // 날짜 머리줄 (그날 그린 장 수와 함께) — 지금 대화 안에서는 대화 이름 대신 시각을 적는다
   const dayCount = new Map<string, number>(); if (!folders && !off) for (const a of pics) { const k = dayKey(a.ts); dayCount.set(k, (dayCount.get(k) || 0) + 1); }
   const thisYear = new Date().getFullYear(), dayLabel = (ts: number) => fmtDate(ts, { ...(new Date(ts).getFullYear() !== thisYear ? { year: 'numeric' } : {}), month: 'long', day: 'numeric', weekday: 'short' });
   const oneChat = !!inChat || scope === 'chat' || scope === 'loose';
-  const tile = (a: Card) => { const picked = sel.has(a.id);
-    return <button key={a.id} type="button" className={'sb-shot' + (picked ? ' picked' : '')} title={a.hint || sceneLabel(a) || undefined} aria-label={t('scenebook.studio.gal.view', { title: sceneLabel(a) || chatName(a) })} {...(picking ? { 'aria-pressed': picked } : {})} onClick={() => (picking ? flip(a.id) : void open(a))}>
+  const tile = (a: Card) => { const picked = sel.has(a.id), liked = favs.has(a.id);
+    // 하트는 칸 옆에 따로 (단추 안에 단추를 둘 수 없다)
+    return <div key={a.id} className="sb-shot-cell"><button type="button" className={'sb-shot' + (picked ? ' picked' : '')} title={a.hint || sceneLabel(a) || undefined} aria-label={t('scenebook.studio.gal.view', { title: sceneLabel(a) || chatName(a) })} {...(picking ? { 'aria-pressed': picked } : {})} onClick={() => (picking ? flip(a.id) : void open(a))}>
       <Thumb id={a.id} />{picking ? <i className="sb-shot-pick" aria-hidden="true">{picked ? <Icon name="check" size={13} /> : null}</i> : null}{a.review ? <em className="sb-shot-mark" title={t('scenebook.studio.gal.hasReview')}>{t('scenebook.studio.gal.reviewMark')}</em> : null}
-      {sceneLabel(a) ? <span>{sceneLabel(a)}</span> : null}<small>{oneChat ? fmtDate(a.ts, { hour: 'numeric', minute: '2-digit' }) : chatName(a)}</small></button>; };   // 제목은 사람이 직접 붙였을 때만 (「삽화」 · 「장면 1」 같은 자리표시는 안 보인다)   // 날짜는 머리줄에 있다
+      {sceneLabel(a) ? <span>{sceneLabel(a)}</span> : null}<small>{oneChat ? fmtDate(a.ts, { hour: 'numeric', minute: '2-digit' }) : chatName(a)}</small></button>
+      {picking ? null : <button type="button" className="sb-heart" aria-pressed={liked} aria-label={liked ? t('scenebook.fav.remove') : t('scenebook.fav.add')} title={liked ? t('scenebook.fav.remove') : t('scenebook.fav.add')} onClick={() => fav(a.id, !liked)}><Icon name="heart" size={15} /></button>}</div>; };   // 제목은 사람이 직접 붙였을 때만 (「삽화」 · 「장면 1」 같은 자리표시는 안 보인다)   // 날짜는 머리줄에 있다
   const body: ReactNode[] = []; let lastDay = '';
   if (off) for (const j of jobs.slice(0, limit)) body.push(<button key={j.id} type="button" className="sb-shot" title={j.label || undefined} aria-label={t('scenebook.studio.gal.checkJob', { title: j.label || jobOff()[j.state] })} onClick={() => openJob(j)}><i className={`sb-shot-off ${j.state}`}>{jobOff()[j.state]}</i>{j.label ? <span>{j.label}</span> : null}<small>{j.error || configLine(j.config)}</small></button>);
   else if (folders) for (const g of groups.slice(0, limit)) body.push(<button key={g.id} type="button" className="sb-shot sb-folder" title={chatName({ owner: 'chat:' + g.id })} onClick={() => setScope('in:' + g.id)}><Thumb id={g.top.id} /><em className="sb-folder-n">{t('scenebook.studio.gal.picsN', { n: g.n })}</em><span>{chatName({ owner: 'chat:' + g.id })}</span><small>{[new Date(g.top.ts).toLocaleDateString(locale(), { ...(new Date(g.top.ts).getFullYear() !== thisYear ? { year: '2-digit' } : {}), month: 'numeric', day: 'numeric' }), g.size ? sizeText(g.size) : ''].filter(Boolean).join(' · ')}</small></button>);
   else for (const a of pics.slice(0, limit)) { const k = dayKey(a.ts); if (k !== lastDay) { lastDay = k; body.push(<h4 key={'d' + k} className="sb-gal-day"><span>{dayLabel(a.ts)}</span><small>{t('scenebook.studio.gal.picsN', { n: dayCount.get(k) || 0 })}</small></h4>); } body.push(tile(a)); }
   return <div className="sb-gallery-page">
     <div className="sb-gallery-bar"><input className="inp" type="search" placeholder={t('scenebook.studio.gal.searchPh')} aria-label={t('scenebook.studio.gal.search')} value={query} onChange={e => { setQuery(e.target.value); setLimit(PAGE); }} />
-      <Sel opts={[['all', t('scenebook.studio.gal.all')], ['chats', t('scenebook.studio.gal.byChat')], ...(chat ? [['chat', t('scenebook.studio.gal.thisChat')], ['loose', t('scenebook.studio.gal.loose')], ['photos', t('photos.scope')]] as [string, string][] : []), ['feedphotos', t('photos.scopeFeed')], ['failed', t('scenebook.studio.gal.unfinished')], ...(hidden.size || hidScope ? [['hidden', t('scenebook.studio.gal.hiddenScope', { n: all.filter(a => hidden.has(a.id)).length })] as [string, string]] : [])]} value={inChat ? 'chats' : scope} onChange={val => { stopPick(); setScope(val); }} />
+      <Sel opts={[['all', t('scenebook.studio.gal.all')], ['fav', t('scenebook.studio.gal.favScope')], ['chats', t('scenebook.studio.gal.byChat')], ...(chat ? [['chat', t('scenebook.studio.gal.thisChat')], ['loose', t('scenebook.studio.gal.loose')], ['photos', t('photos.scope')]] as [string, string][] : []), ['feedphotos', t('photos.scopeFeed')], ['failed', t('scenebook.studio.gal.unfinished')], ...(hidden.size || hidScope ? [['hidden', t('scenebook.studio.gal.hiddenScope', { n: all.filter(a => hidden.has(a.id)).length })] as [string, string]] : [])]} value={inChat ? 'chats' : scope} onChange={val => { stopPick(); setScope(val); }} />
       <IBtn ic="more" title={t('scenebook.more')} onClick={e => menu(e.currentTarget, [
         !off && !folders && !photoScope && pics.length ? { label: t('scenebook.studio.gal.pick'), ic: 'check', onclick: () => setPicking(true) } : null,
         { label: t('scenebook.studio.gal.storage'), ic: 'folder', onclick: storage },
         { label: t('scenebook.studio.refresh'), ic: 'refresh', onclick: reopen }, { label: t('scenebook.studio.gal.exportChat'), ic: 'import', onclick: exportChat }])} /></div>
     {inChat ? <div className="sb-gal-crumb"><button type="button" className="btn ghost" onClick={() => { stopPick(); setScope('chats'); }}><Icon name="left" size={15} />{t('scenebook.studio.gal.byChat')}</button><b>{scopeLabel}</b></div> : null}
+    {!photoScope && !off && !folders && names.length > 1 ? <div className="sb-chips sb-gal-people" role="group" aria-label={t('scenebook.studio.gal.byPerson')}>
+      {['', ...names].map(n => <button key={n || '*'} type="button" className={'chip' + (person === n ? ' on' : '')} aria-pressed={person === n} onClick={() => { setPerson(n); setLimit(PAGE); setSel(new Set()); }}>{n || t('scenebook.studio.gal.allPeople')}</button>)}</div> : null}
     {photoScope ? <PhotosView key={photoScope} chatId={photoScope === 'feed' ? undefined : photoScope} feed={photoScope === 'feed'} query={q} /> : <>
     {picking ? <div className="sb-gal-pickbar" role="status">
       <b>{t('scenebook.studio.gal.picked', { n: sel.size })}{sel.size ? <small>{` · ${sizeText(selBytes)}`}</small> : null}</b>
@@ -498,7 +516,7 @@ function GalleryPage({ reopen, all }: { reopen: () => void; all: Card[] }) {
     </div> : <p className="hint" role="status">{countLine}</p>}
     <div className={'sb-gallery' + (folders ? ' sb-gal-chats' : '')}>
       {body}
-      {!total ? <Empty>{off ? (q ? t('scenebook.studio.gal.noJobMatch') : t('scenebook.studio.gal.noJobs')) : q ? t('scenebook.studio.gal.noMatch') : hidScope ? t('scenebook.studio.gal.noHidden') : t('scenebook.studio.gal.empty')}</Empty> : null}
+      {!total ? <Empty>{off ? (q ? t('scenebook.studio.gal.noJobMatch') : t('scenebook.studio.gal.noJobs')) : q ? t('scenebook.studio.gal.noMatch') : hidScope ? t('scenebook.studio.gal.noHidden') : favScope ? t('scenebook.studio.gal.noFav') : t('scenebook.studio.gal.empty')}</Empty> : null}
       {limit < total ? <div ref={more} className="sb-gal-more"><button type="button" className="btn ghost" onClick={() => setLimit(l => l + PAGE)}>{t('scenebook.studio.gal.loadMore', { n: total - limit })}</button></div> : null}</div></>}
   </div>;
 }
@@ -522,7 +540,7 @@ function QueuePage({ reopen }: { reopen: () => void }) {
     {!items.length ? <Empty>{t('scenebook.studio.queue.empty')}</Empty> : <div className="col">{items.map(j => <div key={j.id} className={`sb-job ${j.state}`}><span className="sb-job-state">{jobLabels()[j.state] || j.state}</span>
       <div className="col">{j.label ? <b>{j.label}</b> : null}<small>{[configLine(j.config), j.automatic ? t('scenebook.studio.queue.auto') : t('scenebook.studio.queue.manual'), j.slot ? t('scenebook.studio.queue.redraw') : '', new Date(j.ts).toLocaleTimeString(locale())].filter(Boolean).join(' · ')}</small>{j.error ? <small className="err">{j.error}</small> : null}</div>
       {j.state === 'waiting' ? <IBtn ic="x" title={t('scenebook.studio.queue.cancelJob')} cls="tiny" onClick={() => { I.cancelWaiting(x => x === j); }} /> : null}
-      {(j.state === 'failed' || j.state === 'uncertain' || j.state === 'cancelled') && cur().msgs?.includes(j.msg) ? <Btn label={t('scenebook.retry')} cls="ghost" onClick={guard(() => { j.seen = true; draw(j.msg, [j.scene], j.config, j.slot, true); })} /> : null}
+      {(j.state === 'failed' || j.state === 'uncertain' || j.state === 'cancelled') && cur().msgs?.includes(j.msg) ? <Btn label={t('scenebook.retry')} cls="ghost" onClick={guard(() => { j.seen = true; draw(j.msg, [j.scene], j.config, j.slot, true, false, j.edit); })} /> : null}
       {j.state === 'done' && cur().msgs?.includes(j.msg) ? <Btn label={t('scenebook.studio.queue.view')} cls="ghost" onClick={() => { go('chat', j.chat.id); setTimeout(() => chatApi.scrollTo(j.msg.id), 400); }} /> : null}</div>)}</div>}
   </div>;
 }
