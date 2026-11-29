@@ -102,5 +102,14 @@ await start({
     setTimeout(warm, 2000);
   },
 });
-// 서버 터미널에 이 브라우저가 붙었다고 한 줄 남긴다 (새 버전이 열렸는지 확인용)
-termLog('info', `● app opened · ${/Mobi|Android/i.test(navigator.userAgent) ? 'mobile' : 'desktop'} · ${location.host}`);
+// 서버 터미널에 이 브라우저가 붙었다고 한 줄 남긴다 (새 버전이 열렸는지 + 부팅 단계별 시간 확인용)
+const bootStat = (() => {
+  try {
+    const m = (k: string) => performance.getEntriesByName('dl:' + k).at(-1)?.startTime;
+    const s = m('start'), b = m('before'), l = m('load'), p = m('pages'), t = m('thumbs'), g = m('go');
+    if (s == null || g == null) return '';
+    const d = (a?: number, c?: number) => a != null && c != null ? Math.max(0, Math.round(c - a)) : '-';
+    return ` · boot ${Math.round(g)}ms (js ${Math.round(s)} · pre ${d(s, b)} · load ${d(b, l)} · pages ${d(l, p)} · pic ${d(p, t)})`;
+  } catch { return ''; }
+})();
+termLog('info', `● app opened · ${/Mobi|Android/i.test(navigator.userAgent) ? 'mobile' : 'desktop'} · ${location.host}${bootStat}`);

@@ -1,1 +1,0 @@
-import{Tx as e,vb as t,xb as n}from"./boot-ChxXnKXL.js";var r=e=>e instanceof Error?e.message:String(e),i=()=>{n.page===`home`?e(`chars`,null):t()};export{i as n,r as t};

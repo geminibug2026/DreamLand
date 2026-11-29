@@ -3,7 +3,7 @@
 // 기능은 src/features/*.tsx 가 shell.pages 안에서 등록한다
 import { watchBootSnap } from './bootsnap';
 import { wireNotify } from './notify';
-import { thumbsWarm, warmThumbsFor } from './blobUrl';
+import { warmThumbsFor } from './blobUrl';
 import { S, h, on, Vault, Secrets, debounce, isNetFail, hasStoredSettings } from './core';
 import { PROVIDERS } from './engine';
 import { go, preloadPage, route } from './router';
@@ -83,7 +83,8 @@ export async function start(opts: Shell = {}) {
       ...topChats.map(c => S.get('chars', c.charIds[0])?.avatar),
     ];
     const illWarm = target === 'chat' && lastC ? S.msgsFast(lastC.id).then(async list => (await import('./illust')).Illust.warm((await import('./illust')).Illust.tailIds(list))).catch(() => { }) : Promise.resolve();
-    await Promise.race([Promise.all([warmThumbsFor(priorityAvatars), thumbsWarm, illWarm]), new Promise(r => setTimeout(r, 600))]); pm('thumbs');
+    // 보이는 핵심 초상(성도 가운데 · 대화 머리 · 최근 대화)과 끝쪽 삽화만 짧게 기다리고(최대 250ms), 나머지 36장 백그라운드 예열은 첫 화면을 막지 않는다
+    await Promise.race([Promise.all([warmThumbsFor(priorityAvatars), illWarm]), new Promise(r => setTimeout(r, 250))]); pm('thumbs');
     go(target, target === 'chat' ? S.settings.lastChat : undefined); pm('go'); watchBootSnap(); wireNotify();
     // 키 보호: 서버가 있으면 키를 서버 파일로 옮기고 브라우저에는 꼬리표만 남긴다
     const baseOf = (c: { provider: string }) => (PROVIDERS as Record<string, { base?: string } | undefined>)[c.provider]?.base || '';

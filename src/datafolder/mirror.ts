@@ -74,9 +74,10 @@ function mtx<T>(db: IDBDatabase, store: string, mode: IDBTransactionMode, fn: (o
  *  서버에 "이 기기가 마지막으로 본 뒤 다른 기기가 썼나"만 먼저 묻고, 그렇다고 할 때만 목록을 받는다 (보통은 작은 요청 하나).
  *  받는 것: 이 브라우저가 바꾸지 않은 것만 — 보낼 줄에 없고, 지금 값이 마지막으로 서버와 같았던 판(base)과 같은 것 · 서버에만 새로 생긴 것.
  *  둘 다 바뀐 것 · 지운 것 · 너무 많은 것은 켠 뒤 맞추기(예전 흐름)에 맡긴다. 값을 다 받은 뒤에만 쓴다 (반쯤 쓰다 마는 일이 없게). 받은 수를 돌려준다 */
-export async function prePull(DB: MirrorDb, timeoutMs = 1500): Promise<number> {
+export async function prePull(DB: MirrorDb, timeoutMs = 450): Promise<number> {
   if (lsGet('dl-datafolder') === 'off') return 0;
   const dev = lsGet('dl-mirror-dev'), epoch = lsGet(EPOCH_KEY) || ''; if (!dev) return 0;
+  const deadline = Date.now() + timeoutMs;
   const ac = new AbortController(), timer = setTimeout(() => ac.abort(), timeoutMs);
   try {
     const r = await Server.get('store/changed?dev=' + encodeURIComponent(dev), { cache: 'no-store', signal: ac.signal }); if (!r.ok) return 0;
@@ -91,6 +92,7 @@ export async function prePull(DB: MirrorDb, timeoutMs = 1500): Promise<number> {
     const metas = await lr.json() as Meta[];
     const want: Meta[] = [];
     for (const m of metas) {
+      if (Date.now() > deadline) return 0;   // 시간 상한을 넘기면 첫 화면을 막지 않고 켠 뒤 reconcile 에 맡긴다
       if (!STORES.includes(m.store) || skip(m.store, m.id)) continue;
       const k = keyOf(m.store, m.id); if (inQ.has(k)) continue;   // 이 브라우저가 바꾸고 아직 못 보낸 것
       const B = base.get(k); if (B === m.hash) continue;

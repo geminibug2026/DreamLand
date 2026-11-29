@@ -298,13 +298,26 @@ async function readMeta(file) {
     for (; ;) { const b = Buffer.alloc(size); const { bytesRead } = await fh.read(b, 0, size, pos); acc = Buffer.concat([acc, b.subarray(0, bytesRead)]); const i = acc.indexOf(10); if (i >= 0) return JSON.parse(acc.subarray(0, i).toString('utf8')); if (!bytesRead) return null; pos += bytesRead; size *= 2; }
   } finally { await fh.close(); }
 }
+const metaMemo = new Map();
+async function readMetaCached(file) {
+  const st = await fsp.stat(file).catch(() => null); if (!st || !st.isFile()) return null;
+  const hit = metaMemo.get(file); if (hit && hit.mtime === st.mtimeMs && hit.size === st.size) return hit.meta;
+  const meta = await readMeta(file);
+  if (meta) { metaMemo.set(file, { mtime: st.mtimeMs, size: st.size, meta }); if (metaMemo.size > 20000) metaMemo.clear(); }
+  return meta;
+}
 async function storeNames() { try { return (await fsp.readdir(STORE_DIR, { withFileTypes: true })).filter(d => d.isDirectory() && storeOk(d.name)).map(d => d.name); } catch { return []; } }
 async function listMetas(only) {
-  const out = [];
+  const files = [];
   for (const s of await storeNames()) {
     if (only && s !== only) continue;
-    for (const f of await fsp.readdir(path.join(STORE_DIR, s))) { if (!f.endsWith('.json') || f.startsWith('.')) continue; try { const m = await readMeta(path.join(STORE_DIR, s, f)); if (m) out.push(m); } catch { } }
+    const dir = path.join(STORE_DIR, s);
+    for (const f of await fsp.readdir(dir).catch(() => [])) if (f.endsWith('.json') && !f.startsWith('.')) files.push(path.join(dir, f));
   }
+  const out = []; let idx = 0;
+  await Promise.all(Array.from({ length: Math.min(16, files.length) }, async () => {
+    while (idx < files.length) { const f = files[idx++]; try { const m = await readMetaCached(f); if (m) out.push(m); } catch { } }
+  }));
   return out;
 }
 async function moveAside(kind, store, id, note) {   // _trash 또는 _conflicts 로 옮긴다 (지우지 않는다)
@@ -315,11 +328,25 @@ async function moveAside(kind, store, id, note) {   // _trash 또는 _conflicts 
   return true;
 }
 let lastWrite = 0;
-// 기기(브라우저)마다 "마지막으로 서버 목록을 본 뒤 다른 기기가 쓴 것이 있나" (메모리에만 — 서버를 다시 켜면 모두 '모름'으로 본다).
-// 켤 때 이것만 물어보고, 다른 기기가 쓴 것이 있을 때만 목록을 받아 앱이 그리기 전에 받아 둔다 (켠 뒤 받아 와서 화면을 새로 여는 일이 없게)
+// 기기(브라우저)마다 "마지막으로 서버 목록을 본 뒤 다른 기기가 쓴 것이 있나" — STORE_DIR/.devseen.json 에도 적어 두어
+// git pull 뒤 서버를 다시 켜더라도 같은 기기라면 첫 화면을 막고 전체 목록을 다시 훑지 않는다 (다른 기기가 썼거나 복원했을 때만 foreign: true)
+const DEV_SEEN_FILE = path.join(STORE_DIR, '.devseen.json');
 const devSeen = new Map();
-const noteWrite = dev => { for (const [d, s] of devSeen) if (d !== dev) s.foreign = true; };
-const sawList = dev => { if (!dev) return; devSeen.delete(dev); devSeen.set(dev, { foreign: false }); if (devSeen.size > 200) devSeen.delete(devSeen.keys().next().value); };
+try {
+  const raw = JSON.parse(fs.readFileSync(DEV_SEEN_FILE, 'utf8'));
+  if (raw && typeof raw === 'object') for (const [d, f] of Object.entries(raw)) if (d && typeof f === 'boolean') devSeen.set(d.slice(0, 64), { foreign: f });
+} catch { /* 첫 실행 또는 아직 없음 */ }
+let devSaveTimer = null;
+const saveDevSeen = () => {
+  if (devSaveTimer) return;
+  devSaveTimer = setTimeout(() => {
+    devSaveTimer = null;
+    const obj = {}; for (const [d, s] of devSeen) obj[d] = !!s.foreign;
+    atomicWrite(DEV_SEEN_FILE, JSON.stringify(obj)).catch(() => { });
+  }, 400);
+};
+const noteWrite = dev => { let ch = false; for (const [d, s] of devSeen) if (d !== dev && !s.foreign) { s.foreign = true; ch = true; } if (ch) saveDevSeen(); };
+const sawList = dev => { if (!dev) return; const prev = devSeen.get(dev); devSeen.delete(dev); devSeen.set(dev, { foreign: false }); if (devSeen.size > 200) devSeen.delete(devSeen.keys().next().value); if (!prev || prev.foreign) saveDevSeen(); };
 /** 레코드 하나 쓰기 (serial 안에서 부른다). value 는 브라우저가 보낸 JSON 값 */
 async function putRec(store, id, value, { dev = '', base, at, keep } = {}) {
   let str = JSON.stringify(value === undefined ? null : value); str = scrubSecrets(str); value = JSON.parse(str);
@@ -454,7 +481,7 @@ async function restoreBackup(name) {
   });
   let trashed = 0;
   for (const m of await listMetas()) if (!keepKeys.has(recPath(m.store, m.id).toLowerCase())) { await moveAside('_trash', m.store, m.id, '복원: ' + name); trashed++; }
-  lastWrite = clock(); devSeen.clear();   // 복원: 모든 기기가 '모름'
+  lastWrite = clock(); devSeen.clear(); saveDevSeen();   // 복원: 모든 기기가 '모름'
   return { records: n, written, trashed, pre: pre?.name || '', epoch: newEpoch() };
 }
 let lastDaily = '', lastBig = 0;
@@ -1068,7 +1095,7 @@ async function staleBuild() {
 
 module.exports = { Store, server };
 if (require.main !== module) return;
-cleanTmp(STORE_DIR).then(() => cleanTmp(BACKUP_DIR)).then(() => kickDaily()).catch(e => console.error('자료 폴더 확인 실패', e));
+setTimeout(() => cleanTmp(STORE_DIR).then(() => cleanTmp(BACKUP_DIR)).then(() => kickDaily()).catch(e => console.error('자료 폴더 확인 실패', e)), 5000);
 server.on('error', e => {
   if (e.code === 'EADDRINUSE') console.error(`\n  ${PORT}번 포트를 이미 쓰고 있어요. 드림랜드가 이미 켜져 있다면 브라우저에서 http://localhost:${PORT} 를 열어 주세요.\n  다른 포트로 열려면 PORT 환경 변수를 정해 주세요. (예: PORT=4180)\n`);
   else console.error(e);
