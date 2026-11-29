@@ -17,7 +17,9 @@ export type MemoryViews = MemoryUi & {
   dossierChars(mem: Mem): number;
   latestStatus?(msgs: Msg[]): { when?: string; place?: string } | null;
   statusHistory?(msgs: Msg[]): { msgId?: string; mesId?: number; when?: string; place?: string; weather?: string }[];
-  summarize(chat: ChatM, mem: Mem, o?: { flush?: boolean }): Promise<number>;
+  summarize(chat: ChatM, mem: Mem, o?: { flush?: boolean; flushGaps?: boolean; msgs?: Msg[] }): Promise<number>;
+  summarizedTurnMask?(mem: Mem): boolean[];
+  unsummarizedTurns?(mem: Mem): number;
   rebuildSummaries(chat: ChatM, mem: Mem, o?: { stop?: () => boolean; onProgress?: (done: number, total: number) => void }): Promise<number | null | undefined>;
   chunkText(chat: ChatM, mem: Mem, from: number, to: number, signal?: AbortSignal, strict?: boolean): Promise<string>;
   chunkRecord?(chat: ChatM, mem: Mem, from: number, to: number, signal?: AbortSignal, strict?: boolean): Promise<{ text: string; unverified: string[] }>;

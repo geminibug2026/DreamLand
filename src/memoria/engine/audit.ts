@@ -206,15 +206,23 @@ export const Auditor = {
   },
   async skip(mem: Mem, key: string) { const st = stateOf(mem); st.skip = [...new Set([...(st.skip || []), key])].slice(-60); await Memory.save(mem); },
   async unskip(mem: Mem) { delete stateOf(mem).skip; await Memory.save(mem); },
-  /** 대기 중인 빈 범위를 요약해 제자리에 끼운다 (범위마다 호출 1회 · 한 번에 둘까지). 실패한 범위는 남겨 두고 다음에 다시 한다 */
+  /** 대기 중인 빈 범위를 요약해 제자리에 끼운다 (큰 빈칸은 요약 주기 단위로 나눈다 · 한 번에 두 구간까지). 실패한 범위는 남겨 두고 다음에 다시 한다 */
   async fillGaps(chat: ChatM, mem: Mem, signal?: AbortSignal): Promise<number> {
-    const st = stateOf(mem); let made = 0;
+    const st = stateOf(mem), n = Math.max(3, +(chat?.mode === 'talk' && +Memory.cfg().chunkTurnsTalk > 0 ? Memory.cfg().chunkTurnsTalk : Memory.cfg().chunkTurns) || 8);
+    const spanOf = (k: number) => Math.max(1, Math.round(Number(mem.turns[k]?.span) || 1));
+    let made = 0;
     for (const [a, b] of pendingGaps(mem).slice(0, 2)) {
-      await Memory.waitForChatIdle('요약·서고 정리');
-      try {
-        const r = await Memory.chunkRecord(chat, mem, a, b, signal, true); if (stale(chat, mem)) return made;
-        mem.chunks.push({ id: 'c' + uid(), from: a, to: b, text: r.text, ...(r.unverified.length ? { unverified: r.unverified } : {}) }); mem.chunks.sort((x, y) => x.from - y.from); made++;
-      } catch (e) { const err = e as Error; if (err?.name === 'AbortError' || signal?.aborted) throw e; Memory.logActivity('error', tr('memoria.audit.log.fillFail', { from: a + 1, to: b + 1, why: err?.message || String(e) }), { chatId: chat.id }); break; }
+      let failed = false;
+      for (let k = a; k <= b;) {
+        let sum = 0, to = k; while (to <= b && sum < n) sum += spanOf(to++); to--;
+        await Memory.waitForChatIdle('요약·서고 정리');
+        try {
+          const r = await Memory.chunkRecord(chat, mem, k, to, signal, true); if (stale(chat, mem)) return made;
+          if (r.text) { mem.chunks.push({ id: 'c' + uid(), from: k, to, text: r.text, ...(r.unverified.length ? { unverified: r.unverified } : {}) }); mem.chunks.sort((x, y) => x.from - y.from); made++; }
+        } catch (e) { const err = e as Error; if (err?.name === 'AbortError' || signal?.aborted) throw e; Memory.logActivity('error', tr('memoria.audit.log.fillFail', { from: k + 1, to: to + 1, why: err?.message || String(e) }), { chatId: chat.id }); failed = true; break; }
+        k = to + 1;
+      }
+      if (failed) break;
     }
     st.gaps = pendingGaps(mem); if (!st.gaps.length) { delete st.gaps; delete st.gapsAt; } else st.gapsAt = sumCount(mem);
     await Memory.save(mem);

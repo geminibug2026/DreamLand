@@ -18,7 +18,7 @@ import { latestStat, pinsOf } from './vars';
 import { pickFiles } from '../lib/core';
 import { Illust } from '../lib/illust';
 import { Mini } from './Minis';
-import { Bag } from './Bag';
+import { Bag } from './BagUi';
 import { clipFor, loadClips, makeClip, pingVideo, removeClip, videoCfg } from './video';
 import { quickCall } from '../lib/engine';
 import { msgText } from '../lib/core';

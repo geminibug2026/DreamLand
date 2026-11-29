@@ -24,9 +24,9 @@ const SOFT_KINDS: readonly string[] = SECRET_KINDS, KIND_MARK: Record<string, st
 type Chat = ChatM | null | undefined;
 type Progress = (done: number, total: number) => void;
 /** 묶음 요약 옵션 */
-export interface SummarizeChunkOpts { signal?: AbortSignal; flushAll?: boolean; onProgress?: Progress | null; shouldStop?: (() => boolean) | null; strict?: boolean }
+export interface SummarizeChunkOpts { signal?: AbortSignal; flushAll?: boolean; flushGaps?: boolean; msgs?: Msg[]; onProgress?: Progress | null; shouldStop?: (() => boolean) | null; strict?: boolean }
 /** 화면이 부르는 요약 옵션 */
-export interface SummarizeOpts { signal?: AbortSignal; flush?: boolean; strict?: boolean; onProgress?: Progress | null; stop?: (() => boolean) | null }
+export interface SummarizeOpts { signal?: AbortSignal; flush?: boolean; flushGaps?: boolean; msgs?: Msg[]; strict?: boolean; onProgress?: Progress | null; stop?: (() => boolean) | null }
 export interface RebuildOpts { signal?: AbortSignal; onProgress?: Progress | null; stop?: (() => boolean) | null }
 /** 서고 정리 결과 */
 export interface ConsolidationStats { merged: number; dropped: number; reweighted: number }
@@ -102,9 +102,13 @@ const transcriptCache = new WeakMap<Msg, { raw: string; text: string; terms: Set
 export interface Part3 {
   restoreHidden(chat: ChatM | null | undefined, mem: Mem, msgs: Msg[] | null | undefined, keep?: number): number;
   transcriptRecall(chat: ChatM | null | undefined, mem: Mem, msgs: Msg[] | null | undefined, queries: unknown[], opt?: { force?: boolean; max?: number }): TranscriptHit[];
-  previousSummariesForContext(mem: Mem): string;
-  prevSummaries(mem: Mem): string;
+  previousSummariesForContext(mem: Mem, beforeTurn?: number): string;
+  prevSummaries(mem: Mem, beforeTurn?: number): string;
   summaryCoveredTurn(mem: Mem): number;
+  summarizedTurnMask(mem: Mem): boolean[];
+  uncoveredTurnSpans(mem: Mem): { from: number; to: number; closed: boolean }[];
+  unsummarizedTurns(mem: Mem): number;
+  summarizedMsgIndices(mem: Mem, msgs: Msg[]): Set<number>;
   digestTag(t: Turn, i: number): string;
   chunkText(chat: Chat, mem: Mem, from: number, to: number, signal?: AbortSignal, strict?: boolean, opts?: { threads?: boolean }): Promise<string>;
   chunkRecord(chat: Chat, mem: Mem, from: number, to: number, signal?: AbortSignal, strict?: boolean, opts?: { threads?: boolean }): Promise<ChunkRecord>;
@@ -173,17 +177,49 @@ export interface Part3 {
 }
 
 export const part3: Part3 & ThisType<MemoryApi> = {
-  /** 요약 호출에 붙이는 앞선 요약들 — 이름 · 시간 · 장소 · 관계가 이어지게 (사건을 되풀이하라는 뜻이 아니다) */
-  previousSummariesForContext(mem) {
+  /** 요약 호출에 붙이는 앞선 요약들 — 이름 · 시간 · 장소 · 관계가 이어지게 (사건을 되풀이하라는 뜻이 아니다). beforeTurn 을 주면 그보다 앞선 요약만 시간순으로 붙인다 */
+  previousSummariesForContext(mem, beforeTurn) {
     const count = this.cfg().summaryContextCount ?? 3; if (count === 0) return '';
-    const all = [...mem.arcs.map(s => ({ ...s, tag: s.carried ? 'earlier chat' : `t${s.from + 1}–t${s.to + 1}` })), ...mem.chunks.map(s => ({ ...s, tag: `t${s.from + 1}–t${s.to + 1}` }))];
+    const carried = mem.arcs.filter(s => s.carried).map(s => ({ ...s, tag: 'earlier chat' }));
+    const local = [
+      ...mem.arcs.filter(s => !s.carried).map(s => ({ ...s, tag: `t${s.from + 1}–t${s.to + 1}` })),
+      ...mem.chunks.map(s => ({ ...s, tag: `t${s.from + 1}–t${s.to + 1}` })),
+    ].filter(s => beforeTurn == null || s.to < beforeTurn).sort((a, b) => a.from - b.from);
+    const all = [...carried, ...local];
     const picked = count < 0 ? all : all.slice(-count);
     return picked.length ? `Previous summaries (for continuity of names, time, place, relationships — do not restate their events):\n${picked.map(s => `[${s.tag}] ${s.text}`).join('\n')}\n` : '';
   },
-  prevSummaries(mem) { return this.previousSummariesForContext(mem); },
+  prevSummaries(mem, beforeTurn) { return this.previousSummariesForContext(mem, beforeTurn); },
   /** 요약이 이미 다룬 턴 수 (묶음 · 연대기 · 건너뛴 창 커서 중 가장 뒤). 다음에 요약할 턴의 번호(0부터)와 같다 */
   summaryCoveredTurn(mem) {
     return Math.min(mem.turns.length, Math.max(mem.chunked || 0, mem.chunks.reduce((a, c) => Math.max(a, (c.to ?? -1) + 1), 0), mem.arcs.filter(a => !a.carried).reduce((a, c) => Math.max(a, (c.to ?? -1) + 1), 0)));
+  },
+  /** 각 턴이 비어 있지 않은 요약(묶음 · 연대기)으로 실제로 덮여 있는지 (0부터) */
+  summarizedTurnMask(mem) {
+    const mask = new Array<boolean>(mem.turns.length).fill(false);
+    for (const s of [...mem.chunks, ...mem.arcs.filter(a => !a.carried)]) {
+      if (!String(s.text || '').trim()) continue;
+      const a = Math.max(0, s.from), b = Math.min(mem.turns.length - 1, s.to);
+      for (let i = a; i <= b; i++) mask[i] = true;
+    }
+    return mask;
+  },
+  /** 요약이 덮지 않은 턴 구간들 (시간순). closed = 뒤쪽에 이미 다른 요약이 있는 빈 구간(앞부분 색인 · 요약 삭제 · 실패 턴 복구로 생긴 빈칸) */
+  uncoveredTurnSpans(mem) {
+    const T = mem.turns.length, mask = this.summarizedTurnMask(mem), tailStart = this.summaryCoveredTurn(mem);
+    const spans: { from: number; to: number; closed: boolean }[] = [];
+    for (let i = 0; i < tailStart; i++) {
+      if (mask[i]) continue;
+      let j = i; while (j + 1 < tailStart && !mask[j + 1]) j++;
+      if (mem.turns.slice(i, j + 1).some(t => t.digest && !t.failed)) spans.push({ from: i, to: j, closed: true });
+      i = j;
+    }
+    if (tailStart < T) spans.push({ from: tailStart, to: T - 1, closed: false });
+    return spans;
+  },
+  /** 아직 어느 요약에도 들어가지 않은(턴 기록이 있는) 턴 수 — 끝자락과 앞쪽 빈 구간을 모두 센다 */
+  unsummarizedTurns(mem) {
+    return this.uncoveredTurnSpans(mem).reduce((n, s) => n + mem.turns.slice(s.from, s.to + 1).filter(t => t.digest && !t.failed).length, 0);
   },
   /** 요약에 넘기는 턴 기록의 꼬리표 — 순서(tN), 결정적 턴 표시(★), 작중 시간 · 장소. i = 0부터 세는 턴 번호 */
   digestTag(t, i) {
@@ -232,7 +268,7 @@ export const part3: Part3 & ThisType<MemoryApi> = {
     let text = '', unverified: string[] = [];
     try {
       const refBlock = await this.buildReferenceBlock(chat, { lean: true });   // 카드 본문은 다시 보내지 않는다 — 이름만
-      const userPrompt = [refBlock, this.previousSummariesForContext(mem), threadBlock, staleBlock, keyFactsBlock(mem, from, to, parts.join(' ')), `Turn digests to weave:\n${parts.join('\n')}`].filter(Boolean).join('\n');
+      const userPrompt = [refBlock, this.previousSummariesForContext(mem, from), threadBlock, staleBlock, keyFactsBlock(mem, from, to, parts.join(' ')), `Turn digests to weave:\n${parts.join('\n')}`].filter(Boolean).join('\n');
       const sysPrompt = `${this.promptText('chunk')}${threadDirective}${staleDirective}\n\n${this.languageDirective()}`;
       let reply = splitClosedLine(await this.call(chat, sysPrompt, userPrompt, 4000, signal, 'summary'));
       text = cleanMultiline(sanitizeRecord(reply.text), 2000);
@@ -283,21 +319,46 @@ export const part3: Part3 & ThisType<MemoryApi> = {
    * flushAll — 주기를 다 못 채운 마지막 자투리까지 ("지금 요약" · 전체 다시 만들기) · onProgress(done, total) · shouldStop() 이 true 면 다음 창부터 멈춘다 · strict — 실패하면 오류를 던진다.
    * 미요약 범위가 크게 밀렸어도(일괄 색인 · 기록 실패 구간) 한 덩이로 삼키지 않고 n턴 창 단위로 나눈다. 턴 기록이 없어 건너뛴 창도 "지나갔다"고 기억한다(mem.chunked)
    */
-  async maybeSummarizeChunk(chat, mem, { signal, flushAll = false, onProgress = null, shouldStop = null, strict = false } = {}) {
+  async maybeSummarizeChunk(chat, mem, { signal, flushAll = false, flushGaps = false, msgs, onProgress = null, shouldStop = null, strict = false } = {}) {
     // n = 요약 하나에 담을 답장 수. 묶음 기록은 기록 하나가 답장 여러 개를 덮으므로(span) 기록 수가 아니라 덮은 답장 수로 센다 — 예전 기록은 하나가 답장 하나
     const cfg = this.cfg(), n = chunkTurnsOf(cfg, chat), spanOf = (k: number) => Math.max(1, Math.round(Number(mem.turns[k]?.span) || 1));
-    /** from 부터 답장 n 개를 채우는 창: 끝 자리(포함)와 덮은 답장 수 */
-    const windowFrom = (from: number) => { let sum = 0, k = from; while (k < mem.turns.length && sum < n) sum += spanOf(k++); return { to: k - 1, sum }; };
-    let covered = this.summaryCoveredTurn(mem), made = 0, done = 0, total = 0;
-    for (let k = covered; k < mem.turns.length;) { const w = windowFrom(k); if (!flushAll && w.sum < n) break; total++; k = w.to + 1; }
-    for (;;) {
-      if (covered >= mem.turns.length) break;
-      const w = windowFrom(covered); if (!flushAll && w.sum < n) break;
+    /** from 부터 end 까지 답장 n 개를 채우는 창: 끝 자리(포함)와 덮은 답장 수 */
+    const windowIn = (from: number, end: number) => { let sum = 0, k = from; while (k <= end && sum < n) sum += spanOf(k++); return { to: k - 1, sum }; };
+    // 앞쪽 빈 구간(뒤에 이미 요약이 있는 구간)이 더는 커지지 않을 상태인지 본다 — 일괄 색인 도중에 1턴짜리 자잘한 요약이 생기지 않게, 그 구간의 미기록 답장이 다 채워졌을 때만 자투리를 마감한다
+    let msgOrder: Map<string, number> | null = null, recIds: Set<string> | null = null;
+    const gapComplete = (sFrom: number, sTo: number) => {
+      if (flushAll || flushGaps) return true;
+      if (!Array.isArray(msgs) || !msgs.length) return false;
+      if (!msgOrder) { msgOrder = new Map(msgs.map((m, i) => [m.id, i])); recIds = this.coveredByTurns(mem, msgs, false); }
+      const startIdx = sFrom > 0 ? (msgOrder.get(mem.turns[sFrom - 1].msgId) ?? -1) + 1 : 0;
+      const boundIdx = sTo + 1 < mem.turns.length ? (msgOrder.get(mem.turns[sTo + 1].msgId) ?? msgs.length) : (msgOrder.get(mem.turns[sTo].msgId) ?? -1) + 1;
+      for (let i = Math.max(0, startIdx); i < Math.min(msgs.length, boundIdx); i++) if (this.recordable(msgs[i]) && !recIds!.has(msgs[i].id)) return false;
+      return true;
+    };
+    const jobs: { from: number; to: number; closed: boolean }[] = [];
+    for (const sp of this.uncoveredTurnSpans(mem)) {
+      const flush = sp.closed ? gapComplete(sp.from, sp.to) : flushAll;
+      for (let k = sp.from; k <= sp.to;) {
+        const w = windowIn(k, sp.to); if (!flush && w.sum < n) break;
+        jobs.push({ from: k, to: w.to, closed: sp.closed });
+        k = w.to + 1;
+      }
+    }
+    let made = 0, done = 0; const total = jobs.length;
+    for (const { from, to, closed } of jobs) {
       if (shouldStop?.()) break;
-      const from = covered, to = w.to; covered = to + 1;
       const { text, unverified } = await this.chunkRecord(chat, mem, from, to, signal, strict, { threads: true });
-      if (!text) { mem.chunked = covered; onProgress?.(++done, total); continue; }   // 턴 기록이 하나도 없는 창
-      mem.chunks.push({ id: 'c' + uid(), from, to, text, ...(unverified.length ? { unverified } : {}) }); mem.chunked = covered; made++; onProgress?.(++done, total);
+      if (!text) { if (!closed) mem.chunked = Math.max(mem.chunked || 0, to + 1); onProgress?.(++done, total); continue; }   // 턴 기록이 하나도 없는 창
+      mem.chunks.push({ id: 'c' + uid(), from, to, text, ...(unverified.length ? { unverified } : {}) });
+      mem.chunks.sort((a, b) => a.from - b.from);
+      mem.chunked = Math.max(mem.chunked || 0, to + 1);
+      made++; onProgress?.(++done, total);
+    }
+    // 채워진 빈 구간이 검사 대기열(audit.gaps)에 있었으면 걷어 낸다
+    if (made && Array.isArray(mem.audit?.gaps) && mem.audit!.gaps!.length) {
+      const secs = [...mem.chunks, ...mem.arcs.filter(a => !a.carried)];
+      mem.audit!.gaps = mem.audit!.gaps!.filter(([a, b]) => !secs.some(s => s.from <= b && s.to >= a));
+      if (!mem.audit!.gaps.length) { delete mem.audit!.gaps; delete mem.audit!.gapsAt; }
     }
     // 안전 상한: 서고 정리 주기가 길거나 꺼져 있어도 묶음이 무한정 쌓이지 않게. 새 묶음이 생겼을 때만 본다 —
     // 사서가 "전부 따로 둔다"고 답하면 개수가 줄지 않으므로, 다시 묶어도 상한 아래로 내려가지 않으면 가장 오래된 네 개를 연대기로 접는다
@@ -309,7 +370,7 @@ export const part3: Part3 & ThisType<MemoryApi> = {
     return made;
   },
   /** 예전 이름 · 화면이 부르는 모양: { flush, stop } */
-  summarize(chat, mem, { signal, flush = false, strict = false, onProgress, stop } = {}) { return this.maybeSummarizeChunk(chat, mem, { signal, flushAll: flush, strict, onProgress, shouldStop: stop }); },
+  summarize(chat, mem, { signal, flush = false, flushGaps = false, msgs, strict = false, onProgress, stop } = {}) { return this.maybeSummarizeChunk(chat, mem, { signal, flushAll: flush, flushGaps, msgs, strict, onProgress, shouldStop: stop }); },
   /**
    * 이 대화의 요약 · 연대기를 턴 기록에서 처음부터 다시 만든다 (이어받은 연대기는 그대로 둔다).
    * 초안에서 다 만든 뒤 마지막에 한 번에 바꿔 끼운다 — 중단하거나 실패하면 원래 요약을 그대로 둔다. 기록 줄에 세워, 도중에 새 턴 기록이 요약을 끼워 넣지 못하게 한다.
@@ -540,24 +601,54 @@ export const part3: Part3 & ThisType<MemoryApi> = {
    * 요약이 덮은 것을 전부 숨기면 모델이 최근 몇 개와 요약에만 기대게 되고, 요약이 흔들리면(다시 색인했을 때처럼) 이야기를 통째로 잃고 시작 설정으로 돌아간다.
    * 요약이 아직 다루지 않은 것과 끝의 preserveRecent 개는 숨기지 않는다
    */
+  /** 실제로 기록되고 비어 있지 않은 요약(묶음 · 연대기)이 덮은 메시지 자리들. 기록 없는 답 · 실패한 턴 · 요약 빈 구간의 답은 넣지 않는다 */
+  summarizedMsgIndices(mem, msgs) {
+    const safe = new Set<number>();
+    if (!Array.isArray(msgs) || !msgs.length || !mem.turns.length) return safe;
+    const mask = this.summarizedTurnMask(mem), order = new Map(msgs.map((m, i) => [m.id, i])), roots = new Set(mem.turns.map(t => t.msgId));
+    for (let k = 0; k < mem.turns.length; k++) {
+      if (!mask[k]) continue;
+      const t = mem.turns[k];
+      if (!t || t.failed || !String(t.digest || '').trim()) continue;
+      const idx = order.get(t.msgId); if (idx == null) continue;
+      safe.add(idx);
+      if (Array.isArray(t.parts) && t.parts.length) {
+        for (const p of t.parts) { const pi = p?.[0] ? order.get(p[0]) : undefined; if (pi != null) safe.add(pi); }
+      } else if ((t.span || 1) > 1) {
+        let need = Math.round(Number(t.span) || 1) - 1, firstAi = idx;
+        for (let j = idx - 1; j >= 0 && need > 0; j--) {
+          const m = msgs[j]; if (!m) continue;
+          if (roots.has(m.id)) break;
+          if (this.isSideMessage(m)) continue;
+          if (m.role === 'assistant' && msgText(m).trim()) { safe.add(j); firstAi = j; need--; }
+          else if (m.role === 'user') safe.add(j);
+        }
+        const u = this.findPrecedingUserMessage(msgs, firstAi), ui = u ? order.get(u.id) : undefined;
+        if (ui != null && !this.isSideMessage(u)) safe.add(ui);
+      } else {
+        const u = this.findPrecedingUserMessage(msgs, idx), ui = u ? order.get(u.id) : undefined;
+        if (ui != null && !this.isSideMessage(u)) safe.add(ui);
+      }
+    }
+    return safe;
+  },
   autoHideEnd(mem, msgs) {
     const cfg = this.cfg();
-    const covered = Math.max(-1, ...mem.chunks.map(c => c.to), ...mem.arcs.filter(a => !a.carried).map(a => a.to)); if (covered < 0) return -1;
-    const order = new Map(msgs.map((m, i) => [m.id, i]));
-    const last = Math.max(-1, ...mem.turns.slice(0, covered + 1).map(t => order.get(t.msgId) ?? -1)); if (last < 0) return -1;
+    const safe = this.summarizedMsgIndices(mem, msgs); if (!safe.size) return -1;
+    let last = -1; for (const i of safe) if (i > last) last = i;
     const replies: number[] = []; msgs.forEach((m, i) => { if (m && m.role === 'assistant' && !this.isSideMessage(m) && (!m.hidden || m.memHidden)) replies.push(i); });
     const keep = Math.max(1, Math.round(Number(cfg.keepTurns) || 40)), unit = Math.max(1, Math.round(Number(cfg.hideUnit) || 20));
     const hideTurns = replies.length > keep ? Math.floor((replies.length - keep) / unit) * unit : 0; if (!hideTurns) return -1;
     const keepFrom = msgs.length - Math.max(1, +cfg.preserveRecent || 6);
     return Math.min(replies[hideTurns - 1], last, keepFrom - 1);
   },
-  /** 자동 숨김을 맞춘다: 숨길 범위는 숨기고, 그 밖인데 이 기능이 숨겨 둔 것은 되돌린다 (예전 규칙으로 더 많이 숨겼거나 · 요약이 걷혔거나 · 설정을 줄였을 때).
-   *  고정한 메시지와 직접 숨긴 메시지는 건드리지 않는다. 반환: 바꾼 수(숨김 + 되돌림) — 저장은 부른 쪽이 */
+  /** 자동 숨김을 맞춘다: 실제로 기록되고 요약이 덮은 범위만 숨기고, 그 밖인데 이 기능이 숨겨 둔 것은 되돌린다 (예전 규칙으로 더 많이 숨겼거나 · 요약이 걷혔거나 · 설정을 줄였을 때).
+   *  고정한 메시지와 직접 숨긴 메시지, 기록 · 요약이 없는 앞부분 메시지는 건드리지 않는다. 반환: 바꾼 수(숨김 + 되돌림) — 저장은 부른 쪽이 */
   autoHide(chat, msgs) {
     const mem = this.get(chat.id); if (!mem) return 0;
-    const end = this.autoHideEnd(mem, msgs); let n = 0;
+    const safe = this.summarizedMsgIndices(mem, msgs), end = this.autoHideEnd(mem, msgs); let n = 0;
     for (let i = Math.max(0, end + 1); i < msgs.length; i++) { const m = msgs[i]; if (m?.hidden && m.memHidden) { m.hidden = false; delete m.memHidden; S.touchMsgs(m); n++; } }
-    for (let i = 0; i <= end; i++) if (!msgs[i].hidden && !msgs[i].pin) { msgs[i].hidden = true; msgs[i].memHidden = true; S.touchMsgs(msgs[i]); n++; }
+    for (let i = 0; i <= end; i++) if (!msgs[i].hidden && !msgs[i].pin && safe.has(i)) { msgs[i].hidden = true; msgs[i].memHidden = true; S.touchMsgs(msgs[i]); n++; }
     return n;
   },
   /** 설정대로 맞춘다: 장기기억과 자동 숨김이 켜져 있으면 단계대로 숨기고, 하나라도 꺼져 있으면 이 기능이 숨긴 것을 모두 되돌린다
@@ -576,8 +667,7 @@ export const part3: Part3 & ThisType<MemoryApi> = {
    */
   restoreHidden(chat, mem, msgs, keep): Keep<typeof chat, number> {
     if (!Array.isArray(msgs) || !msgs.some(m => m?.hidden && m.memHidden)) return 0;
-    const covered = Math.max(-1, ...mem.chunks.map(c => c.to), ...mem.arcs.filter(a => !a.carried).map(a => a.to)), order = new Map(msgs.map((m, i) => [m.id, i]));
-    const last = covered < 0 ? -1 : Math.max(-1, ...mem.turns.slice(0, covered + 1).map(t => order.get(t.msgId) ?? -1));
+    const safe = this.summarizedMsgIndices(mem, msgs); let last = -1; for (const i of safe) if (i > last) last = i;
     const back = strayHidden(msgs.map(m => !!(m?.hidden && m.memHidden)), last, keep ?? (+this.cfg().preserveRecent || 6));
     for (const i of back) { msgs[i].hidden = false; delete msgs[i].memHidden; S.touchMsgs(msgs[i]); }
     if (back.length) this.logActivity('update', tr('memoria.engine.log.unhid', { n: back.length }));

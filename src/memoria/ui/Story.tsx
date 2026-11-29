@@ -45,7 +45,8 @@ export function Story({ st }: { st: StOpen }) {
 
   // ── 보기 고르기 · 지금 요약 · 전체 다시 만들기
   const say = (s: string) => { v.prog = s; if (v.progEl) v.progEl.textContent = s; };
-  const left = T - (mem.chunked || 0);
+  const coveredMask = M.summarizedTurnMask ? M.summarizedTurnMask(mem) : mem.turns.map((_, i) => i < (mem.chunked || 0));
+  const left = M.unsummarizedTurns ? M.unsummarizedTurns(mem) : Math.max(0, T - (mem.chunked || 0));
   const summarize = (e: MouseEvent<HTMLButtonElement>) => busyBtn(e.currentTarget, async () => {
     if (left <= 0) return toast(t('memoria.story.noNewTurns')); toast(t('memoria.story.summarizing'));
     const made = await M.summarize(chat, mem, { flush: true }); await M.save(mem); st.draw();
@@ -67,7 +68,7 @@ export function Story({ st }: { st: StOpen }) {
 
   // ── 고른 보기
   const editSum = async (s: Summary) => { const txt = await promptBox(t('memoria.story.editSummary'), s.text, { area: true }); if (!txt || !txt.trim()) return; s.text = cutLines(txt, 4000); delete s.av; delete s.avec; delete s.unverified; await M.save(mem); st.draw(); };   // 본문이 바뀌었으니 임베딩은 다음 회상 때 다시 계산
-  const delSum = async (s: Summary) => { if (!(await confirmBox(t('memoria.story.deleteSummary'), t('common.delete'), true))) return; mem.chunks = mem.chunks.filter(x => x.id !== s.id); mem.arcs = mem.arcs.filter(x => x.id !== s.id); await M.save(mem); st.draw(); };
+  const delSum = async (s: Summary) => { if (!(await confirmBox(t('memoria.story.deleteSummary'), t('common.delete'), true))) return; mem.chunks = mem.chunks.filter(x => x.id !== s.id); mem.arcs = mem.arcs.filter(x => x.id !== s.id); if (!s.carried) mem.chunked = Math.min(mem.chunked || 0, s.from || 0); await M.save(mem); st.draw(); };
   const regen = (s: Summary, b: HTMLButtonElement) => busyBtn(b, async () => {
     if (!mem.turns.slice(s.from, s.to + 1).some(x => x.digest)) return toast(t('memoria.story.regenNoDigest'), 'err');
     let txt = '', loose: string[] = []; try { const r = M.chunkRecord ? await M.chunkRecord(chat, mem, s.from, s.to, undefined, true) : { text: await M.chunkText(chat, mem, s.from, s.to, undefined, true), unverified: [] }; txt = r.text; loose = r.unverified; } catch (e) { console.error(e); }
@@ -146,7 +147,7 @@ export function Story({ st }: { st: StOpen }) {
   // 접혀 있는 동안에는 줄을 그리지 않는다 (보이지 않는 120줄과 단추를 탭을 열 때마다 만들던 것) — 펼치면 그린다
   const digestSec = <section className="mm-sec"><details className="mm-details" open={!!v.digests} onToggle={e => { const o = e.currentTarget.open; if (!!v.digests !== o) { v.digests = o; drawView(); } }}><summary>{t('memoria.story.digestsTitle')}</summary><p className="hint">{t('memoria.story.digestsHint')}</p>
     <div className="mm-turns">{(v.digests ? turns : []).map(({ tr, i }) => { const n = no.get(tr.msgId) ?? -1;
-      return <div key={i} className={`mm-tline${tr.failed ? ' bad' : ''}${i < (mem.chunked || 0) ? ' folded' : ''}`}><span className="mm-node" /><b>{`t${i + 1}`}</b><div className="mm-tline-main">{tr.failed ? <span className="err">{t('memoria.story.failed') + (tr.error ? ' — ' + tr.error : '')}</span> : tr.digest || <span className="dim">{t('memoria.story.noRecord')}</span>}<small>{n >= 0 ? <JumpBtn n={n} /> : null}{[[tr.when, tr.where].filter(Boolean).join(' · '), (tr.days || 0) > 0 && `+${fmtDays(tr.days || 0)}`, tr.weight != null && t('memoria.story.weight', { pct: pct(tr.weight) })].filter(Boolean).join(' · ')}</small></div>
+      return <div key={i} className={`mm-tline${tr.failed ? ' bad' : ''}${coveredMask[i] ? ' folded' : ''}`}><span className="mm-node" /><b>{`t${i + 1}`}</b><div className="mm-tline-main">{tr.failed ? <span className="err">{t('memoria.story.failed') + (tr.error ? ' — ' + tr.error : '')}</span> : tr.digest || <span className="dim">{t('memoria.story.noRecord')}</span>}<small>{n >= 0 ? <JumpBtn n={n} /> : null}{[[tr.when, tr.where].filter(Boolean).join(' · '), (tr.days || 0) > 0 && `+${fmtDays(tr.days || 0)}`, tr.weight != null && t('memoria.story.weight', { pct: pct(tr.weight) })].filter(Boolean).join(' · ')}</small></div>
         <span className="mm-actions">{tr.failed ? <Ib name="refresh" title={t('memoria.story.recommit')} onClick={recommit(tr)} /> : null}<Ib name="edit" title={t('common.edit')} onClick={() => editTurn(tr, i)} /></span></div>; })}
       {!turns.length ? <None text={t('memoria.story.emptyTurns')} /> : null}</div>{T > 120 ? <small className="hint">{t('memoria.story.only120', { n: T })}</small> : null}</details></section>;
 

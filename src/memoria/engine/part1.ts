@@ -112,6 +112,8 @@ export interface Part1 {
   dropTurn(mem: Mem, msgId: string): void;
   invalidateTurnByMesId(mem: Mem, msgId: string): void;
   pending(mem: Mem, msgs: Msg[], opt?: { includeHidden?: boolean; from?: number; to?: number }): Msg[];
+  coveredByTurns(mem: Mem, msgs: Msg[], onlyParts?: boolean): Set<string>;
+  unrecordedCount(chat: ChatM | null | undefined, mem: Mem, msgs: Msg[]): number;
   failedTurnMesIds(mem: Mem, msgs: Msg[]): string[];
   isSideMessage(msg?: Msg | null): boolean;
   messageStatusBars(msg?: Msg | null): StatusBar[];
@@ -553,6 +555,10 @@ export const part1: Part1 & ThisType<MemoryApi> = {
     const span: (c: { from: number; to: number }) => void = c => { if (d < 0) { if (c.from > at) c.from--; if (c.to >= at) c.to--; } else { if (c.from >= at) c.from++; if (c.to >= at) c.to++; } };
     for (const c of [...mem.chunks, ...mem.arcs]) { if (c.carried) continue; span(c); for (const sc of Array.isArray(c.src) ? c.src : []) span(sc); }   // 이어받은 요약의 범위는 이 대화의 축이 아니다
     mem.chunks = mem.chunks.filter(c => c.to >= c.from); mem.arcs = mem.arcs.filter(c => c.carried || c.to >= c.from);
+    if (Array.isArray(mem.audit?.gaps) && mem.audit!.gaps!.length) {
+      mem.audit!.gaps = mem.audit!.gaps!.map(([a, b]): [number, number] => { const s = { from: a, to: b }; span(s); return [s.from, s.to]; }).filter(([a, b]) => b >= a);
+      if (!mem.audit!.gaps.length) { delete mem.audit!.gaps; delete mem.audit!.gapsAt; }
+    }
     for (const k of ['chunked', 'consolidatedAt', 'arcAt', 'arcCursor'] as const) if (at < (mem[k] || 0)) mem[k] = Math.max(0, mem[k]! + d);   // 요약 · 서고 정리 · 연대기 정리 커서
   },
   dropTurn(mem, msgId) {
@@ -562,19 +568,68 @@ export const part1: Part1 & ThisType<MemoryApi> = {
   },
   /** 한 답변의 턴을 무효로 한다 — 그 턴에서 나온 기록을 걷어내고 번호를 빈틈없이 다시 매긴다. 요약은 건드리지 않는다 */
   invalidateTurnByMesId(mem, msgId) { return this.dropTurn(mem, msgId); },
+  /** 이미 어떤 턴 기록이 덮고 있는 메시지 id 들 (그 턴의 답변 · 함께 묶인 parts · 옛 묶음 span 포함). onlyParts: 다른 턴에 묶여 들어간 앞 메시지만 */
+  coveredByTurns(mem, msgs, onlyParts = false) {
+    const out = new Set<string>(), order = new Map((msgs || []).map((m, i) => [m.id, i])), roots = new Set(mem.turns.map(t => t.msgId));
+    for (const t of mem.turns) {
+      if (!onlyParts && t.msgId) out.add(t.msgId);
+      if (Array.isArray(t.parts) && t.parts.length) {
+        for (const p of t.parts) if (p?.[0]) out.add(p[0]);
+      } else if ((t.span || 1) > 1) {
+        const idx = order.get(t.msgId);
+        if (idx != null) {
+          let need = Math.round(Number(t.span) || 1) - 1;
+          for (let j = idx - 1; j >= 0 && need > 0; j--) {
+            const m = msgs[j]; if (!m) continue;
+            if (roots.has(m.id)) break;
+            if (m.role === 'assistant' && !this.isSideMessage(m) && msgText(m).trim()) { out.add(m.id); need--; }
+          }
+        }
+      }
+    }
+    return out;
+  },
   /** 아직 기록하지 않았거나 기록에 실패한 답변. 막간은 뺀다. 숨긴 메시지는 기록에 실패한 턴만 다시 시도한다 — includeHidden 이면 가려 둔 초반부도 색인한다. from / to: 메시지 번호(1부터) */
   pending(mem, msgs, { includeHidden = false, from = 0, to = Infinity } = {}) {
     const turnOf = new Map(mem.turns.map(t => [t.msgId, t]));
-    // 묶음 기록: 기록 하나가 앞선 기록 뒤의 답장들을 함께 덮는다. 아직 묶음을 못 채운 답장은 기다리는 중이지 빠진 게 아니다 —
-    // 묶음이 찬 자리와 실패한 기록만 돌려준다 (색인이 그 자리를 기록하면 앞의 답장까지 함께 들어간다)
+    // 묶음 기록: 기록 하나가 앞선 기록 뒤의 답장들을 함께 덮는다. 아직 묶음을 못 채운 끝자락 답장은 기다리는 중이지 빠진 게 아니다 —
+    // 묶음이 찬 자리 · 이미 기록된 턴 앞의 미기록 구간 · 실패한 기록을 돌려준다
     const K = this.batchSize(S.get('chats', mem.id) as ChatM | undefined);
     if (K > 1) return this.batchEnds(mem, msgs, 0, msgs.length - 1, K, includeHidden).filter(i => i + 1 >= from && i + 1 <= to).map(i => msgs[i]);
+    const absorbed = this.coveredByTurns(mem, msgs, true);
     return msgs.filter((m, i) => {
       if (!m || m.role !== 'assistant' || i + 1 < from || i + 1 > to || this.isSideMessage(m) || !msgText(m).trim()) return false;
       const t = turnOf.get(m.id);
+      if (!t && absorbed.has(m.id)) return false;
       if (m.hidden && !includeHidden) return !!t?.failed;
       return !(t && !t.failed && turnMatches(t, m));
     });
+  },
+  /** 자동 기록이 더는 거슬러 올라가 적지 않을 미기록 답변 수 (실패한 턴은 실패 칸이 따로 세므로 뺀다) */
+  unrecordedCount(chat, mem, msgs) {
+    if (!Array.isArray(msgs) || !msgs.length) return 0;
+    const covered = this.coveredByTurns(mem, msgs, false), order = new Map(msgs.map((m, i) => [m.id, i]));
+    const lastRecIdx = mem.turns.reduce((a, t) => Math.max(a, order.get(t.msgId) ?? -1), -1);
+    const before: number[] = [], after: number[] = [];
+    for (let i = 0; i < msgs.length; i++) {
+      const m = msgs[i];
+      if (!this.recordable(m) || covered.has(m.id)) continue;
+      if (i < lastRecIdx) before.push(i); else after.push(i);
+    }
+    const K = this.batchSize(chat || (S.get('chats', mem.id) as ChatM | undefined));
+    let tailCount = 0;
+    if (after.length) {
+      if (K > 1) {
+        if (this.batchEnds(mem, msgs, lastRecIdx + 1, msgs.length - 1, K).length > 0) tailCount = after.length;
+      } else {
+        const cfg = this.cfg(), horizon = Math.max(1, this.recordDelayTurns()) + 3;
+        const settled = after.filter(i => this.storyStepsAfter(msgs, i) >= this.requiredStepsFor(msgs, i));
+        const stale = settled.filter(i => this.storyStepsAfter(msgs, i) > horizon);
+        if (!cfg.auto || (lastRecIdx < 0 && settled.length >= 2)) tailCount = settled.length;
+        else tailCount = stale.length;
+      }
+    }
+    return before.length + tailCount;
   },
   /** 기록에 실패했던 턴들의 답변 */
   failedTurnMesIds(mem, msgs) { const byId = new Map(msgs.map(m => [m.id, m])); return mem.turns.filter(t => t.failed && byId.get(t.msgId)?.role === 'assistant').map(t => t.msgId); },
@@ -818,19 +873,28 @@ export const part1: Part1 & ThisType<MemoryApi> = {
   },
   /**
    * i0 ~ i1 사이에서 묶음이 끝나는 답변들의 자리. 답장이 K 개 모이거나 글이 BATCH_TOKENS 에 이르면 묶음 하나가 찬다 (긴 RP 답장 여러 개가 너무 큰 묶음이 되지 않게).
-   * 이미 기록된 답변에서 새로 센다 — 기록에 실패했거나 본문이 바뀐 기록은 다시 기록할 자리로 돌려준다. 묶음을 못 채운 끝자락은 돌려주지 않는다 (기다리는 중)
+   * 이미 기록된 답변에서 새로 센다 — 기록에 실패했거나 본문이 바뀐 기록은 다시 기록할 자리로 돌려주고, 이미 기록된 답변 앞에 미기록 답장이 남아 있으면(닫힌 빈칸) K 개 미만이라도 마감해 돌려준다.
+   * 맨 끝에서 묶음을 못 채운 끝자락은 돌려주지 않는다 (기다리는 중)
    */
   batchEnds(mem, msgs, i0, i1, K, includeHidden = false) {
-    const turnOf = new Map(mem.turns.map(t => [t.msgId, t])), out: number[] = []; let n = 0, tok = 0;
+    const turnOf = new Map(mem.turns.map(t => [t.msgId, t])), absorbed = this.coveredByTurns(mem, msgs, true), out: number[] = [];
+    let n = 0, tok = 0, lastUncovered = -1;
     for (let i = Math.max(0, i0); i <= i1 && i < msgs.length; i++) {
       const m = msgs[i]; if (!m || this.isSideMessage(m) || !msgText(m).trim()) continue;
       if (m.role === 'user') { if (!m.hidden || includeHidden) tok += tokens(msgText(m)); continue; }
       if (m.role !== 'assistant') continue;
       const t = turnOf.get(m.id);
-      if (m.hidden && !includeHidden) { if (t?.failed) out.push(i); if (t) { n = 0; tok = 0; } continue; }
-      if (t) { if (t.failed || !turnMatches(t, m)) out.push(i); n = 0; tok = 0; continue; }
-      n++; tok += tokens(msgText(m));
-      if (n >= K || tok >= BATCH_TOKENS) { out.push(i); n = 0; tok = 0; }
+      if (t) {
+        if (n > 0 && lastUncovered >= 0) out.push(lastUncovered);
+        if (m.hidden && !includeHidden) { if (t.failed) out.push(i); }
+        else if (t.failed || !turnMatches(t, m)) out.push(i);
+        n = 0; tok = 0; lastUncovered = -1;
+        continue;
+      }
+      if (absorbed.has(m.id)) continue;
+      if (m.hidden && !includeHidden) continue;
+      n++; tok += tokens(msgText(m)); lastUncovered = i;
+      if (n >= K || tok >= BATCH_TOKENS) { out.push(i); n = 0; tok = 0; lastUncovered = -1; }
     }
     return out;
   },

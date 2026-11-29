@@ -43,7 +43,7 @@ export async function backfill(chat: ChatM, { from = 0, to = Infinity, includeHi
   M.logActivity('record', `${t('memoria.tools.index.title')} — ${cost}`);
   const pb = progressBox(t('memoria.tools.index.title')); let n = 0, failed = 0;
   try {
-    for (const m of todo) { if (pb.stopped()) break; pb.set(n + 1, todo.length, t('memoria.tools.index.progress')); await M.commit(chat, msgs, m, { signal: pb.signal, force: true }); n++; if (mem.turns.find(x => x.msgId === m.id)?.failed) failed++; }
+    for (const m of todo) { if (pb.stopped()) break; pb.set(n + 1, todo.length, t('memoria.tools.index.progress')); await M.commit(chat, msgs, m, { signal: pb.signal, force: true, includeHidden }); n++; if (mem.turns.find(x => x.msgId === m.id)?.failed) failed++; }
     toast(t(pb.stopped() ? 'memoria.tools.index.stopped' : 'memoria.tools.index.finished', { count: n }) + (failed ? t('memoria.tools.index.failedPart', { count: failed }) : ''), failed ? '' : 'ok');
     // 일괄 색인은 턴을 하나씩 떼어 보므로 경과 시간 어림이 쌓여 어긋난다 — 어느 정도 쌓였으면 전체를 이어 읽어 시계를 바로잡는다
     if (!pb.stopped() && n >= 10 && M.cfg().storyClock !== false) { pb.say(t('memoria.tools.index.clock')); await M.recalClock(chat, mem, { signal: pb.signal }).catch(() => { }); }

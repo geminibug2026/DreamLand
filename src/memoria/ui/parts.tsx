@@ -145,10 +145,11 @@ export function SceneLine({ m, sc = Memory.scene(m) }: { m: Mem; sc?: SceneNow }
 /** 숫자 띠 + 지금 장면 (개요 맨 위) */
 export function Stats({ st }: { st: StOpen }) {
   const m = st.mem, failed = m.turns.filter(t => t.failed).length, { fmtDays } = memMod;
+  const unrecorded = Memory.unrecordedCount ? Memory.unrecordedCount(st.chat, m, st.msgs) : 0;
   const conflicts = conflictsOf(m).length;   // 같은 사람에 대해 서로 다른 말을 하는 기록 — 세계 탭에서 고른다
   // 숫자 띠 — 누르면 그 탭으로 간다 (장면 패널의 숫자 띠와 같은 짝)
-  const tile = (n: ReactNode, l: string, tab: string, cls?: string) => <button type="button" className={cls} onClick={() => { st.tab = tab; st.draw(); }}><b>{String(n)}</b><span>{l}</span></button>;
-  return <div className="mm-top"><div className="mm-stats">{tile(m.turns.length, t('memoria.parts.stat.turns'), 'summaries')}{tile(m.memories.length, t('memoria.parts.stat.memories'), 'memories')}{tile(m.cast.length, t('memoria.parts.stat.cast'), 'people')}{tile(m.pledges.filter(p => p.status === 'active').length, t('memoria.parts.stat.pledges'), 'world')}{tile(m.chunks.length + m.arcs.length, t('memoria.parts.stat.summaries'), 'summaries')}{tile(m.clockDays >= 1 / 24 ? fmtDays(m.clockDays) : '–', t('memoria.parts.stat.clock'), 'summaries')}{failed ? tile(failed, t('memoria.parts.stat.failed'), 'tools', 'bad') : null}{conflicts ? tile(conflicts, t('memoria.parts.stat.conflicts'), 'world', 'bad') : null}</div>
+  const tile = (n: ReactNode, l: string, tab: string, cls?: string, title?: string) => <button type="button" className={cls} title={title} onClick={() => { st.tab = tab; st.draw(); }}><b>{String(n)}</b><span>{l}</span></button>;
+  return <div className="mm-top"><div className="mm-stats">{tile(m.turns.length, t('memoria.parts.stat.turns'), 'summaries')}{tile(m.memories.length, t('memoria.parts.stat.memories'), 'memories')}{tile(m.cast.length, t('memoria.parts.stat.cast'), 'people')}{tile(m.pledges.filter(p => p.status === 'active').length, t('memoria.parts.stat.pledges'), 'world')}{tile(m.chunks.length + m.arcs.length, t('memoria.parts.stat.summaries'), 'summaries')}{tile(m.clockDays >= 1 / 24 ? fmtDays(m.clockDays) : '–', t('memoria.parts.stat.clock'), 'summaries')}{failed ? tile(failed, t('memoria.parts.stat.failed'), 'tools', 'bad') : null}{unrecorded ? tile(unrecorded, t('memoria.parts.stat.unrecorded'), 'tools', 'bad', t('memoria.parts.stat.unrecordedTitle')) : null}{conflicts ? tile(conflicts, t('memoria.parts.stat.conflicts'), 'world', 'bad') : null}</div>
     <SceneLine m={m} /></div>;
 }
 type ArrKey = 'memories' | 'canon' | 'status' | 'pledges' | 'cast' | 'chunks' | 'arcs' | 'items' | 'milestones' | 'dossier' | 'bonds';

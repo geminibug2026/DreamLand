@@ -299,9 +299,10 @@ export interface MemoryUi {
   cfg(): Cfg;
   busy(): number;
   // 기록 · 맞추기
-  commit(chat: ChatM, msgs: Msg[], ai: Msg, opts?: { force?: boolean; signal?: AbortSignal }): Promise<Mem>;
+  commit(chat: ChatM, msgs: Msg[], ai: Msg, opts?: { force?: boolean; includeHidden?: boolean; signal?: AbortSignal }): Promise<Mem>;
   reconcile(mem: Mem, msgs: Msg[]): boolean;
   pending(mem: Mem, msgs: Msg[], o?: PendingOpt): Msg[];
+  unrecordedCount?(chat: ChatM | null | undefined, mem: Mem, msgs: Msg[]): number;
   dropTurn(mem: Mem, msgId: string): void;
   recalClock(chat: ChatM, mem: Mem, o?: { signal?: AbortSignal; onProgress?: (done: number, total: number) => void }): Promise<{ before: number; after: number; failed?: number } | null>;
   add(chatId: string, rec: Partial<MemItem>): Promise<unknown>;

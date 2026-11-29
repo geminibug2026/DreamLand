@@ -1,0 +1,1 @@
+var e=new Map;if(typeof document<`u`)for(let t of(document.documentElement.dataset.cssv||``).split(`,`)){let n=t.lastIndexOf(`:`);n>0&&e.set(t.slice(0,n),t.slice(n+1))}var t=t=>`css/${t}${e.has(t)?`?v=`+e.get(t):``}`,n=e=>document.querySelector(`link[rel="stylesheet"][href$="css/${e}"], link[rel="stylesheet"][href*="css/${e}?"]`);export{n,t};

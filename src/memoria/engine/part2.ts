@@ -84,7 +84,7 @@ const clockDayOf = (v: unknown): number => { const n = Math.round(Number(String(
 /** 지금까지 적힌 며칠째: 마지막으로 사서가 적은 날에 그 뒤로 센 날을 더한다 (없으면 첫날부터 센 날) */
 export const dayOnFile = (turns: Turn[]): number => { let base = 1, add = 0; for (const t of turns) { if (t.day && t.day >= 1) { base = t.day; add = 0; } else add += t.days || 0; } return Math.max(1, Math.floor(base + add)); };
 
-export interface CommitOpts { signal?: AbortSignal; force?: boolean; retry?: number }
+export interface CommitOpts { signal?: AbortSignal; force?: boolean; retry?: number; includeHidden?: boolean }
 /** 답 하나를 읽은 사서의 답 — 스와이프로 같은 답에 돌아오면 다시 쓴다 (k: 답 id + 읽은 글의 해시, tags: 꼬리표 → 기록 id) */
 interface RecKept { k: string; raw: string; tags: Record<string, string>; clock?: { day?: number; now?: string }; at: number }
 const REC_KEEP = 6, REC_KEEP_CHARS = 30000;
@@ -136,7 +136,7 @@ export interface Part2 {
   turnOfMsg(mem: Mem, msgId: string): Turn | null;
   starTurn(mem: Mem, msgId: string, on: boolean): number;
   cutAfter(mem: Mem, msgs: Msg[], keep: number): number;
-  housekeeping(chat: ChatM, mem: Mem, signal?: AbortSignal): Promise<number>;
+  housekeeping(chat: ChatM, mem: Mem, signal?: AbortSignal, msgs?: Msg[]): Promise<number>;
 }
 
 /** 두 주인공 이름 — 내 페르소나와 이 대화의 캐릭터들 */
@@ -316,7 +316,7 @@ export const part2: Part2 & ThisType<MemoryApi> = {
    * 완결된 (사용자, 답변) 턴 하나를 기록한다. 같은 답변의 턴이 이미 있으면(리롤 · 스와이프 · 편집) 그 턴에서 나온 기록을 걷어내고 같은 자리에 다시 기록한다.
    * force: 숨긴 답변 · 이미 기록된 답변도 다시. retry: 사서를 기다리는 동안 본문이 바뀌었을 때 새 내용으로 다시 기록할 횟수
    */
-  async commitOne(chat, msgs, ai, { signal, force = false, retry = 1 } = {}) {
+  async commitOne(chat, msgs, ai, { signal, force = false, retry = 1, includeHidden = false } = {}) {
     const cfg = this.cfg();
     await this.waitForChatIdle('턴 기록');   // 답변을 생성하는 중이면 끝날 때까지 기다린다
     const mem = await this.load(chat.id);
@@ -328,8 +328,9 @@ export const part2: Part2 & ThisType<MemoryApi> = {
     if (ai.hidden && !force) return mem;      // 숨긴 메시지는 건너뛰되, 자동 숨김으로 가려진 턴의 재기록(force)은 허용
     if (this.isSideMessage(ai)) return mem;   // 막간은 이야기가 아니다
     const userMes = this.findPrecedingUserMessage(msgs, idx);
-    // 묶음 기록: 앞선 기록 뒤의 메시지(내 말 · 답장)를 모두 한 턴으로 기록한다
-    const batch = this.batchSize(chat) > 1 ? msgs.slice(this.batchStart(mem, msgs, idx), idx + 1).filter(m => m && !m.hidden && !this.isSideMessage(m) && (m.role === 'user' || m.role === 'assistant') && msgText(m).trim()) : null;
+    // 묶음 기록: 앞선 기록 뒤의 메시지(내 말 · 답장)를 모두 한 턴으로 기록한다 (숨김 포함 색인 · 숨겨진 턴 재기록 때는 묶음 속 숨긴 메시지도 함께 읽는다)
+    const allowHidden = includeHidden || (force && !!ai.hidden);
+    const batch = this.batchSize(chat) > 1 ? msgs.slice(this.batchStart(mem, msgs, idx), idx + 1).filter(m => m && (!m.hidden || allowHidden) && !this.isSideMessage(m) && (m.role === 'user' || m.role === 'assistant') && msgText(m).trim()) : null;
     const persona0 = S.persona(chat), nameOf = (m: Msg) => m.name || (m.role === 'user' ? persona0?.name || 'User' : S.get('chars', m.charId)?.name || 'Assistant');
     // 사서에게는 화면에 보이는 이야기만 보여준다 — 연출 계획 · 상태창 · 그림 프롬프트 · 서식 태그를 걷어 낸다
     // 이야기 밖 대화(OOC)로 본 사용자 말은 사서에게 보내지 않는다 — 기억이 되지 않게 (답장이 그 지시대로 이야기를 이어 갔다면 답장은 기록된다)
@@ -478,7 +479,7 @@ export const part2: Part2 & ThisType<MemoryApi> = {
     if (!msgs.includes(ai)) { await this.save(mem); return mem; }
     let stale = false;
     if (mesHashOf(ai) !== h0) {
-      if (retry > 0) { await this.save(mem); return this.commitOne(chat, msgs, ai, { signal, force, retry: retry - 1 }); }
+      if (retry > 0) { await this.save(mem); return this.commitOne(chat, msgs, ai, { signal, force, retry: retry - 1, includeHidden }); }
       stale = true; ext = null; error = tr('memoria.engine.turn.staleLong');   // 재기록도 어긋나면 색인 재시도 대상으로만 남긴다
     }
     // 묶음에 읽을 수 없는 답만 돌아왔다면(거절 · 잘림 · 형식 깨짐) 대개 그 안의 한 장면 탓이다. 묶음 전체를 실패로 남기지 않고 반으로 나눠 다시 적는다 —
@@ -489,9 +490,9 @@ export const part2: Part2 & ThisType<MemoryApi> = {
       if (replies.length > 1 && mid && mid !== ai) {
         this.logActivity('defer', tr('memoria.engine.log.batchSplit', { from: msgs.indexOf(replies[0]) + 1, to: idx + 1 }));
         await this.save(mem);
-        await this.commitOne(chat, msgs, mid, { signal, force, retry });
+        await this.commitOne(chat, msgs, mid, { signal, force, retry, includeHidden });
         if ((cache.get(chat.id) || mem) !== mem || !msgs.includes(ai) || !mem.turns.some(t => t.msgId === mid.id)) return mem;   // 앞쪽 절반이 자리를 잡지 못했으면(서고 · 대화가 바뀜) 물러난다 — 같은 묶음을 끝없이 되풀이하지 않게
-        return this.commitOne(chat, msgs, ai, { signal, force, retry });
+        return this.commitOne(chat, msgs, ai, { signal, force, retry, includeHidden });
       }
     }
     syncSimpMode(mem, recent12);   // 사서를 기다리는 사이 다른 대화가 꼴을 바꿨을 수 있다 — 이 대화의 꼴로 다시
@@ -676,7 +677,7 @@ export const part2: Part2 & ThisType<MemoryApi> = {
     await this.save(mem);
     if (!failed) await this.embedMemories(chat, mem, { signal }).catch(e => console.warn('[장기기억] 임베딩', e));
     await this.waitForChatIdle('요약·서고 정리');   // 요약 · 정리는 급하지 않다 — 그사이 새 답변을 생성하기 시작했으면 끝난 뒤에 한다
-    await this.housekeeping(chat, mem, signal);
+    await this.housekeeping(chat, mem, signal, msgs);
     const slept = this.sleepStaleThreads(mem), hushed = this.sleepStaleSecrets(mem);
     if (slept) this.logActivity('summary', tr('memoria.engine.log.slept', { n: slept }));
     if (hushed) this.logActivity('summary', tr('memoria.engine.log.sleptSecrets', { n: hushed }));
@@ -986,7 +987,8 @@ export const part2: Part2 & ThisType<MemoryApi> = {
     const max = Math.max(50, this.cfg().maxMemories || 400); if (mem.memories.length <= max) return;
     // 정리 순서 — 낮을수록 먼저. 턴 원문 기억(episode_raw)은 요약 · 사서의 기억과 겹치므로, 물린 기억은 이미 지나간 일이므로 먼저
     const need = mem.memories.length - max, key: (m: MemItem) => number = m => (m.importance ?? 0.5) + ((m.tags || []).includes('episode_raw') ? -0.45 : 0) + (m.retired ? -0.3 : 0) + (m.turn || 0) / 10000;
-    let pool = mem.memories.filter(m => !m.pinned && !m.manual && !m.star && (m.turn ?? 0) < (mem.chunked || 0)).sort((a, b) => key(a) - key(b));   // 중요 장면의 기억은 정리에서 지킨다
+    const covered = this.summarizedTurnMask(mem);
+    let pool = mem.memories.filter(m => !m.pinned && !m.manual && !m.star && m.turn != null && !!covered[m.turn]).sort((a, b) => key(a) - key(b));   // 실제로 요약이 덮은 턴의 기억부터 정리한다 (빈 요약 구간의 기억은 지킨다)
     if (pool.length < need) pool = mem.memories.filter(m => !m.pinned && !m.manual && !m.star).sort((a, b) => key(a) - key(b));
     const gone = new Set(pool.slice(0, need).map(m => m.id));
     mem.memories = mem.memories.filter(m => !gone.has(m.id));
@@ -994,9 +996,9 @@ export const part2: Part2 & ThisType<MemoryApi> = {
 
   // ════════ 요약 · 연대기 · 서고 정리 ════════
   /** 턴이 쌓이면: 묶음 요약(WHEN/PLOT/SHIFTS/OPEN) → 서고 정리 + 묶음을 사건별로 다시 묶기 → 연대기 정리 → 옛 이야기 접기. 반환: 새로 만든 묶음 수 */
-  async housekeeping(chat, mem, signal) {
+  async housekeeping(chat, mem, signal, msgs) {
     const before = mem.chunks.length + mem.arcs.length;
-    const made = await this.maybeSummarizeChunk(chat, mem, { signal });
+    const made = await this.maybeSummarizeChunk(chat, mem, { signal, msgs });
     await this.maybeConsolidate(chat, mem, signal);
     await this.maybeConsolidateArcs(chat, mem, signal);
     await this.maybeFoldEras(chat, mem, signal);

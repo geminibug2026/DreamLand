@@ -1,1 +1,0 @@
-export{Rf as migrateVars,zf as setVarsOf,Bf as swipesVars,Vf as varsOf}from"./boot-BiWymP2s.js";
