@@ -12,7 +12,7 @@ import { bodyHtml, branch, commitEdit, holdView, redraw, delFrom, delMsg, drawSc
 import { ux } from '../features/usersettings';
 import type { IllustItem, Msg, SceneSpec, Swipe } from './types';
 import { tint } from '../lib/tone';
-import { tokens } from '../lib/engine';
+import { cachePct, tokens } from '../lib/engine';
 import { mo } from '../lib/live';
 import { motiveLabel } from '../lib/f-schedule';
 import { S } from '../lib/core';
@@ -164,7 +164,10 @@ const MsgItem = memo(function MsgItem({ m, idx, last, cont, still, picked, tail 
     open();
   };
   const clock = msgClock(m, s);
-  const U = ux(), meta = [U.metaTime && clock, ...(S.settings.showMeta ? [U.metaModel && s.model, U.metaTimer && s.ms ? t('chat.meta.sec', { n: (s.ms / 1000).toFixed(1) }) : '', U.metaTokens && s.text ? t('chat.meta.tokens', { n: tokens(s.text) }) : ''] : []), s.fb ? t('reach.fb.tag') : ''].filter(Boolean).join(' · ');   // s.fb: 대체 연결로 받은 답장
+  // 캐시 적중률: 보낸 프롬프트 가운데 캐시로 읽은 비율 (업체가 알려 줄 때만 · 자세한 수는 손을 올리면). 기본은 끔 — 설정에서 켠 사람만. 휴대폰에서 정보 줄 끝이 말줄임으로 잘리니 시각 바로 뒤에 둔다
+  const U = ux(), cp = S.settings.showMeta && U.metaCache === true ? cachePct(s.use) : null, u = s.use;
+  const cacheTip = cp != null && u ? t('chat.meta.cacheTitle', { in: u.in.toLocaleString(), hit: (u.hit || 0).toLocaleString(), out: u.out.toLocaleString() }) + (u.put ? t('chat.meta.cachePut', { n: u.put.toLocaleString() }) : '') : undefined;
+  const meta = [U.metaTime && clock, ...(S.settings.showMeta ? [cp != null ? t('chat.meta.cache', { n: cp }) : '', U.metaModel && s.model, U.metaTimer && s.ms ? t('chat.meta.sec', { n: (s.ms / 1000).toFixed(1) }) : '', U.metaTokens && s.text ? t('chat.meta.tokens', { n: tokens(s.text) }) : ''] : []), s.fb ? t('reach.fb.tag') : ''].filter(Boolean).join(' · ');   // s.fb: 대체 연결로 받은 답장
   const why = m.why && mo('showWhy') !== false ? motiveLabel(m.why) : '';
   // 도구 단추 묶음. 넓은 화면에서는 메시지 아래 한 줄(넘기기 옆)에, 좁은 화면에서는 이름 줄 오른쪽에 작게 놓인다 (css/roomy.css)
   const acts = <>
@@ -177,7 +180,7 @@ const MsgItem = memo(function MsgItem({ m, idx, last, cont, still, picked, tail 
   return art(<>
     <Avatar o={who} cls={S.settings.avatarShape === 'tall' ? 'tall' : ''} />
     <div className="msg-main">
-      <header className="msg-head">{castNo ? <span className="cast-no">{String(castNo).padStart(2, '0')}</span> : null}<b>{who?.name || m.name || ''}</b><span className="msg-no">{String(idx + 1).padStart(3, '0')}</span><time>{meta}</time>
+      <header className="msg-head">{castNo ? <span className="cast-no">{String(castNo).padStart(2, '0')}</span> : null}<b>{who?.name || m.name || ''}</b><span className="msg-no">{String(idx + 1).padStart(3, '0')}</span><time title={cacheTip}>{meta}</time>
         {why ? <em className="why" title={t('chat.msg.whyTitle')}>{why}</em> : null}{m.hidden && <em className="badge">{t('chat.msg.hiddenBadge')}</em>}{m.pin && <em className="badge pin" title={t('chat.msgMenu.pinHint')}>{t('chat.msg.pinBadge')}</em>}
         {editing ? null : streaming ? <span className="msg-tools mt-top mt-wait" inert aria-hidden="true">{acts}</span> : <span className="msg-tools mt-top">{acts}</span>}</header>
       {m.images?.length ? <div className="msg-images">{m.images.map((u, i) => <img key={i} src={u} alt={t('chat.msg.attachAlt')} onClick={() => bigImage(u)} />)}</div> : null}

@@ -200,6 +200,7 @@
 .pm-feature { background: conic-gradient(var(--ink, var(--text)) 25%, var(--surface) 0 50%, var(--ink, var(--text)) 0 75%, var(--surface) 0) 0 0 / 6px 6px; }
 .pm-prefill { background: color-mix(in srgb, var(--ink, var(--text)) 45%, var(--surface)); }
 .pm-reserve { background: repeating-linear-gradient(45deg, var(--surface3) 0 4px, var(--surface) 4px 8px); } .pm-free { background: var(--surface); }
+.pm-cache { background: var(--accent); border-color: var(--accent); }   /* 프롬프트 살펴보기: 캐시 적중률 줄 */
 .pm-tabs { margin-top: 6px; }
 .pm-table { display: flex; flex-direction: column; border-top: 1px solid var(--ink, var(--text)); } .pm-row { border-bottom: 1px solid var(--line); }
 .pm-row > summary, .pm-row.flat { display: grid; grid-template-columns: 14px minmax(84px, 9em) 1fr 5.2em 3.6em; align-items: center; gap: 10px; padding: 10px 6px; cursor: pointer; list-style: none; } .pm-row > summary::-webkit-details-marker { display: none; } .pm-row.flat { cursor: default; color: var(--dim); } .pm-row > summary:hover { background: var(--surface2); }

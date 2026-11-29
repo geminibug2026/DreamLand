@@ -83,7 +83,7 @@ function SettingsPage() {
       { k: 'ux.mic', label: t('settings.input.mic'), type: 'check', hint: t('settings.input.micHint') }]} onChange={apply} /></div>
     <div className="card"><Form obj={st} defs={[{ section: t('settings.msg.section') },
       { k: 'ux.metaTime', label: t('settings.msg.metaTime'), type: 'check' }, { k: 'ux.showIds', label: t('settings.msg.showIds'), type: 'check' }, { k: 'ux.showAvatars', label: t('settings.msg.showAvatars'), type: 'check' },
-      { k: 'ux.metaModel', label: t('settings.msg.metaModel'), type: 'check', hint: t('settings.msg.metaModelHint') }, { k: 'ux.metaTimer', label: t('settings.msg.metaTimer'), type: 'check' }, { k: 'ux.metaTokens', label: t('settings.msg.metaTokens'), type: 'check' },
+      { k: 'ux.metaModel', label: t('settings.msg.metaModel'), type: 'check', hint: t('settings.msg.metaModelHint') }, { k: 'ux.metaTimer', label: t('settings.msg.metaTimer'), type: 'check' }, { k: 'ux.metaTokens', label: t('settings.msg.metaTokens'), type: 'check' }, { k: 'ux.metaCache', label: t('settings.msg.metaCache'), type: 'check', hint: t('settings.msg.metaCacheHint') },
       { k: 'ux.swipes', label: t('settings.msg.swipes'), type: 'check' },
       { k: 'ux.gestures', label: t('settings.msg.gestures'), type: 'check', hint: t('settings.msg.gesturesHint') },
       { k: 'ux.clickEdit', label: t('settings.msg.clickEdit'), type: 'check' },

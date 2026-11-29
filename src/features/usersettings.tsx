@@ -8,14 +8,14 @@ export interface Ux {
   sound: boolean; soundVolume: number; soundUnfocused: boolean;
   swipes: boolean; gestures: boolean; confirmDelete: boolean; autoLoadChat: boolean; restoreInput: boolean;
   clickEdit: boolean; mdKeys: boolean; logPrompts: boolean; toastPos: string;
-  showIds: boolean; showAvatars: boolean; metaTime: boolean; metaModel: boolean; metaTimer: boolean; metaTokens: boolean;
+  showIds: boolean; showAvatars: boolean; metaTime: boolean; metaModel: boolean; metaTimer: boolean; metaTokens: boolean; metaCache: boolean;
 }
 /** js/core.js 의 defaultSettings().ux 와 같은 값 (옛 저장본에 없는 키를 채운다) */
 export const UX_DEFAULT: Ux = {
   sound: false, soundVolume: 60, soundUnfocused: false,
   swipes: true, gestures: false, confirmDelete: true, autoLoadChat: true, restoreInput: true,
   clickEdit: false, mdKeys: false, logPrompts: false, toastPos: 'bottom',
-  showIds: true, showAvatars: true, metaTime: true, metaModel: true, metaTimer: true, metaTokens: true,
+  showIds: true, showAvatars: true, metaTime: true, metaModel: true, metaTimer: true, metaTokens: true, metaCache: false,
 };
 type Bag = Record<string, unknown>;
 const settings = () => S.settings as Bag;

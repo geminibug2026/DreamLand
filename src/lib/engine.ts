@@ -1027,6 +1027,8 @@ const ROLE3 = ['system', 'user', 'assistant'];
 // ── API ──
 // kind: 요청 형식 (openai 호환 · anthropic · google · vertex · azure · mock)
 const P = (name: string, group: string, base: string, models: string[] = [], extra: Partial<ProviderDef> = {}): ProviderDef => ({ name, group, base, models, kind: 'openai', ...extra });
+/** 흘려 받을 때 stream_options.include_usage 를 받는다고 알려진 곳 (공식 OpenAI 는 따로) — 끝에 사용량 · 캐시 토큰이 온다 */
+const USAGE_OPT = new Set(['openrouter', 'deepseek', 'xai', 'togetherai', 'fireworks', 'groq']);
 export const PROVIDERS: Record<string, ProviderDef> = {
   // 주요
   openai: P('OpenAI', '주요', 'https://api.openai.com/v1', ['gpt-6-astra', 'gpt-5.6', 'gpt-5.6-sol', 'gpt-5.6-terra', 'gpt-5.6-luna', 'gpt-5.5', 'gpt-5.4', 'gpt-5.4-mini', 'gpt-5.4-nano', 'gpt-5.3-chat-latest', 'gpt-5.2', 'gpt-5.1', 'gpt-5', 'gpt-5-mini', 'gpt-4.1', 'gpt-4.1-mini', 'o4-mini'], { official: true }),
@@ -1403,7 +1405,7 @@ function parseThink(text: string, rz: ReasonFmt): { text: string; think: string 
 }
 
 // 받은 조각의 꼴 (읽는 만큼)
-interface AnthEvent { type?: string; delta?: { type?: string; text?: string; thinking?: string; stop_reason?: string }; usage?: unknown; error?: { message?: string } }
+interface AnthEvent { type?: string; delta?: { type?: string; text?: string; thinking?: string; stop_reason?: string }; usage?: unknown; message?: { usage?: unknown }; error?: { message?: string } }
 interface AnthJson { content?: { type: string; text?: string; thinking?: string; name?: string; input?: unknown }[]; stop_reason?: string; usage?: unknown }
 interface GemJson { error?: { code?: Num; message?: string }; candidates?: { content?: { parts?: { thought?: boolean; text?: string; functionCall?: { name?: string; args?: unknown } }[] }; finishReason?: string }[]; promptFeedback?: { blockReason?: string }; usageMetadata?: unknown }
 interface OaiChoice { text?: string; finish_reason?: string; message?: { content?: string; reasoning_content?: string; reasoning?: string; tool_calls?: { function?: { name?: string; arguments?: string } }[] }; delta?: { content?: unknown; reasoning_content?: string; reasoning?: string } }
@@ -1489,12 +1491,28 @@ const termMode = () => ((S.settings as { termLog?: TermMode }).termLog || 'full'
 let termSeq = 0;
 const oneLine = (s: string, n: number) => s.replace(/\s+/g, ' ').trim().slice(0, n);
 const textOf = (c: unknown): string => typeof c === 'string' ? c : Array.isArray(c) ? c.map(p => typeof p === 'string' ? p : String((p as { text?: unknown })?.text ?? '')).join('') : c == null ? '' : JSON.stringify(c);
-/** 업체마다 다른 사용량 이름 → { in, out } (모르면 0) */
-function usageOf(u: unknown): { in: number; out: number } {
-  const o = (u && typeof u === 'object' ? u : {}) as Record<string, unknown>;
-  const n = (...ks: string[]) => { for (const k of ks) { const v = Number(o[k]); if (Number.isFinite(v) && v > 0) return v; } return 0; };
-  return { in: n('prompt_tokens', 'input_tokens', 'promptTokenCount'), out: n('completion_tokens', 'output_tokens', 'candidatesTokenCount') };
+/** 한 번 부른 값: 넣은 토큰(캐시로 읽은 것까지 모두) · 받은 토큰 · 캐시로 읽은 토큰 · 캐시에 새로 적은 토큰.
+ *  hit 이 없으면 그 업체가 캐시를 알려 주지 않은 것 (0 과 다르다) */
+export interface Use { in: number; out: number; hit?: number; put?: number }
+/** 업체마다 다른 사용량 이름을 하나로 — Claude(input 은 캐시 뺀 몫) · OpenAI 와 그 호환(prompt_tokens_details.cached_tokens) · DeepSeek(prompt_cache_hit_tokens) ·
+ *  Gemini(cachedContentTokenCount, 맞은 것이 없으면 칸을 빼고 보낸다) · Kimi(usage.cached_tokens) · OpenAI 새 형식(input_tokens_details) */
+export function readUsage(u: unknown): Use {
+  const obj = (v: unknown) => (v && typeof v === 'object' ? v : {}) as Record<string, unknown>;
+  const o = obj(u), num = (v: unknown) => { const x = Number(v); return Number.isFinite(x) && x > 0 ? x : 0; }, has = (x: Record<string, unknown>, k: string) => x[k] != null && Number.isFinite(Number(x[k]));
+  if (has(o, 'cache_read_input_tokens') || has(o, 'cache_creation_input_tokens')) {
+    const hit = num(o.cache_read_input_tokens), put = num(o.cache_creation_input_tokens);
+    return { in: num(o.input_tokens) + hit + put, out: num(o.output_tokens), hit, ...(put ? { put } : {}) };
+  }
+  const inn = num(o.prompt_tokens) || num(o.input_tokens) || num(o.promptTokenCount), out = num(o.completion_tokens) || num(o.output_tokens) || num(o.candidatesTokenCount);
+  const d = obj(o.prompt_tokens_details), d2 = obj(o.input_tokens_details);
+  const hit = has(d, 'cached_tokens') ? num(d.cached_tokens) : has(d2, 'cached_tokens') ? num(d2.cached_tokens) : has(o, 'prompt_cache_hit_tokens') ? num(o.prompt_cache_hit_tokens)
+    : has(o, 'cachedContentTokenCount') || has(o, 'promptTokenCount') ? num(o.cachedContentTokenCount) : has(o, 'cached_tokens') ? num(o.cached_tokens) : undefined;
+  const put = num(d.cache_write_tokens) || num(d.cache_creation_tokens);
+  return { in: inn, out, ...(hit !== undefined && inn ? { hit: Math.min(hit, inn) } : {}), ...(put ? { put } : {}) };
 }
+const usageOf = readUsage;
+/** 캐시로 읽은 비율 (0~100, 모르면 null) */
+export const cachePct = (u?: Use | null): number | null => u && u.hit != null && u.in > 0 ? Math.round(u.hit / u.in * 100) : null;
 const TERM_PARAMS: [string, string][] = [['temperature', 'temp'], ['topP', 'top_p'], ['topK', 'top_k'], ['minP', 'min_p'], ['topA', 'top_a'], ['repPen', 'rep_pen'], ['freqPen', 'freq_pen'], ['presPen', 'pres_pen'], ['seed', 'seed'], ['effort', 'effort']];
 /** 터미널에 보일 호출 정보: 연결 · 모델 · 설정 · 메시지마다 역할과 토큰 (전체 모드면 내용까지) */
 function termCallInfo(id: number, conn: Conn | null | undefined, P: Params, messages: PromptList, label: string, full: boolean) {
@@ -1600,7 +1618,8 @@ async function streamChatRaw(conn: Conn | null | undefined, Pin: Params, message
     for await (const evRaw of sse(res)) {
       const ev = evRaw as AnthEvent;
       if (ev.type === 'content_block_delta') { if (ev.delta?.type === 'text_delta') put(ev.delta.text); else if (ev.delta?.type === 'thinking_delta') putThink(ev.delta.thinking); }
-      else if (ev.type === 'message_delta') { finish = ev.delta?.stop_reason || finish; usage = ev.usage || usage; }
+      else if (ev.type === 'message_start') usage = ev.message?.usage || usage;   // 넣은 토큰 · 캐시로 읽은 토큰은 처음에 온다
+      else if (ev.type === 'message_delta') { finish = ev.delta?.stop_reason || finish; if (ev.usage) usage = { ...(usage as object || {}), ...(ev.usage as object) }; }   // 끝에는 받은 토큰 (합쳐 둔다)
       else if (ev.type === 'error') throw new Error(tr('engine.err.api', { why: ev.error?.message || 'stream error' }));
     }
     stopNote(finish);
@@ -1717,7 +1736,8 @@ async function streamChatRaw(conn: Conn | null | undefined, Pin: Params, message
   // 보조 호출(기억 정리 등): 프리셋에 추론 강도가 없어도 Gemini 계열은 'low' 를 적어 보낸다 — OpenAI 호환 주소(중계 · 사용자 지정)로 가면 모델 기본값(높음)으로 생각을 길게 해서 잘리거나 실패하고 요금이 몇 배로 든다.
   // 받지 않는 곳이면 quickCall 이 그 설정을 빼고 한 번 더 보낸다
   else if (P.lowThink && /gemini/i.test(model)) body.reasoning_effort = 'low';
-  if (stream && official) body.stream_options = { include_usage: true };
+  // 흘려 받을 때도 끝에 사용량(캐시 포함)을 붙여 달라고 한다 — 받는다고 알려진 곳만. 그래도 거절하면 아래에서 빼고 한 번 더
+  if (stream && (official || USAGE_OPT.has(conn.provider))) body.stream_options = { include_usage: true };
   const st = !stream ? P.structured : undefined;
   if (st?.tool) { body.tools = [{ type: 'function', function: { name: st.tool.name, description: st.tool.description, parameters: st.tool.parameters } }]; body.tool_choice = 'required'; }
   if (st?.json) body.response_format = { type: 'json_schema', json_schema: { name: st.json.name, strict: false, schema: st.json.schema } };
@@ -1732,8 +1752,11 @@ async function streamChatRaw(conn: Conn | null | undefined, Pin: Params, message
   catch (e) {
     // 생각할 몫을 얹었더니 그 모델의 최대 출력보다 크다(400 등) · 잔액으로 감당할 수 없다(OpenRouter 402): 얹지 않은 원래 한도로 한 번 더
     const mk = official ? 'max_completion_tokens' : 'max_tokens', st = (e as { status?: number }).status;
-    if (!room || !num(P.maxTokens) || body[mk] === +P.maxTokens || ![400, 402, 413, 422].includes(st as number) || !/max_(completion_)?tokens|max.?output|maximum|too (large|many|high)|exceed|limit|afford|fewer/i.test(String((e as Error).message || ''))) throw e;
-    body[mk] = +P.maxTokens; res = await call(conn, url, { headers, body, signal });
+    if (body.stream_options && [400, 422].includes(st as number) && /stream_options|include_usage/i.test(String((e as Error).message || ''))) { delete body.stream_options; res = await call(conn, url, { headers, body, signal }); }
+    else {
+      if (!room || !num(P.maxTokens) || body[mk] === +P.maxTokens || ![400, 402, 413, 422].includes(st as number) || !/max_(completion_)?tokens|max.?output|maximum|too (large|many|high)|exceed|limit|afford|fewer/i.test(String((e as Error).message || ''))) throw e;
+      body[mk] = +P.maxTokens; res = await call(conn, url, { headers, body, signal });
+    }
   }
   if (!stream) {
     const j: OaiJson = await res.json(); const m = j.choices?.[0]?.message || {};
@@ -1748,7 +1771,7 @@ async function streamChatRaw(conn: Conn | null | undefined, Pin: Params, message
     putThink(d.reasoning_content || d.reasoning || '');
     put(typeof d.content === 'string' ? d.content : '');
     if (ev.choices?.[0]?.finish_reason) finish = ev.choices[0].finish_reason;
-    if (ev.usage) usage = ev.usage;
+    if (ev.usage) usage = ev.usage; else if ((ev.choices?.[0] as { usage?: unknown } | undefined)?.usage) usage = (ev.choices![0] as { usage?: unknown }).usage;
   }
   // 생각만 하다 한도에 걸렸거나 걸러져 글이 한 자도 없으면, 생각만 답처럼 보이지 않게 까닭을 알린다
   if (!text.trim() && think.trim()) {

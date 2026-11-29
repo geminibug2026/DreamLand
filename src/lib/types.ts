@@ -33,7 +33,7 @@ export type IllustItem = IllustSlot & { camera?: string; prompt?: string; negati
 export interface IllustDraftChar { name: string; prompt: string; negative: string; x: number; y: number }
 export interface IllustDraft { title: string; camera: string; prompt: string; negative: string; finalPrompt: boolean; anchor: string; at?: number; characters: IllustDraftChar[]; size?: string; page?: IllustPage; pageFormat?: string; bubbles?: boolean; cut?: boolean; place?: string; [k: string]: unknown }
 export interface Swipe {
-  text: string; ts?: number; reasoning?: string; tr?: string; showTr?: boolean; model?: string; ms?: number;
+  text: string; ts?: number; reasoning?: string; tr?: string; showTr?: boolean; model?: string; ms?: number; /** 이 답을 받을 때 쓴 토큰: 넣은 것(캐시 포함) · 받은 것 · 캐시로 읽은 것 · 캐시에 새로 적은 것 (업체가 알려 줄 때만) */ use?: { in: number; out: number; hit?: number; put?: number };
   expr?: string; exprPick?: string; illust?: IllustItem[]; illustPlan?: IllustPlanRecord; illustDraft?: IllustScene[]; illustDraftConfig?: IllustGenConfig; state?: TrackState;
   [k: string]: unknown;
 }
@@ -197,7 +197,7 @@ export interface Theme {
 export interface Settings {
   id: 'settings'; theme: string; customThemes: Theme[]; font: string; fontCustom: string; chatFont?: string; chatFontCustom?: string; fontSize: number; lineHeight: number; chatWidth: number; bubbles: boolean; motion: boolean; avatarShape: string; exts: Record<string, boolean>;
   enterSend: boolean | 'auto'; autoScroll: boolean; showMeta: boolean; customCss: string; userNameFallback: string;
-  ux: Open & { sound: boolean; soundVolume: number; soundUnfocused: boolean; swipes: boolean; gestures: boolean; confirmDelete: boolean; autoLoadChat: boolean; restoreInput: boolean; clickEdit: boolean; mdKeys: boolean; logPrompts: boolean; toastPos: string; showIds: boolean; showAvatars: boolean; metaTime: boolean; metaModel: boolean; metaTimer: boolean; metaTokens: boolean };
+  ux: Open & { sound: boolean; soundVolume: number; soundUnfocused: boolean; swipes: boolean; gestures: boolean; confirmDelete: boolean; autoLoadChat: boolean; restoreInput: boolean; clickEdit: boolean; mdKeys: boolean; logPrompts: boolean; toastPos: string; showIds: boolean; showAvatars: boolean; metaTime: boolean; metaModel: boolean; metaTimer: boolean; metaTokens: boolean; metaCache?: boolean };
   activeConn: string; activePreset: string; activePersona: string; activeLore: string[];
   summary: Open & { enabled: boolean; every: number; keep: number; trim: boolean; prompt: string };
   tracker: Open & { enabled: boolean; inject: boolean; mode: string; hud: boolean; fields: string };

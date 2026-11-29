@@ -4,13 +4,26 @@ import { openModal, toast } from '../ui';
 import { cur } from './store';
 import { charsOf, drawGauge, modeOf, presenceOf } from './actions';
 import type { Built, PMsg, Room } from './types';
-import { buildPrompt, tokens } from '../lib/engine';
+import { buildPrompt, cachePct, tokens, type Use } from '../lib/engine';
 import { S, emit } from '../lib/core';
 import { t as tr } from '../i18n';
 
 const CATS = (): [string, string][] => (['history', 'preset', 'char', 'persona', 'lore', 'memory', 'note', 'feature', 'prefill']).map((k): [string, string] => [k, tr('chat.inspect.cat.' + k)]);
 const catOf = (m: PMsg) => { const s = String(m.src || ''); return m.src === 'history' ? 'history' : m.prefill || /응답 시작/.test(s) ? 'prefill' : /작가 노트|캐릭터 노트/.test(s) ? 'note' : /로어북/.test(s) ? 'lore' : /장기기억|옛 요약|벡터 검색/.test(s) ? 'memory' : /페르소나/.test(s) ? 'persona' : /캐릭터|시나리오|대화 예시|스토리 스트링|인물 카드/.test(s) ? 'char' : /삽화|에셋|상태창|트래커|지금 상태|장면|약속|표정|일정|끼어들기|교환 일기|읽지 않음|읽고 답|자리를 비운|재생성 이유|명령 안내|모듈/.test(s) ? 'feature' : 'preset'; };
 interface Sum { t: number; n: number; parts: Map<string, { t: number; n: number }> }
+
+/** 이 대화의 최근 답(지금 보이는 넘김)들이 캐시로 읽은 몫 — 업체가 알려 준 답만, 새것부터 10개 */
+function CacheSec() {
+  const got: Use[] = [];
+  for (let i = cur.msgs.length - 1; i >= 0 && got.length < 10; i--) { const m = cur.msgs[i], u = m.role === 'assistant' ? m.swipes?.[m.sw]?.use : undefined; if (u && u.hit != null && u.in > 0) got.push(u); }
+  const sum = got.reduce((a, u) => ({ in: a.in + u.in, out: a.out + u.out, hit: a.hit! + (u.hit || 0) }), { in: 0, out: 0, hit: 0 } as Use);
+  const row = (key: string, label: string, u: Use) => { const p = cachePct(u) ?? 0, detail = tr('chat.inspect.cacheDetail', { hit: (u.hit || 0).toLocaleString(), in: u.in.toLocaleString() });
+    return <div className="pm-row flat" key={key} title={detail}><i className="pm-key pm-cache" /><b>{label}</b><span className="pm-meter"><i style={{ width: Math.max(1, p) + '%' }} /></span><span className="pm-num">{`${p}%`}</span><small /></div>; };
+  return <>
+    <div className="pm-cap"><span>{tr('chat.inspect.cacheCap')}</span>{got.length ? <span>{tr('chat.inspect.cacheDetail', { hit: (got[0].hit || 0).toLocaleString(), in: got[0].in.toLocaleString() })}</span> : null}</div>
+    {got.length ? <div className="pm-table">{row('last', tr('chat.inspect.cacheLast'), got[0])}{got.length > 1 ? row('recent', tr('chat.inspect.cacheRecent', { n: got.length }), sum) : null}</div> : <p className="hint">{tr('chat.inspect.cacheNone')}</p>}
+    <p className="hint">{tr('chat.inspect.cacheHint')}</p></>;
+}
 
 function Inspect({ chat, built, fine }: { chat: Room; built: Built; fine: Built }) {
   const [view, setView] = useState<'map' | 'list'>('map');
@@ -49,7 +62,7 @@ function Inspect({ chat, built, fine }: { chat: Room; built: Built; fine: Built 
       <div className="pm-cap"><span>{tr('chat.inspect.ctxCap')}</span><span>{tr('chat.inspect.full', { pct: pct(used) })}</span></div>
       <div className="pm-ctx" title={tr('chat.inspect.ctxCap')}><i className="pm-ctx-used" style={{ width: Math.min(100, pct(used)) + '%' }} /><i className="pm-ctx-res" style={{ width: Math.min(100 - Math.min(100, pct(used)), pct(reserve)) + '%' }} /></div>
       <div className="pm-table pm-tail">{tail}</div>
-      <p className="hint">{tr('chat.inspect.hint')}</p></> : listView()}
+      <p className="hint">{tr('chat.inspect.hint')}</p><CacheSec /></> : listView()}
     <div className="row wrap"><button type="button" className="btn ghost" onClick={() => emit('gate:diag', chat)}>{tr('gate.diag.title')}</button><button type="button" className="btn ghost" onClick={() => emit('lore:awake', chat)}>{tr('awake.title')}</button></div>
   </div>;
 }

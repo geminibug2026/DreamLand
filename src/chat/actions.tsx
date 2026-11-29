@@ -911,7 +911,7 @@ export async function generate(type: GenType = 'normal', opt: GenOpt = {}): Prom
     const wait = replyDelay(pres.status, { online: mo('delayOnline'), idle: mo('delayIdle'), dnd: mo('delayDnd') }, { named, namedPct: mo('delayNamed') as number | undefined });
     if (wait) await new Promise<void>(r => { const t = setTimeout(r, wait); abort.signal.addEventListener('abort', () => { clearTimeout(t); r(); }, { once: true }); });
   }
-  const t0 = now(), impersonateBase = ui.input?.value || ''; let cutWhy = '';   // 답변이 끝까지 오지 못한 까닭: 'error' 연결이 끊김 · 'stop' 멈춤 · 'length' 출력 한도 ('' = 다 왔다)
+  const t0 = now(), impersonateBase = ui.input?.value || ''; let cutWhy = '', use: engine.Use | null = null;   // 답변이 끝까지 오지 못한 까닭: 'error' 연결이 끊김 · 'stop' 멈춤 · 'length' 출력 한도 ('' = 다 왔다)
   try {
     const talk = modeOf(chat) === 'talk' && !inScene && type !== 'impersonate';   // 대화 모드(장면 밖): 길이에 걸려 끊겨도 '잘림' 표시를 달지 않는다
     // 대화 모드도 프리셋의 최대 길이를 그대로 쓴다: 따로 작게(400) 묶었더니 생각하는 모델이 생각만 하다 끊겨 답이 비었다
@@ -920,7 +920,7 @@ export async function generate(type: GenType = 'normal', opt: GenOpt = {}): Prom
       onText: d => { acc += d; if (target && sw) { const sp = E.splitThink(base + acc); sw.text = sp.text; if (sp.think && !apiThink) sw.reasoning = sp.think; schedule(); } else if (ui.input && shown()) { ui.input.value = impersonateBase + acc; ui.input.dispatchEvent(new Event('input')); } },
       onThink: d => { if (target && sw) { apiThink = true; sw.reasoning = (sw.reasoning || '') + d; schedule(); } },
     });
-    used = res.via; fell = res.fell;
+    used = res.via; fell = res.fell; { const u = E.readUsage(res.usage); use = u.in > 0 ? u : null; }   // 넣은 · 받은 · 캐시로 읽은 토큰 (업체가 알려 줄 때)
     if (!talk && /^(length|max_tokens)$/i.test(String(res.finish || ''))) cutWhy = 'length';
     if (target && sw && !res.text.trim() && !sw.reasoning) toast(t('chat.gen.empty'), 'err');
   } catch (e) {
@@ -949,7 +949,7 @@ export async function generate(type: GenType = 'normal', opt: GenOpt = {}): Prom
         else if (type === 'regen') { target.swipes.pop(); target.sw = Math.max(0, target.swipes.length - 1); if (cur.chat === chat) rewindState(); else Live.rewind(chat, msgs); }
         if (cur.chat === chat) drawMsgs({ keep: true });
       } else {
-        sw.text = final || sw.text; if (cutWhy) sw.cut = cutWhy; else delete sw.cut; /* 끊긴 답변은 표시해 둔다 — 장기기억이 끝 문장을 사실로 적지 않는다 */ sw.model = used.model; if (fell) sw.fb = used.name; else delete sw.fb; sw.ms = now() - t0; if (type !== 'continue') sw.ts = now(); if (opt.stamp && type === 'normal') { sw.ts = target.ts = opt.stamp; }
+        sw.text = final || sw.text; if (cutWhy) sw.cut = cutWhy; else delete sw.cut; /* 끊긴 답변은 표시해 둔다 — 장기기억이 끝 문장을 사실로 적지 않는다 */ sw.model = used.model; if (fell) sw.fb = used.name; else delete sw.fb; sw.ms = now() - t0; if (use) sw.use = use; else delete sw.use; if (type !== 'continue') sw.ts = now(); if (opt.stamp && type === 'normal') { sw.ts = target.ts = opt.stamp; }
         if (cur.chat === chat) { if (talked && final && S.settings.modes.stagger !== false && type !== 'continue') holdLines(target); redraw(target); }
       }
       if (talked?.cmds.length && final) { await runTalkCommands(chat, msgs, target, talked.cmds); if (cur.chat === chat) drawTop(); }

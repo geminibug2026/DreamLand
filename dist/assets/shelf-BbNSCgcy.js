@@ -1,1 +1,0 @@
-export{t as shelf}from"./shelf-CYD-4Oji.js";

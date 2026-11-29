@@ -616,6 +616,7 @@ function termPrint(b) {
       const u = d.usage || {}, rate = d.ms > 0 && d.tok ? ` · ${(d.tok / (d.ms / 1000)).toFixed(1)} tok/s` : '';
       const bits = [secs(d.ms), `${fmtN(d.chars)} chars`, `≈${fmtN(d.tok)} tok${rate}`, `finish ${d.finish || '-'}`];
       if (u.in || u.out) bits.push(`usage in ${fmtN(u.in)} / out ${fmtN(u.out)}`);
+      if (u.in && u.hit != null) bits.push(`cache ${Math.round(u.hit / u.in * 100)}% (${fmtN(u.hit)})${u.put ? ` · cache write ${fmtN(u.put)}` : ''}`);   // 캐시로 읽은 몫 (업체가 알려 줄 때)
       if (d.thinkTok) bits.push(`thinking ≈${fmtN(d.thinkTok)} tok`);
       out.push(`${TC.green}${TC.bold}✓ ${tm}${TC.off}${TC.green}  ${bits.join(' · ')}${TC.off}  ${TC.dim}#${d.id}${TC.off}`);
       if (d.think) out.push(`${TC.mag}── thinking ${'─'.repeat(Math.max(3, W - 12))}${TC.off}\n${d.think}`);
