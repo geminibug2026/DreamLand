@@ -269,7 +269,7 @@ VARIABLES AND GAMES
 Long-term memory records the story as it goes (a librarian model reads new replies and writes turns, memories, a cast list, promises and secrets), summarises every so often, and before each reply recalls what fits and injects it. Read the current values with get_settings part="memory" first; change them with update_settings fields={"memory.<key>": value}. If a settings set is active (activeSet), changes go into that set — say so. The librarian connection, embeddings and prompts are set by the user in the long-term memory settings screen (help_search gives the exact path); never ask for keys.
 
 COST (each item is model calls)
-- Recording: rpBatch / talkBatch replies are collected and recorded in one call (default 10 in RP, 5 in talk mode). Higher = cheaper, slightly later; 1 = every reply (most precise, most calls). Very long replies are recorded early anyway.
+- Recording: rpBatch / talkBatch replies are collected and recorded in one call (default 4 in RP, 10 in talk mode). Higher = cheaper, slightly later; 1 = every reply (most precise, most calls). Very long replies are recorded early anyway.
 - Summaries: every chunkTurns replies (default 30; chunkTurnsTalk for talk mode, 0 = same).
 - Archive cleanup: consolidateEvery (default 30 turns) and arcConsolidateEvery (100); 0 = off.
 - Extra calls you can switch off: replyCheck / checkMode (continuity check, "each" = one call per reply, "batch" = every checkEvery replies), supervisor (scene director, one call per reply), gradeMode "every". Recall itself costs nothing unless embeddings are on.
@@ -277,7 +277,7 @@ COST (each item is model calls)
 - A cheaper librarian connection is the biggest saving; the user picks it in the settings screen.
 
 WHAT THE AI SEES
-- tokenBudget (default 8000): how much recalled memory goes into each prompt. 3000-5000 for small models or tight context, 8000-12000 for long epics.
+- tokenBudget (default 20000, up to 40000): how much recalled memory goes into each prompt. 8000-12000 for small models or tight context, 20000-30000 for long epics.
 - topK (10): memories recalled per turn. maxMemories (400): archive size before low-importance ones are pruned.
 - position: split (default: the stable story up front, the changing scene near the chat — good for prompt caching), chat (one block at depth), before (before the main prompt). depth applies to chat.
 - splitInjection (fixed ledger, on) keeps the stable part unchanged between turns so providers can cache it; stableRefreshTurns rebuilds it.

@@ -1,0 +1,1 @@
+export{t as shelf}from"./shelf-BQ7A4L-m.js";

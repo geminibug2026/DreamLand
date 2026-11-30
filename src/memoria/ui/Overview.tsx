@@ -107,17 +107,23 @@ export function Overview({ st }: { st: StOpen }) {
   const bars = (r: RecallRow) => r.parts && <div className="mm-score" title={t('memoria.overview.scoreTitle', { cos: r.parts.cos.toFixed(2), lex: r.parts.lex.toFixed(2), imp: r.parts.imp.toFixed(2), rec: r.parts.rec.toFixed(2), bonus: r.parts.bonus.toFixed(2) })}>
     <div className="mm-scorebar"><i className="p-cos" style={{ width: 62 * r.parts.cos + '%' }} /><i className="p-lex" style={{ width: 18 * Math.min(1, r.parts.lex) + '%' }} /><i className="p-imp" style={{ width: 12 * r.parts.imp + '%' }} /><i className="p-rec" style={{ width: 8 * r.parts.rec + '%' }} /><i className="p-bonus" style={{ width: 100 * r.parts.bonus + '%' }} /></div><b>{(r.score || 0).toFixed(2)}</b></div>;
   const rows = d?.rows || [];
+  // 이번 회상이 탄 길 — 맨 앞 · 맨 끝 배치(장부와 같게 공개 회상만 세어 넷 이상), 두 다리 연상, 앞뒤 턴, 장소, 때 맞춤
+  const incIds = rows.filter(r => r.included && (mem.memories.find(x => x.id === r.id)?.visibility ?? 'public') === 'public').map(r => r.id), bookend = incIds.length >= 4, hasTag = (p: (x: string) => boolean) => rows.some(r => (r.tags || []).some(p));
+  const paths = [bookend && 'bookend', hasTag(x => x === 'graph-2hop') && 'graph2', hasTag(x => x === 'episodic') && 'episodic', hasTag(x => x === 'ctx') && 'ctx', hasTag(x => x.startsWith('time-')) && 'time'].filter((x): x is string => !!x);
+  const TAG_CHIP: Record<string, string> = { 'graph-2hop': 'graph2', 'graph-1hop': 'graph1', episodic: 'episodic', ctx: 'ctx', 'time-early': 'timeEarly', 'time-now': 'timeNow' };
+  const chipsOf = (r: RecallRow) => { const rank = r.included ? incIds.indexOf(r.id) : -1, out = [...(bookend && rank === 0 ? ['front'] : bookend && rank === 1 ? ['end'] : []), ...(r.tags || []).map(x => TAG_CHIP[x]).filter(Boolean)]; return out.length ? <span className="mm-chips mm-paths">{out.map(k => <span key={k} className={`mm-chip mm-path p-${k}`}>{t('memoria.overview.chip.' + k)}</span>)}</span> : null; };
   const stage = (h => h.many ? h.label : '')(hostOf(M as unknown as MemoryApi, chat, mem));   // 무대 카드 — 카드 이름은 무대의 이름일 뿐 (설정 탭의 「이 카드는」)
   const diag = !d ? <p className="hint">{p?.text ? t('memoria.overview.diagManual') : t('memoria.overview.diagEmpty')}</p> : <div className="col">
     {d.fallback ? <p className="mm-warn">{t('memoria.overview.fallback')}</p> : null}
     {d.narrator ? <p className="hint">{t('memoria.overview.narrator')}</p> : null}
     {stage ? <p className="hint">{t('memoria.overview.stage', { name: stage })} <button type="button" className="mm-link" onClick={() => { st.tab = 'config'; st.draw(); }}>{t('memoria.overview.stageGo')}</button></p> : null}
     <p className="hint">{t('memoria.overview.rowCounts', { inc: rows.filter(r => r.included).length, exc: rows.filter(r => !r.included).length, hidden: d.hidden })}</p>{shares}
+    {paths.length ? <div className="mm-chips mm-paths" aria-label={t('memoria.overview.pathsLabel')}>{paths.map(k => <span key={k} className={`mm-chip mm-path p-${k}`}>{t('memoria.overview.path.' + k)}</span>)}</div> : null}
     {rows.length ? <div className="mm-legend"><span><i className="p-cos" />{t('memoria.overview.lg.cos')}</span><span><i className="p-lex" />{t('memoria.overview.lg.lex')}</span><span><i className="p-imp" />{t('memoria.overview.lg.imp')}</span><span><i className="p-rec" />{t('memoria.overview.lg.rec')}</span><span><i className="p-bonus" />{t('memoria.overview.lg.bonus')}</span></div> : null}
     {rows.map((r, i) => {
       const m = mem.memories.find(x => x.id === r.id), via = r.via ? mem.memories.find(x => x.id === r.via) : undefined;
       return <div key={i} className={`mm-recall${r.included ? '' : ' off'}`}><em className={`mm-flag${r.included ? ' on' : ''}`}>{r.included ? t('memoria.overview.included') : t('memoria.overview.excluded')}</em>
-        <div className="mm-recall-main"><div><KindBadge k={r.kind} />{' '}{r.summary}</div><small>{`${m ? turnTag(mem, m) : ''} · ${r.reason || t('memoria.overview.related')}${r.excluded ? ` → ${r.excluded}` : ''}`}</small>{via ? <small>{t('memoria.overview.via', { summary: via.summary })}</small> : null}{bars(r)}</div>
+        <div className="mm-recall-main">{chipsOf(r)}<div><KindBadge k={r.kind} />{' '}{r.summary}</div><small>{`${m ? turnTag(mem, m) : ''} · ${r.reason || t('memoria.overview.related')}${r.excluded ? ` → ${r.excluded}` : ''}`}</small>{via ? <small>{t('memoria.overview.via', { summary: via.summary })}</small> : null}{bars(r)}</div>
         {m ? <Ib name="book" title={t('memoria.overview.source')} onClick={() => showSource(st, m)} /> : null}</div>;
     })}</div>;
   // 장면 연출 (설정에서 켰을 때)

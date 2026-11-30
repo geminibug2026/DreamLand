@@ -13,7 +13,7 @@ import * as core from '../../lib/core';
 import * as libEmbed from '../../lib/embed';
 import { hostOf } from '../engine/ties';
 import type { MemoryApi } from '../engine/api';
-import { backfill } from './Tools';
+import { backfill, bible, fillCues } from './Tools';
 import { openRewindDialog } from './RewindModal';
 
 export { bundleDefaults, bundleOwner };
@@ -126,12 +126,12 @@ export function Config({ st }: { st: St }) {
   const outdated = pOutdated();
   const EMBED_KINDS = libEmbed.EMBED_KINDS;
   const simple = m.uiMode !== 'dev';
-  const [budgetText, setBudgetText] = useState(() => String(m.tokenBudget ?? 8000));
-  const lastSavedBudget = useRef<number>(Number(m.tokenBudget ?? 8000));
+  const [budgetText, setBudgetText] = useState(() => String(m.tokenBudget ?? 20000));
+  const lastSavedBudget = useRef<number>(Number(m.tokenBudget ?? 20000));
   const budgetTimer = useRef<number>(0);
   useEffect(() => () => { if (budgetTimer.current) clearTimeout(budgetTimer.current); }, []);
   useEffect(() => {
-    const curVal = Number(m.tokenBudget ?? 8000);
+    const curVal = Number(m.tokenBudget ?? 20000);
     if (curVal !== lastSavedBudget.current) {
       lastSavedBudget.current = curVal;
       setBudgetText(String(curVal));
@@ -162,7 +162,7 @@ export function Config({ st }: { st: St }) {
       }
     }} onBlur={() => {
       const v = Number(budgetText);
-      const n = Number.isFinite(v) && budgetText.trim() !== '' ? Math.max(200, Math.min(40000, Math.round(v))) : Number(ensureCfg().tokenBudget ?? 8000);
+      const n = Number.isFinite(v) && budgetText.trim() !== '' ? Math.max(200, Math.min(40000, Math.round(v))) : Number(ensureCfg().tokenBudget ?? 20000);
       commitBudget(n);
       setBudgetText(String(n));
     }} />
@@ -255,9 +255,11 @@ export function Config({ st }: { st: St }) {
         <div className="mm-mgrid">
           <Btn label={t('memoria.quick.index')} ic="play" cls="ghost" onClick={async () => { await backfill(chat!); await st.reload(); }} />
           <Btn label={t('memoria.quick.rewind')} ic="refresh" cls="ghost" onClick={() => openRewindDialog(openSt)} />
+          <Btn label={t('memoria.config.manage.bible')} ic="book" cls="ghost" title={t('memoria.tools.bible.btnTitle')} onClick={() => { core.download(`${file('story-bible')}.md`, bible(chat!, mem!), 'text/markdown'); toast(t('memoria.tools.bible.done'), 'ok'); }} />
           <Btn label={hiddenN ? t('memoria.tools.unhide.labelN', { count: hiddenN }) : t('memoria.tools.unhide.label')} ic="eye" cls="ghost" onClick={async () => { if (!hiddenN) return toast(t('memoria.tools.unhide.none')); if (!(await confirmBox(t('memoria.tools.unhide.ask', { count: hiddenN }), t('memoria.tools.unhide.ok')))) return; for (const x of st.msgs) { x.hidden = false; delete x.memHidden; } await persistMsgs(chat!, st.msgs); toast(t('memoria.tools.unhide.done'), 'ok'); st.draw(); }} />
           <Btn label={t('common.export')} ic="import" cls="ghost" onClick={() => { core.download(`${file('memoria')}.json`, JSON.stringify(Mm.exportData(chat!, mem!), null, 2)); toast(t('memoria.tools.backup.exported'), 'ok'); }} />
           <Btn label={t('common.import')} ic="upload" cls="ghost" onClick={() => void importBackup()} />
+          <Btn label={t('memoria.tools.cues.btn')} ic="sparkle" cls="ghost" title={t('memoria.tools.cues.btnTitle')} onClick={() => void fillCues(chat!, openSt)} />
           <Btn label={t('common.reset')} ic="trash" cls="danger" onClick={() => void resetAll()} />
         </div>
       </Sec> : null}

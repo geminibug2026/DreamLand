@@ -681,7 +681,7 @@ button.mm-outcome { cursor: pointer; background: none; font-family: inherit; lin
 .mm-preset.on small { color: color-mix(in srgb, var(--bg) 78%, transparent); }
 .mm-preset b { font: 800 1.04em var(--display); font-variant-numeric: tabular-nums; }
 .mm-preset small { font-size: .75em; color: var(--dim); }
-.mm-mgrid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.mm-mgrid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
 .mm-mgrid .btn { justify-content: center; min-height: 38px; border-radius: 0; }
 .mm-dev-callout { display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap; padding: 14px 16px; border: 1px dashed var(--ink-line, var(--line)); border-radius: 0; background: var(--surface2); }
 .mm-dev-callout b { display: block; font-size: .92em; }
@@ -719,3 +719,7 @@ button.mm-outcome { cursor: pointer; background: none; font-family: inherit; lin
   .mm-au-toolbar, .mm-au-row { gap: 12px; }
   .mm-au-toolbar .mm-au-seg, .mm-au-row .mm-au-seg { flex: 1 1 100%; }
 }
+/* 회상 경로 꼬리표 (맨 앞 · 맨 끝 자리 · 두 다리 연상 · 앞뒤 턴 · 장소 · 때) */
+.mm-paths { gap: 4px; margin: 2px 0 3px; } .mm-recall-main > .mm-paths { display: flex; }
+.mm-chip.mm-path { font-size: .72em; padding: 0 7px; color: var(--text); border-color: color-mix(in srgb, var(--accent) 45%, transparent); background: color-mix(in srgb, var(--accent) 8%, var(--surface)); }
+.mm-chip.mm-path.p-front, .mm-chip.mm-path.p-end, .mm-chip.mm-path.p-bookend { border-style: dashed; }

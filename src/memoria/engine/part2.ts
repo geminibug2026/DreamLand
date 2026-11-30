@@ -8,7 +8,7 @@ import type { Part3 } from './part3';
 import type { Turn, Mem, Msg, ChatM, CastCard, Bond, BondStep, MemItem, MemDim, Beat, Pledge, Relation, StatusRow } from '../types';
 import { ago, hash, SCOPES, NARRATOR, MEMORY_DEFAULTS, STANDING_KINDS, CHARACTER_LINES_MAX, CHARACTER_GROWTH_MAX, BOND_LOG_MAX, BOND_SETTLE_TURNS, cache, mesHashOf, list, low, cleanStr, clipStr, toSnake, num01, firstSentence, canonSlot, na, visibleProse, ekey, overlap, parseDurationDays, normKind, normLockKind, normVisibility, pledgeId, upsertRow } from './base';
 import { THREAD_KINDS, SECRET_KINDS, mentionsThread, ungroundedFigures, roughTokens, groundedIn, soundsHedged, noteThreadSightings, threadTouched, pickPledgesToCheck, crossScriptPairs, wordsOf } from '../craft';
-import { CJK_HONORIFIC_TAIL, assignTurnCues, cueNameList, fillMacros, lockCues, nameIn, summaryScriptWithoutNames, syncSimpMode } from './lexicon';
+import { CJK_HONORIFIC_TAIL, MEMORY_ASPECTS, assignTurnCues, cueNameList, fillMacros, lockCues, nameIn, summaryScriptWithoutNames, syncSimpMode } from './lexicon';
 import { mainScript } from './base';
 import { attributeQuote, type AddressPerson } from '../stage';
 import { parseStoryDate, syncDaysToDates } from '../calendar';
@@ -27,10 +27,10 @@ import { TIES_DIRECTIVE, formatGuard, formatHelp, CUT_NOTE, CUT_MARK, hostRecord
 export interface RawExtraction {
   digest?: unknown; turn_summary?: unknown; weight?: unknown; importance?: unknown; time_passed?: unknown; clock?: { day?: unknown; now?: unknown } | null; memories?: unknown; settled?: unknown;
   canon?: unknown; world_rules?: unknown; status?: unknown; entity_states?: unknown; pledges?: unknown; locks?: unknown; cast?: unknown; characters?: unknown;
-  bonds?: unknown; milestones?: unknown; items?: unknown; outdated?: unknown; moved?: unknown; learned?: unknown; beats?: unknown; misbeliefs?: unknown;
+  bonds?: unknown; milestones?: unknown; items?: unknown; outdated?: unknown; moved?: unknown; learned?: unknown; beats?: unknown; misbeliefs?: unknown; misreadings?: unknown; cue_fill?: unknown; cueFill?: unknown; cuefill?: unknown;
 }
 /** 정제한 사서의 답 (sanitizeExtraction) */
-export interface ExtMemory { /** 채팅 말 단서 (요약 언어 ≠ 채팅 언어) · 이 교환 안에서 매듭지어진 일 */ cues?: string[]; closed?: boolean; kind: string; summary: string; excerpt: string | null; importance: number; entities: string[]; tags: string[]; hints?: string[]; visibility: string; owner: string | null; knowers?: string[]; /** 짐작만 하는 사람 */ guessers?: string[]; /** 온전히 기억하지 못하는 사람 */ dim?: MemDim[]; /** 인용한 말을 한 사람 · 들은 사람 (사서가 적은 것 — 규칙으로 다시 가린다) */ by?: string | null; to?: string | null;
+export interface ExtMemory { /** 채팅 말 단서 (요약 언어 ≠ 채팅 언어) · 이 교환 안에서 매듭지어진 일 */ cues?: string[]; closed?: boolean; /** 사람에게 늘 따라붙는 조건 · 정하거나 바꾸는 상태의 갈래 · 이어 가는 옛 기억 꼬리표([m1]) */ lasting?: boolean; aspect?: string | null; follows?: string[]; kind: string; summary: string; excerpt: string | null; importance: number; entities: string[]; tags: string[]; hints?: string[]; visibility: string; owner: string | null; knowers?: string[]; /** 짐작만 하는 사람 */ guessers?: string[]; /** 온전히 기억하지 못하는 사람 */ dim?: MemDim[]; /** 인용한 말을 한 사람 · 들은 사람 (사서가 적은 것 — 규칙으로 다시 가린다) */ by?: string | null; to?: string | null;
   /** 그때의 일 — past(회상) · dream(꿈) · told(전해 들은 이야기). 없으면 지금 일 */ when?: MemWhen | null;
   /** 본문에 모른다고 나온 사람 · 일부러 숨기는 상대 (기록할 때의 근거로만) */ unaware?: string[]; keepFrom?: string[];
   /** 근거 글귀 — 원문에 그대로 있어야 한다 (없으면 확인하지 못한 기록) */ said?: string }
@@ -78,6 +78,8 @@ export interface Extraction {
   beats?: ExtBeat[];
   /** 인물의 오해 · 착각 (misbeliefTracking 이 켜져 있을 때만) */
   misbeliefs?: { who: string; about: string; believes: string; truth: string; said: string }[];
+  /** 옛 기억에 붙일 단서 ([c1] 꼬리표별 — 단서 없이 적힌 기억을 기록 호출에 함께 보여 준 것) */
+  cueFill?: { tag: string; hints: string[]; lasting: boolean; aspect: string | null }[];
 }
 /** 사서의 답 속 한 줄 (정제 전) */
 type RawRow = { [k: string]: unknown };
@@ -90,6 +92,12 @@ export interface CommitOpts { signal?: AbortSignal; force?: boolean; retry?: num
 /** 답 하나를 읽은 사서의 답 — 스와이프로 같은 답에 돌아오면 다시 쓴다 (k: 답 id + 읽은 글의 해시, tags: 꼬리표 → 기록 id) */
 interface RecKept { k: string; raw: string; tags: Record<string, string>; clock?: { day?: number; now?: string }; at: number }
 const REC_KEEP = 6, REC_KEEP_CHARS = 30000;
+/** 사서가 적은 상태 갈래 (job · home · relationship · looks · owner · plan) — 그 밖의 말은 버린다 */
+const aspectOf = (v: unknown): string | null => { const a = String(v || '').toLowerCase(); return MEMORY_ASPECTS.includes(a) ? a : null; };
+/** 턴을 기록할 때 함께 물어보는 옛 기억 수 (단서 없이 적힌 기억에 단서 달기) */
+export const CUE_FILL_RIDE = 4;
+/** 단서를 달 옛 기억인가 — 걸릴 만한 낱말 단서를 받기 전에 적힌 기억 (원문 발췌 · 오해 기억은 회상 길이 따로라 뺀다) */
+export const wantsCues = (m: MemItem) => !m.disabled && !m.cueRev && (m.cueTry || 0) < 2 && !m.misbelief && !(m.tags || []).includes('episode_raw') && (m.hints || []).length < 12;
 
 /** 이 조각이 맡는 Memory 메서드의 서명 */
 export interface Part2 {
@@ -208,7 +216,8 @@ export const part2: Part2 & ThisType<MemoryApi> = {
       const summary = clipStr(m?.summary, 400); if (!summary) continue;
       out.memories.push({
         kind: normKind(m?.kind), summary, excerpt: this.validExcerpt(m?.quote ?? m?.excerpt, userText, assistantText), importance: num01(m?.importance, 0.5),
-        entities: arr(m?.entities).map(e => cleanStr(e, 60)).filter(Boolean).slice(0, 6), tags: arr(m?.tags).map(toSnake).filter(Boolean).slice(0, 6), hints: arr(m?.recall).map(h => cleanStr(h, 40)).filter(Boolean).slice(0, 6),
+        entities: arr(m?.entities).map(e => cleanStr(e, 60)).filter(Boolean).slice(0, 6), tags: arr(m?.tags).map(toSnake).filter(Boolean).slice(0, 6), hints: arr(m?.recall).map(h => cleanStr(h, 40)).filter(Boolean).slice(0, 12),
+        lasting: m?.lasting === true || m?.lasting === 'true', aspect: aspectOf(m?.aspect), follows: arr(m?.follows).map(x => String(x).replace(/[[\]\s]/g, '').toLowerCase()).filter(Boolean).slice(0, 3),
         visibility: normVisibility(m?.visibility), owner: na(cleanStr(m?.owner, 60)) || null,
         guessers: arr(m?.guess_by).map(e => cleanStr(e, 60)).filter(Boolean).slice(0, 4),
         dim: arr(m?.forgets).map(f => ({ who: cleanStr(f?.who, 60), level: (f?.level === 'none' ? 'none' : 'partial') as MemDim['level'], ...(na(cleanStr(f?.kept, 160)) ? { kept: cleanStr(f?.kept, 160) } : {}) })).filter(f => f.who).slice(0, 4),
@@ -220,6 +229,8 @@ export const part2: Part2 & ThisType<MemoryApi> = {
         said: cleanStr(m?.said, 160),
       });
     }
+    // 옛 기억에 붙일 단서 — [c1] 꼬리표별로
+    out.cueFill = arr(raw?.cue_fill ?? raw?.cueFill ?? raw?.cuefill).map(o => ({ tag: String(o?.tag || '').replace(/[[\]\s]/g, '').toLowerCase(), hints: arr(o?.recall ?? o?.cues ?? o?.hints).map(h => cleanStr(h, 40)).filter(Boolean).slice(0, 8), lasting: o?.lasting === true || o?.lasting === 'true', aspect: aspectOf(o?.aspect) })).filter(o => /^c\d{1,2}$/.test(o.tag) && o.hints.length).slice(0, 12);
     // 서약 자동 해소: 프롬프트에 준 [p1] 꼬리표 목록에서 이번 턴에 해소된 것. "p1" 또는 {"tag":"p1","how":"어떻게 풀렸는지"} — 복선은 어떻게 회수됐는지가 기록의 절반이다
     out.settledHow = {}; out.settledSaid = {}; out.settledOutcome = {};
     out.settledPledges = arr(raw?.settled).map(t => {
@@ -232,7 +243,7 @@ export const part2: Part2 & ThisType<MemoryApi> = {
     out.outdated = arr(raw?.outdated).map(o => ({ tag: String(o?.tag || '').trim().toLowerCase(), now: cleanStr(o?.now, 160), said: cleanStr(o?.said, 120) })).filter(o => /^m\d{1,2}$/.test(o.tag) && o.now).slice(0, 6);
     out.learned = arr(raw?.learned).map(o => ({ tag: String(o?.tag || '').trim().toLowerCase(), who: cleanStr(o?.who, 60), guess: o?.guess === true, said: cleanStr(o?.said, 120) })).filter(o => /^k\d{1,2}$/.test(o.tag) && o.who).slice(0, 6);
     out.beats = arr(raw?.beats).slice(0, 8).map(b => ({ text: clipStr(b?.text, 240), major: b?.major === true, with: arr(b?.with).map(e => cleanStr(e, 60)).filter(Boolean).slice(0, 8), quote: this.validExcerpt(b?.quote, userText, assistantText), by: na(cleanStr(b?.by, 60)) || null, to: na(cleanStr(b?.to, 60)) || null })).filter(b => b.text);
-    out.misbeliefs = arr(raw?.misbeliefs).slice(0, 2).map(mb => ({ who: cleanStr(mb?.who, 60), about: cleanStr(mb?.about, 80), believes: clipStr(mb?.believes, 240), truth: clipStr(mb?.truth, 200), said: cleanStr(mb?.said, 160) })).filter(mb => mb.who && mb.believes);
+    out.misbeliefs = arr(raw?.misbeliefs ?? raw?.misreadings).map(mb => ({ who: cleanStr(mb?.who ?? mb?.owner ?? mb?.holder, 60), about: cleanStr(mb?.about ?? mb?.target ?? mb?.topic, 80), believes: clipStr(mb?.believes ?? mb?.belief ?? mb?.summary ?? mb?.assumption, 240), truth: na(clipStr(mb?.truth, 200)), said: cleanStr(mb?.said, 160) })).filter(mb => mb.who && mb.believes).slice(0, 2);   // 지시문의 머리말(MISREADINGS)을 열쇠로 쓴 답 · 다른 이름의 칸도 받는다. 「null」 사실은 비운다
     for (const r of (Array.isArray(raw?.canon) ? raw.canon : arr(raw?.world_rules)).slice(0, 8)) {
       const key = toSnake(r?.key), value = cleanStr(r?.value, 200); if (!key || !value) continue;
       out.worldRules.push({ scope: SCOPES.includes(r?.scope) ? r.scope : 'session', scopeName: cleanStr(r?.scope_name, 60), key, value });
@@ -383,6 +394,13 @@ export const part2: Part2 & ThisType<MemoryApi> = {
     const privLines = !guard ? [] : mem.memories.filter(m => m.visibility !== 'public' && !m.disabled && !m.retired && !m.knowLock && m.turn != null && m.turn < place() && [m.owner, ...(m.entities || [])].some(n => n && String(n).length >= 2 && nameIn(hayLower, low(n))))
       .sort((a, b) => (b.importance || 0) - (a.importance || 0)).slice(0, 6)
       .map((m, i) => { const tag = `k${i + 1}`; privTagMap.set(tag, m); return `[${tag}] (${m.visibility}${m.owner ? `, held by ${m.owner}` : ''}${m.knowers?.length ? `; known to ${m.knowers.join(', ')}` : ''}${m.guessers?.length ? `; suspected by ${m.guessers.join(', ')}` : ''}) ${m.summary}`; });
+    // 옛 기억에 단서 달기 — 단서 · 표시 없이 적힌 예전 기억을 기록할 때마다 넷씩 함께 보여 주고 단서를 받는다 (호출을 따로 쓰지 않는다). 서고가 몇백 개여도 수십 턴이면 다 채워진다.
+    // 묶어 기록하는 글이 길면 답도 길다 — 길이에 따라 덜 얹거나 얹지 않는다 (작은 모델에서 답이 잘리지 않게).
+    // 드림랜드는 평소에도 답 여럿(RP 4 · 대화 모드 10)을 묶어 기록하므로, 답 개수로 막으면 거의 얹지 못한다
+    const cueFillMap = new Map<string, MemItem>(), exLen = assistantText.length + userText.length;
+    const ride = exLen <= 6000 ? CUE_FILL_RIDE : exLen <= 12000 ? Math.ceil(CUE_FILL_RIDE / 2) : 0;
+    const cueFillLines = mem.memories.filter(wantsCues).slice(0, ride).map((m, i) => { const tag = `c${i + 1}`; cueFillMap.set(tag, m); return `[${tag}] (${m.kind || 'event'}) ${m.summary}`; });
+    const cueFillDirective = cueFillLines.length ? MP.CUE_FILL_DIRECTIVE : '';
     const timeRoles = cfg.timeRoles !== false, evidenceOn = cfg.evidence !== false;   // 회상 · 꿈 표시 · 중요 기록의 근거 글귀
     const extraDirective = `${guard ? KNOW_DIRECTIVE : ''}${privLines.length ? LEARN_DIRECTIVE : ''}${(Number(cfg.sceneCards) || 0) > 0 ? BEATS_DIRECTIVE : ''}${FEELING_DIRECTIVE}${timeRoles ? WHEN_DIRECTIVE : ''}${evidenceOn ? EVIDENCE_DIRECTIVE : ''}${tieOn ? TIES_DIRECTIVE : ''}${cfg.misbeliefTracking === true ? MISBELIEF_DIRECTIVE : ''}`;
     const shelfDirective = shelfLines.length ? '\n\nSHELF CHECK: the file below lists earlier memories with tags like [m1] that touch the same people or things. If this exchange shows ON-SCREEN that one no longer holds — the object was used up, lost, handed over or destroyed; the plan was carried out or dropped; the fact was overturned; the taste or the tie changed — include a top-level array "outdated" naming the tag, what is true instead in one clause, and "said": a short phrase copied character for character from the exchange that shows the change, e.g. "outdated":[{"tag":"m2","now":"Mina threw the key into the river","said":"the key sank out of sight"}]. A memory that is merely not mentioned, or still true, is NOT outdated. What happened stays happened: only a standing matter can go out of date. Most exchanges outdate nothing.' : '';
@@ -421,6 +439,7 @@ export const part2: Part2 & ThisType<MemoryApi> = {
       pledgeLines.length ? `Open pledges on file:\n${pledgeLines.join('\n')}\n` : '',
       shelfLines.length ? `Earlier memories on file (for the shelf check — do not refile):\n${shelfLines.join('\n')}\n` : '',
       privLines.length ? `Private matters on file (who knows each — do not refile):\n${privLines.join('\n')}\n` : '',
+      cueFillLines.length ? `Older memories needing recall cues (for CUE FILL only):\n${cueFillLines.join('\n')}\n` : '',
       castLine, hostLine,
       bondLines.length ? `Bonds on file (current stage — refile one only if this exchange moved it):\n${bondLines.join('\n')}\n` : '',
       recent ? `Already shelved (do not refile) — recent turn digests:\n${recent}\n` : '',
@@ -439,9 +458,9 @@ export const part2: Part2 & ThisType<MemoryApi> = {
     let ext: Extraction | null = null, error = '', answered = false, ties: TiesRead | null = null;
     // 답의 꼴 도움말(예시 답 · 자주 하는 실수)은 형식을 틀린 적 있는 모델에게만 처음부터 붙인다 — 잘 지키는 모델에게는 순서와 확인 한 줄만. 이번에 읽지 못하면 다시 물을 때 덧붙인다
     const recConn = this.conn(chat, 'record'), helpMode = String(cfg.formatHelp || 'auto'), fullHelp = helpMode === 'always' || (helpMode !== 'off' && needsFormatHelp(recConn));
-    const guardOpts = { ties: tieOn, checks: !!(pledgeLines.length || shelfLines.length || privLines.length), beats: (Number(cfg.sceneCards) || 0) > 0, extras: [...(cfg.milestones ? ['milestones'] : []), ...(cfg.items ? ['items'] : [])], full: fullHelp };
+    const guardOpts = { ties: tieOn, checks: !!(pledgeLines.length || shelfLines.length || privLines.length), beats: (Number(cfg.sceneCards) || 0) > 0, extras: [...(cfg.milestones ? ['milestones'] : []), ...(cfg.items ? ['items'] : []), ...(cfg.misbeliefTracking === true ? ['misbeliefs'] : []), ...(cueFillLines.length ? ['cue_fill'] : [])], cueFill: cueFillLines.length > 0, full: fullHelp };
     const note: { replied?: boolean; cut?: boolean; slip?: boolean; help?: string } = { help: fullHelp || helpMode === 'off' ? '' : formatHelp(guardOpts) };   // note.replied: 모델이 답은 했는가
-    const sysText = `${this.promptText('archivist')}${this.archivistTrackingDirective()}${dueDirective}${pledgeDirective}${shelfDirective}${extraDirective}${formatGuard(guardOpts)}${this.langLine()}`;
+    const sysText = `${this.promptText('archivist')}${this.archivistTrackingDirective()}${dueDirective}${pledgeDirective}${shelfDirective}${cueFillDirective}${extraDirective}${formatGuard(guardOpts)}${this.langLine()}`;
     // 같은 답을 다시 만났을 때(스와이프로 앞선 답으로 돌아옴) — 그 답을 읽은 사서의 답을 그대로 다시 쓴다. 모델을 부르지 않는다.
     // 열쇠는 이 답의 자리와 사서가 읽은 글(이번 교환 · 지시문 · 사서 모델)뿐이다. 꼬리표([p1] · [m1] · [k1])는 그때 가리킨 기록으로 되살린다 — 이번에 고른 순서가 달라도 엇갈리지 않게
     const recKey = `${ai.id}:${hash(`${recConn?.model || ''}\u0000${sysText}\u0000${exchange.length ? exchange.join('\n') : `${userLabel}\u0001${userText}\u0001${charLabel}\u0001${assistantText}`}${cutSet.size ? CUT_MARK : ''}`)}`;
@@ -580,7 +599,10 @@ export const part2: Part2 & ThisType<MemoryApi> = {
     for (const [m, cues] of assignTurnCues(ext.memories, { user: userText, reply: assistantText }, cueCtx)) if (cues.length) m.cues = cues;
     for (const m of rows) {
       const visibility = m.visibility || 'public';
-      mem.memories.push({ id: uid(), turn: at, msgId: ai.id, kind: m.kind, summary: m.summary, quote: m.excerpt || '', importance: m.importance, entities: [...new Set((m.entities || []).map(e => this.canonName(mem, e)).filter(Boolean))], tags: m.tags || [], hints: m.hints || [], ...(m.cues?.length ? { cues: m.cues } : {}),
+      mem.memories.push({ id: uid(), turn: at, msgId: ai.id, kind: m.kind, summary: m.summary, quote: m.excerpt || '', importance: m.importance, entities: [...new Set((m.entities || []).map(e => this.canonName(mem, e)).filter(Boolean))], tags: m.tags || [], hints: m.hints || [], cueRev: 1, ...(m.lasting ? { lasting: true } : {}), ...(m.aspect ? { aspect: m.aspect } : {}),
+        // 사서가 "이 기억을 잇는다"고 짚은 옛 기억들 — 낱말이 안 겹쳐도 함께 떠올리는 데 쓴다
+        ...((ids => ids.length ? { links: [...new Set(ids)] } : {})((m.follows || []).map(tag => shelfTagMap.get(tag)?.id).filter((x): x is string => !!x))),
+        ...(m.cues?.length ? { cues: m.cues } : {}),
         visibility, owner: m.owner ? this.canonName(mem, m.owner) : '', knowers: visibility === 'public' ? [] : (m.knowers || []).map(e => this.canonName(mem, e)), pinned: false, disabled: false, manual: false, trigger: '', ts: now() });
       // 덧붙는 칸 — 있을 때만 적는다 (옛 기록과 같은 꼴을 지킨다)
       const row = mem.memories[mem.memories.length - 1], said = (m.tags || []).includes('episode_raw') ? { by: '', to: '' } : whoSaid(m.excerpt, m.by, m.to);
@@ -674,6 +696,18 @@ export const part2: Part2 & ThisType<MemoryApi> = {
       m.retired = { turn: at, now: o.now, msgId: ai.id }; retiredNow++;
     }
     if (retiredNow) this.logActivity('record', tr('memoria.engine.log.retired', { n: retiredNow }));
+    // 옛 기억에 받은 단서를 붙인다. 앞선 답을 다시 쓸 때(스와이프로 돌아옴)는 받지 않는다 — 그 답의 [c1]은 그때 보여 준 다른 기억을 가리킨다
+    let cueFilled = 0;
+    for (const o of hit ? [] : ext.cueFill || []) {
+      const m = cueFillMap.get(o.tag); if (!m || m.cueRev || !mem.memories.includes(m)) continue;
+      const names = new Set((m.entities || []).map(e => low(e)));
+      m.hints = [...new Set([...(m.hints || []), ...o.hints.filter(h => !names.has(low(h)))])].slice(0, 8);
+      if (o.lasting) m.lasting = true; if (o.aspect) m.aspect = o.aspect;
+      m.cueRev = 1; delete m.av; delete m.acv; delete m.avm;   // 의미 임베딩은 다음 정리 때 새 글로 다시 잡는다
+      cueFilled++;
+    }
+    if (!hit) for (const m of cueFillMap.values()) if (!m.cueRev) m.cueTry = (m.cueTry || 0) + 1;   // 답에서 빠진 기억: 두 번까지만 다시 묻는다
+    if (cueFilled) this.logActivity('update', tr('memoria.engine.log.cueFilled', { n: cueFilled, left: mem.memories.filter(wantsCues).length }));
     for (const b of ext.bonds || []) this.upsertBond(mem, b, at, { msgId: ai.id });
     if (ties) applyTies(this, mem, ties, at, ai.id, hostCard);   // 인연 읽기 · 전환점 (같은 호출에 함께 받은 것)
     if (answered && tieOn) turn[TIE_MARK] = true; if (cutSet.size) turn.cut = true;
@@ -784,7 +818,9 @@ export const part2: Part2 & ThisType<MemoryApi> = {
     }
     // 내용이 실제로 바뀐 재발행 — 이전 값을 남겨 둬야 이 턴이 지워질 때 되돌릴 수 있다
     const kept = { latest: cur.latest ?? null, seenTurn: cur.seenTurn ?? null, seenPrev: cur.seenPrev ?? null, seenBy: cur.seenBy || '', wokeTurn: cur.wokeTurn ?? null, wokeBy: cur.wokeBy || '', due: cur.due ?? null };   // "지금" 줄 · 언급 · 기한은 문구가 다시 적혀도 이어진다
-    return mem.pledges[idx] = withDue({ id: cur.id, ...kept, ...lock, turn, manual: cur.manual || lock.manual || false, createdTurn, msgId: cur.msgId || '', updMsgId: msgId, reMsgId: '', prev: { summary: cur.summary, status: cur.status, priority: cur.priority, owner: cur.owner || '' }, prevTurn: cur.turn });
+    return mem.pledges[idx] = withDue({ id: cur.id, ...kept, ...lock, turn, manual: cur.manual || lock.manual || false, createdTurn, msgId: cur.msgId || '', updMsgId: msgId, reMsgId: '', prev: { summary: cur.summary, status: cur.status, priority: cur.priority, owner: cur.owner || '' }, prevTurn: cur.turn, prevBy: cur.updMsgId || '',
+      // 그보다 앞선 문구들 — 여러 턴에 걸쳐 고쳐 쓴 서약도 분기 · 되감기 때 그 시점의 문구로 돌아가게 (여덟까지 · by: 그 문구를 적은 답변, 처음 문구면 빈칸)
+      hist: [...(cur.hist || []), ...(cur.prev ? [{ ...cur.prev, turn: cur.prevTurn ?? null, by: cur.prevBy || '' }] : [])].slice(-8) });
   },
   /** 연표: 같은 제목 또는 사실상 같은 사건이면 건너뛴다 */
   upsertMilestone(mem, e, turn, msgId = '') {
@@ -963,7 +999,9 @@ export const part2: Part2 & ThisType<MemoryApi> = {
     if (last && (msgId ? last.msgId === msgId : last.turn === turn) && !last.manual && !manual) row.log[row.log.length - 1] = last.was ? { ...entry, was: last.was } : entry;   // 같은 턴의 재기록
     else if (last && !manual && !last.manual && !last.backstory && this.sameBondStep(last, entry)) {
       // 같은 단계를 다듬어 적은 것 — 계단을 새로 놓지 않고 그 칸의 글만 고친다. 고치기 전 글은 was 에 맡아 뒀다가, 이 턴이 지워지면 되돌린다
-      const { was, ...before } = last;
+      // 여러 턴에 걸쳐 거듭 다듬었으면 그 앞 글들도 줄줄이 맡아 둔다 (여섯까지) — 분기 · 되감기가 어느 턴으로 가도 그때의 글이 남게
+      const before: BondStep = { ...last }; let depth = 1;
+      for (let w: BondStep = before; w.was; w = w.was) { w.was = { ...w.was }; if (++depth >= 6) { delete w.was.was; break; } }
       row.log[row.log.length - 1] = { ...entry, was: before };
     } else row.log.push(entry);
     if (row.log.length > BOND_LOG_MAX) row.log = row.log.slice(-BOND_LOG_MAX);

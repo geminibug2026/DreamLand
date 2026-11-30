@@ -22,7 +22,7 @@ export function readTag(r: { types?: { group: string; type?: string; custom?: bo
   return bits.length ? ` — reads: ${bits.join(', ')}` : ' — unread';
 }
 
-export interface GuardOpts { ties?: boolean; checks?: boolean; beats?: boolean; extras?: string[]; /** 꾸며 낸 한 턴의 기록 · 읽지 못하는 꼴까지 붙인다 (형식을 틀린 적 있는 모델에게) */ full?: boolean }
+export interface GuardOpts { ties?: boolean; checks?: boolean; beats?: boolean; extras?: string[]; /** 꾸며 낸 한 턴의 기록 · 읽지 못하는 꼴까지 붙인다 (형식을 틀린 적 있는 모델에게) */ full?: boolean; /** 옛 기억 단서 달기(cue_fill)를 함께 받는다 */ cueFill?: boolean }
 /**
  * 답의 꼴 도움말 — 꾸며 낸 한 턴의 기록 하나와, 받는 쪽 코드가 읽지 못하는 꼴. 형식을 틀린 적 있는 모델에게만 붙인다 (잘 지키는 모델에게는 토큰만 든다).
  * 본보기가 영어라 기록까지 영어로 바뀌지 않게, 바로 아래에서 쓸 언어를 다시 짚는다. 본보기는 비어 있는 칸(null · 빈 목록)을 적지 않는다 — 읽는 쪽이 기본값으로 채우므로 답이 그만큼 짧아진다
@@ -47,7 +47,7 @@ export function formatGuard(o: GuardOpts = {}): string {
 
 FILING ORDER (a parser reads this answer; keep to it):
 "digest" → "weight" → "time_passed" → "clock" are always there, in that order. After them, and only when they hold something: ${rest.join(' → ')}. Each key once.${full ? formatHelp(o) : ''}
-Send it only when it is a single JSON object, the four standing keys are in place, no entry stops halfway, and everything in it came from this exchange.`;
+Send it only when it is a single JSON object, the four standing keys are in place, no entry stops halfway, and everything in it came from this exchange${o.cueFill ? ' (except "cue_fill", which is about the older memories listed for it)' : ''}.`;
 }
 
 /** 끊긴 답변이 든 교환을 기록할 때 붙이는 한 줄 — 끝 문장을 사실로 적지 않게 */

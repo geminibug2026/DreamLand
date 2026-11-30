@@ -11,6 +11,7 @@ import { Memory } from '../../lib/memory';
 import { chatApi } from '../../chat/actions';
 import { t, locale, fmtNum, has as hasKey } from '../../i18n';
 import { WipeSec } from './Wipe';
+import { detectSpeechShift } from '../stage';
 import { openRewindDialog } from './RewindModal';
 import * as memMod from '../../lib/memory';
 import * as core from '../../lib/core';
@@ -53,6 +54,22 @@ export async function backfill(chat: ChatM, { from = 0, to = Infinity, includeHi
   pb.close(); if (isCur(chat)) chatApi.redraw();
 }
 
+/** 「단서 달기」 — 걸릴 만한 낱말 단서 없이 적힌 옛 기억에 사서가 단서를 덧붙인다 (요약은 그대로 · 기억 30개마다 호출 1회). 평소에는 턴을 기록할 때 넷씩 함께 채운다 */
+export async function fillCues(chat: ChatM, st: StOpen) {
+  const M = Memory, mem = st.mem, left = M.oldCueCount ? M.oldCueCount(mem) : 0;
+  if (!ensureCfg().enabled) return toast(t('memoria.tools.index.off'));
+  if (!left || !M.fillOldCues) return toast(t('memoria.tools.cues.none'));
+  if (M.busy()) return toast(t('memoria.tools.cues.busy'), 'err');
+  if (!(await confirmList(t('memoria.tools.cues.ask', { count: left }), [t('memoria.tools.cues.cost', { calls: fmtNum(Math.ceil(left / 30)) }), t('memoria.tools.index.canStop')], t('memoria.tools.cues.btn')))) return;
+  const pb = progressBox(t('memoria.tools.cues.title'));
+  try {
+    const r = await M.fillOldCues(chat, mem, { signal: pb.signal, stop: pb.stopped, onProgress: (d, n) => pb.set(d, n, t('memoria.tools.cues.progress')) });
+    M.logActivity('update', t('memoria.tools.cues.log', { done: r.done, added: r.added }));
+    toast(t('memoria.tools.cues.done', { done: r.done, added: r.added }) + (r.left ? t('memoria.tools.cues.left', { count: r.left }) : ''), 'ok');
+  } catch (e) { const err = e as Error; if (err.name !== 'AbortError') toast(t('memoria.tools.cues.error', { error: err.message }), 'err'); }
+  pb.close(); st.draw();
+}
+
 /** 스토리 바이블 — 지금까지의 서고 전체를 사람이 읽는 마크다운 문서로. 모델을 부르지 않는다 */
 export function bible(chat: ChatM, m: Mem): string {
   const M = Memory, { fmtDays, LOCKS, KINDS } = memMod;
@@ -66,6 +83,8 @@ export function bible(chat: ChatM, m: Mem): string {
     for (const c of cast) {
       const hd = [c.role, c.age, c.occupation].filter(Boolean).join(' · ');
       md.push(`\n### ${c.name}${c.provisional ? ` (${L('provisional')})` : ''}${hd ? ` (${hd})` : ''}`); if (c.aka?.length) md.push(`- ${L('aka')}: ${c.aka.join(', ')}`); if (c.appearance) md.push(`- ${L('appearance')}: ${c.appearance}`); if (c.core) md.push(`- ${L('core')}: ${c.core}`); if (c.voice) md.push(`- ${L('voice')}: ${c.voice}`); if (c.traits?.length) md.push(`- ${L('traits')}: ${c.traits.join(', ')}`);
+      const reg = detectSpeechShift((c.lines || []).map(l => ({ text: l.text, turn: (Number(l.turn) || 0) + 1 })));   // 말씨가 바뀐 자리 (존댓말 → 반말)
+      if (reg?.shiftedFrom) md.push(`- ${L('speech')}: ${L('reg.' + reg.shiftedFrom)} → ${L('reg.' + reg.current)}${reg.shiftTurn ? ` (t${reg.shiftTurn})` : ''}`);
       for (const g of c.growth || []) md.push(`- ${L('growth')}: ${g.text}`); for (const l of c.lines || []) md.push(`- ${L('line')}: "${l.text}"`); for (const r of c.relationships || []) md.push(`- ${L('rel')} → ${r.target}: ${r.relation}`);
     }
   }
@@ -117,7 +136,7 @@ export function Tools({ st }: { st: StOpen }) {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => { void drawCps(); }, [chat.id, mem]);
   const fromRef = useRef<HTMLInputElement>(null), toRef = useRef<HTMLInputElement>(null), hidRef = useRef<HTMLInputElement>(null);
-  const pending = M.pending(mem, msgs).length, hiddenN = msgs.filter(m => m.hidden).length;
+  const pending = M.pending(mem, msgs).length, hiddenN = msgs.filter(m => m.hidden).length, oldCues = M.oldCueCount ? M.oldCueCount(mem) : 0;
   const file = (name: string) => `${name}-${chatTitle(chat).replace(/[\\/:*?"<>|]/g, '_').slice(0, 40)}`;
   // 되돌릴 수 없는 일 앞에서 복구 지점을 만든다. 기록이 너무 커서 못 만들면 그냥 넘어가지 않고 파일 백업을 먼저 받게 한다 (취소하면 하지 않는다)
   const guard = async (label: string) => {
@@ -199,6 +218,8 @@ export function Tools({ st }: { st: StOpen }) {
         if (!(await review(M.diff(mem, draft), t('memoria.tools.carry.reviewTitle', { label: r.label })))) return; await M.checkpoint(mem, '다른 대화 인계 전'); const n = M.carry(mem, r.store, r.label); await M.save(mem);
         toast(t('memoria.tools.carry.done', { summaries: n.summaries, memories: n.memories, cast: n.cast, canon: n.canon, pledges: n.pledges }) + (n.bonds ? t('memoria.tools.carry.doneBonds', { count: n.bonds }) : ''), 'ok'); st.draw();
       }} /></div></Sec>
+    {oldCues ? <Sec title={t('memoria.tools.cues.title')} desc={t('memoria.tools.cues.desc')}>
+      <div className="row"><DBtn label={t('memoria.tools.cues.btnN', { count: oldCues })} ic="sparkle" cls="ghost" title={t('memoria.tools.cues.btnTitle')} onClick={() => fillCues(chat, st)} /></div></Sec> : null}
     <Sec title={t('memoria.tools.bible.title')} desc={t('memoria.tools.bible.desc')}>
       <div className="row"><Btn label={t('common.export')} ic="book" cls="ghost" title={t('memoria.tools.bible.btnTitle')} onClick={() => { download(`${file('story-bible')}.md`, bible(chat, mem), 'text/markdown'); toast(t('memoria.tools.bible.done'), 'ok'); }} /></div></Sec>
     <Sec title={t('memoria.tools.backup.title')} desc={t('memoria.tools.backup.desc')}>

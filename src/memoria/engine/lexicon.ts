@@ -1,6 +1,6 @@
 // 회상의 낱말 축 · 채팅 말 단서 · 이름 경계 — 모델을 부르지 않는 도구들 (기억 · 서약 · 인물 카드의 모양 그대로 받는다)
 import type { Bond, CastCard, Mem, MemItem, Pledge, Summary } from '../types';
-import { conceptTags, wordsOf, jaStems, enStems, looseStem, verbStems, wordStem, toSimp, cjkStop, enStop, isStopWord, evalKoCue, groundedIn, setSimpMode } from '../craft';
+import { conceptTags, wordsOf, jaStems, enStems, looseStem, verbStems, wordStem, toSimp, cjkStop, enStop, isStopWord, evalKoCue, groundedIn, setSimpMode, hanCanon, phoneticKey, koCommon } from '../craft';
 import { DIM, cleanStr, getStringHash, indexText, low, mainScript, normLockKind, overlap, tokenizeForEmbedding, vec, clearWordCaches } from './base';
 
 /* ------------------------------------------------------------
@@ -78,7 +78,7 @@ export function bareNamesInText(text: unknown, cast: CastCard[], leads: string[]
  * ------------------------------------------------------------ */
 
 /** 글 하나를 쪼갠 결과 */
-export interface LexDoc { words: Set<string>; raw: Set<string>; grams: Set<string>; tris: Set<string>; text?: string; low?: string; src?: string; empty?: boolean }
+export interface LexDoc { words: Set<string>; /** 낱말 하나에서 나온 꼴들의 묶음 — 길이를 잴 때 한 낱말로 센다 */ groups?: string[][]; raw: Set<string>; grams: Set<string>; tris: Set<string>; text?: string; low?: string; src?: string; empty?: boolean }
 /** 질문 쪽 — 줄기 · 두 글자 조각 · 낱말 그대로 */
 export interface LexQuery { stems: Set<string>; grams: Set<string>; raw: Set<string> }
 export interface LexStats { sig: string; n: number; wordDf: Map<string, number>; gramDf: Map<string, number>; triDf: Map<string, number>; docs: Map<string, LexDoc>; norms: Map<string, { wn: number; gn: number }>; idf: (df: number) => number }
@@ -89,13 +89,17 @@ const lexDocCache = new Map<string, LexDoc>();
 let lexMesCache = new WeakMap<object, LexDoc>();
 const hintFormsCache = new Map<string, string[][]>();   // 회상 단서 글 → 낱말마다의 꼴 (번체 맞추기 꼴이 바뀌면 비운다)
 
-/** 두 글자 조각 (번체 · 간체를 같은 조각으로) */
+/** 두 글자 조각 (번체 · 간체를 같은 조각으로). 조각은 낱말 안에서만 뜬다 — 띄어 쓴 두 낱말에 걸친 조각("얼마나 가" → 나가)이 엉뚱한 글("유나가")과 맞지 않게 */
 export function toCharGrams(text: unknown): Set<string> {
-  const s = toSimp(low(text)).replace(/[^\p{L}\p{N}]+/gu, ''), g = new Set<string>();
-  for (let i = 0; i < s.length - 1; i++) g.add(s.slice(i, i + 2));
+  const g = new Set<string>();
+  for (const s of toSimp(low(text)).split(/[^\p{L}\p{N}]+/u)) {
+    // 로마자 낱말은 두 글자 조각이 아무 낱말에나 걸린다("hmm" ↔ "summons") — 낱말 축(굴절을 뗀 꼴)에 맡긴다
+    if (s.length === 1 || /^[a-z0-9]+$/.test(s)) continue;
+    for (let i = 0; i < s.length - 1; i++) g.add(s.slice(i, i + 2));
+  }
   return g;
 }
-/** 낱말 축의 낱말들 — 낱말 그대로와, 끝의 조사 · '-야 · -이랑'을 뗀 꼴 · 용언 줄기를 함께 넣는다 ("봄에"와 "봄이"가 "봄"에서 만난다) */
+/** 낱말 축의 낱말들 — 낱말 그대로와, 끝의 조사 · '-야 · -이랑'을 뗀 꼴 · 용언 줄기 · 한중일 한자 기준 열쇠(~h:) · 외래어 · 오타 음운 열쇠(~p:)를 함께 넣는다 ("봄에"와 "봄이"가 "봄"에서 만난다) */
 export function stemSet(text: unknown, pre: string[] | null = null): Set<string> {
   const out = new Set<string>();
   for (const w of (pre || wordsOf(text))) {
@@ -104,8 +108,34 @@ export function stemSet(text: unknown, pre: string[] | null = null): Set<string>
     for (const es of enStems(w)) out.add(es);
     const st = looseStem(w); if (st !== w) out.add(st);
     for (const vs of verbStems(w)) out.add(vs);   // 용언 줄기 ("빚졌다" → 빚지 · 빚)
+    // 일본 신자체 · 번체 · 간체를 한 열쇠로 (剣=劍=剑, 駅=驛=驿, 长剑 → ~h:剑)
+    if (/\p{Script=Han}/u.test(w)) {
+      const hc = hanCanon(w); if (hc !== w) out.add(hc);
+      const chars = [...hc];
+      if (chars.length >= 1 && chars.length <= 3) for (const ch of chars) if (/^\p{Script=Han}$/u.test(ch) && !cjkStop(ch) && !CJK_ONE_CHAR_SKIP.has(ch)) out.add(`~h:${ch}`);
+    }
+    // 세 글자 넘는 한국어 외래어 · 오타 흔들림의 음운 열쇠 (세바스찬↔세바스챤, 에스더↔에스터, 라벤더↔라벤다)
+    if (/^[가-힣]{3,}$/.test(st)) { const pk = phoneticKey(st); if (pk) out.add(`~p:${pk}`); }
   }
   return out;
+}
+/** 턴 번호 → 그 턴의 장소 (기록이 적은 where) — 기억 요약에 장소가 빠져 있어도 그 장소로 찾게 */
+const turnLocMemo = new WeakMap<Mem, { sig: string; map: Map<number, string> }>();
+export function turnLocationMap(mem: Mem): Map<number, string> | null {
+  const turns = mem?.turns; if (!turns?.length) return null;
+  const last = turns[turns.length - 1], sig = `${turns.length}:${last?.msgId || ''}:${last?.where || ''}`;
+  const had = turnLocMemo.get(mem); if (had && had.sig === sig) return had.map;
+  const map = new Map<number, string>();
+  turns.forEach((t, i) => { const loc = String(t?.where || '').trim(); if (loc) map.set(i, loc); });
+  turnLocMemo.set(mem, { sig, map });
+  return map;
+}
+/** 낱말 축 · 드문 낱말에 쓰는 기억 글 — 색인 글에 그 턴의 장소를 덧붙인다 (요약에 이미 있으면 그대로) */
+export function memIndexText(mem: Mem, m: MemItem): string {
+  const text = indexText(m);
+  if (m.turn == null || !Number.isFinite(m.turn)) return text;
+  const loc = turnLocationMap(mem)?.get(m.turn);
+  return loc && !low(m.summary).includes(low(loc)) ? `${text} ${loc}` : text;
 }
 /** 낱말 안의 세 글자 조각들 (내장 문장 벡터의 조각과 같은 꼴) */
 function wordTrigrams(text: unknown, pre: string[] | null = null): Set<string> {
@@ -115,18 +145,22 @@ function wordTrigrams(text: unknown, pre: string[] | null = null): Set<string> {
 }
 function lexPieces(text: string): LexDoc {
   const raw = wordsOf(text), words = stemSet(text, raw);   // 한 번 쪼개 세 곳에 나눠 쓴다
-  for (const c of conceptTags(words)) words.add(c);   // 개념 묶음 ("싸웠다 ↔ 다투었다") — 낱말 축에만
-  return { words, raw: new Set(raw), grams: toCharGrams(text), tris: wordTrigrams(text, raw) };
+  // 낱말 하나에서 나온 꼴들("불렀다 · 불러 · 부르")은 한 묶음 — 길이를 잴 때 활용형이 많은 글이 길게 잡히지 않게
+  const groups = [...new Set(raw)].map(w => [...stemSet('', [w])]);
+  for (const c of conceptTags(words)) { words.add(c); groups.push([c]); }   // 개념 묶음 ("싸웠다 ↔ 다투었다") — 낱말 축에만
+  return { words, groups, raw: new Set(raw), grams: toCharGrams(text), tris: wordTrigrams(text, raw) };
 }
-/** 개념 묶음 조각은 낱말 그대로 맞은 것을 넘지 못하게 무게를 덜 준다 */
-const lexTermWeight = (t: string) => (t.startsWith('~c:') ? 0.55 : 1);
+/** 기능어 · 때를 가리키는 말 · 있다 · 없다 같은 줄기 — 그 채팅에서 우연히 드물어도 내용 낱말을 이기지 못하게 무게를 낮춘다 */
+export const LEX_FUNC_LOW = new Set(['있', '없', '하', '되', '있다', '있어', '있었', '있었다', '있었어', '있는', '있던', '있고', '있을', '있지', '없다', '없어', '없었', '없었어', '없는', '없던', '없고', '없을', '했다', '한다', '하는', '하고', '됐다', '된다', '지금', '현재', '요즘', '처음', '초반', '예전', '옛날', '최근', '방금', '아까', '직전', '직후', '원래', '어디', '언제', '누구', '누가', '무엇', '무슨', '어떻게', '어떤', '정말', '진짜', '그냥', '다시', '아주', '매우', '너무', '조금', '잠시', '바로', '이제', '아직', '이미', '그래', '알겠어', '잠깐만', 'now', 'currently', 'first', 'originally', 'recently', 'latest', 'where', 'when', 'what', 'who', 'why', 'how']);
+/** 개념 묶음 · 한자 열쇠 · 음운 열쇠는 낱말 그대로 맞은 것을 넘지 못하게, 기능어 · 때 말은 내용 낱말을 덮지 못하게 무게를 덜 준다 */
+export const lexTermWeight = (t: string) => (t.startsWith('~c:') ? 0.65 : t.startsWith('~h:') ? 0.65 : t.startsWith('~p:') ? 0.42 : LEX_FUNC_LOW.has(t) || koCommon(t) ? 0.15 : enStop(t) ? 0.08 : 1);
 /** 회상의 배경으로 세는 대화 한 줄 (최신부터, 막간 뺌) — obj 는 캐시 열쇠, raw 는 원문, text 는 보이는 이야기 */
 export interface BgLine { obj: object; raw: string; text: () => string }
 
 /** 서고 기억 + 대화 원문(최신 300개)으로 센 낱말 · 조각의 드문 정도. total: 대화 메시지 수 (다시 셀지 가늠한다) */
 export function lexStats(mem: Mem, active: MemItem[], bg: BgLine[], total: number): LexStats {
-  // 회상 단서 · 채팅 말 단서 · 인용 · 꼬리표가 바뀌어도 다시 센다
-  const sig = `${mem.id}|${Math.floor(total / 8)}|${active.length}|${active.reduce((n, m) => n + String(m.summary || '').length + (m.entities || []).length + (m.hints || []).length * 7 + (m.cues || []).length * 13 + String(m.quote || '').length + (m.tags || []).length * 3, 0)}`;
+  // 회상 단서 · 채팅 말 단서 · 인용 · 꼬리표 · 턴 장소가 바뀌어도 다시 센다
+  const sig = `${mem.id}|${Math.floor(total / 8)}|${mem.turns?.length || 0}|${active.length}|${active.reduce((n, m) => n + String(m.summary || '').length + (m.entities || []).length + (m.hints || []).length * 7 + (m.cues || []).length * 13 + String(m.quote || '').length + (m.tags || []).length * 3, 0)}`;
   const old = lexCache.get(mem); if (old?.sig === sig) return old;
   const wordDf = new Map<string, number>(), gramDf = new Map<string, number>(), triDf = new Map<string, number>(), docs = new Map<string, LexDoc>();
   const count = (d: LexDoc) => {
@@ -136,8 +170,13 @@ export function lexStats(mem: Mem, active: MemItem[], bg: BgLine[], total: numbe
   };
   const alive = new Set<string>();
   for (const m of active) {
-    const text = indexText(m); let d = lexDocCache.get(m.id);
-    if (!d || d.text !== text) { d = { text, ...lexPieces(text) }; lexDocCache.set(m.id, d); }
+    const text = memIndexText(mem, m); let d = lexDocCache.get(m.id);
+    if (!d || d.text !== text) {
+      d = { text, ...lexPieces(text) };
+      // 길이는 요약 · 인물 · 꼬리표로만 잰다 — 단서를 많이 단 기억이 글자 그대로 맞은 낱말에서 손해 보지 않게
+      if ((m.hints || []).length || (m.cues || []).length || m.quote) d.groups = lexPieces(`${m.summary} ${(m.entities || []).join(' ')} ${(m.tags || []).join(' ')}`).groups;
+      lexDocCache.set(m.id, d);
+    }
     alive.add(m.id); docs.set(m.id, d); count(d);
   }
   if (lexDocCache.size > alive.size * 2 + 200) for (const id of lexDocCache.keys()) if (!alive.has(id)) lexDocCache.delete(id);
@@ -154,7 +193,14 @@ export function lexStats(mem: Mem, active: MemItem[], bg: BgLine[], total: numbe
   const idf = (df: number) => { let v = idfOf.get(df); if (v === undefined) { v = Math.log((n + 1) / (df + 0.5)); idfOf.set(df, v); } return v; };
   const norm = (set: Set<string>, df: Map<string, number>) => { let s2 = 0; for (const t of set) { const w = idf(df.get(t) || 0) * lexTermWeight(t); s2 += w * w; } return Math.sqrt(s2) || 1; };
   const norms = new Map<string, { wn: number; gn: number }>();
-  for (const [id, d] of docs) norms.set(id, { wn: norm(d.words, wordDf), gn: norm(d.grams, gramDf) });
+  // 낱말 쪽 길이: 낱말 하나에서 나온 꼴 가운데 가장 무거운 것 하나로 센다
+  const wordNorm = (d: LexDoc) => {
+    if (!d.groups) return norm(d.words, wordDf);
+    let s2 = 0;
+    for (const g of d.groups) { let top = 0; for (const t of g) { const w = idf(wordDf.get(t) || 0) * lexTermWeight(t); if (w > top) top = w; } s2 += top * top; }
+    return Math.sqrt(s2) || 1;
+  };
+  for (const [id, d] of docs) norms.set(id, { wn: wordNorm(d), gn: norm(d.grams, gramDf) });
   const out: LexStats = { sig, n, wordDf, gramDf, triDf, docs, norms, idf };
   lexCache.set(mem, out);
   return out;
@@ -226,6 +272,23 @@ export function queryVecOf(text: unknown, L: LexStats | null): Float32Array {
   for (let i = 0; i < DIM; i++) v[i] /= nrm;
   return v;
 }
+/**
+ * 물음의 내용 낱말이 이 기억에 실제로 들어 있는가.
+ * 낱말 축 점수는 서고에 없는 낱말을 셈에서 빼고 매긴다 — 그래서 이야기와 상관없는 물음("포르투갈의 수도가 어디야?")은
+ * 남은 흔한 말("어디 · is · the")만으로 높은 점수를 받는다. 실을지 말지는 이쪽으로 가린다
+ */
+export function lexContentHit(L: LexStats, id: string, q: LexQuery): boolean {
+  const d = L.docs.get(id); if (!d) return false;
+  for (const t of q.stems) {
+    if (t.startsWith('~p:') || !d.words.has(t) || lexTermWeight(t) < 0.4) continue;
+    if (t.startsWith('~')) return true;
+    const n = [...t].length;
+    if (/^[a-z0-9]+$/.test(t) ? n >= 3 : /\p{Script=Han}/u.test(t) ? true : /^[\p{Script=Hiragana}\p{Script=Katakana}ー]+$/u.test(t) ? n >= 3 : n >= 2) return true;
+  }
+  let shared = 0;
+  for (const g of q.grams) if (d.grams.has(g) && ++shared >= 2) return true;
+  return false;
+}
 /** 두 기억의 낱말 겹침 (자카드) — 틀만 같은 기억을 가린다 */
 export function tokenSim(L: LexStats, a: string, b: string): number {
   const x = L.docs.get(a)?.words, y = L.docs.get(b)?.words; if (!x?.size || !y?.size) return 0;
@@ -234,7 +297,7 @@ export function tokenSim(L: LexStats, a: string, b: string): number {
 }
 
 /** 한 글자 이름씨로 겹낱말 끝을 맞출 때 쓰지 않는 말 (대명사 · 의존명사 · 부사 · 맞장구) */
-export const ONE_CHAR_SKIP = new Set(['그', '이', '저', '것', '거', '걸', '게', '건', '수', '때', '데', '줄', '중', '말', '일', '한', '두', '세', '네', '더', '다', '안', '못', '왜', '뭐', '뭘', '날', '널', '난', '넌', '내', '너', '나', '또', '좀', '잘', '곧', '늘', '참', '꽤', '막', '딱', '응', '어', '아', '야', '음', '흠', '예', '채', '척', '듯', '뿐', '쯤', '셈', '바', '곳', '등', '분', '번', '개', '명', '살', '년', '월', '시', '쪽', '편', '측', '앞', '뒤', '위', '밑', '옆', '속', '밖']);
+export const ONE_CHAR_SKIP = new Set(['그', '이', '저', '것', '거', '걸', '게', '건', '수', '때', '데', '줄', '중', '말', '일', '한', '두', '세', '네', '더', '다', '안', '못', '왜', '뭐', '뭘', '날', '널', '난', '넌', '내', '너', '나', '또', '좀', '잘', '곧', '늘', '참', '꽤', '막', '딱', '응', '어', '아', '야', '음', '흠', '예', '채', '척', '듯', '뿐', '쯤', '셈', '바', '곳', '등', '분', '번', '개', '명', '살', '년', '월', '시', '대', '권', '잔', '장', '벌', '층', '호', '쪽', '편', '측', '앞', '뒤', '위', '밑', '옆', '속', '밖']);
 /** 한 글자 한자로 겹낱말 끝을 맞출 때 쓰지 않는 말 (때 · 사람 · 크기 · 방향처럼 어디에나 붙는 글자) */
 export const CJK_ONE_CHAR_SKIP = new Set(['日', '月', '年', '天', '夜', '时', '時', '人', '事', '手', '心', '目', '口', '家', '门', '門', '话', '話', '声', '聲', '色', '气', '氣', '力', '次', '回', '番', '点', '點', '面', '边', '邊', '方', '处', '處', '样', '樣', '种', '種', '大', '小', '老', '新', '旧', '舊', '好', '长', '長', '短', '高', '低', '多', '少', '早', '晚', '快', '慢', '冷', '热', '熱', '中', '前', '后', '後', '今', '本', '分', '物', '者', '子']);
 /** 물음이라도 이것만 있으면 무엇을 콕 집은 물음이 아니다 (맞장구 · 이음말 · 의문사) */
@@ -243,6 +306,47 @@ export const ASK_FILLER = new Set(['그래서', '그럼', '그러면', '근데',
   'そう', 'うん', 'ええ', 'まあ', 'ちょっと', '本当', 'ほんと', 'それで', 'だから', 'じゃあ', '嗯', '哦', '好', '好的', '真的', '然后', '所以', '但是', '干嘛', '怎么了', '是吗', '对吗']);
 /** 여러 낱말 회상 단서를 줄기로 견줄 때 내용 낱말로 치지 않는 말 */
 export const HINT_FILLER = new Set(['어디', '어디서', '어디로', '언제', '누구', '누가', '무엇', '무슨', '뭐라', '뭐라고', '어떻게', '어떤', '얼마', '그때', '그거', '그건', '이거', '저거', '지금', '아직', '우리', '그날', '그게', '있어', '있지', '했지', '했어', '갔지', '였지', '이었지', 'what', 'where', 'when', 'who', 'how', 'that', 'this', 'did', 'was']);
+// 한 글자 용언 줄기에 어미가 붙은 꼴 ("파는 · 오던 · 가면") — 조사를 뗀 한 글자 이름씨("파")로 읽지 않는다
+// (‘-ㄹ래’는 받침이 붙은 한 글자로 쓰인다 — 「갈래 · 볼래」. 낱자 ㄹ을 이어 적은 꼴은 실제 글에 나오지 않아 따로 적는다)
+export const ONE_SYL_VERB_FORM = /^(?:(?:가|오|파|사|보|주|타|쓰|크|치|내|세|매|두|누|지|되|하|서|자)(?:는|던|니|면|고|며|자|요|서|지|네|라|렴|줘)|(?:갈|올|팔|살|볼|줄|탈|쓸|클|칠|낼|셀|맬|둘|눌|질|될|할|설|잘)래|(?:먹|잡|받|찾|앉|읽|입|벗|씻|닫|묻|믿|죽|웃|놓|넣|낳|심|숨|걷|듣|싣|줍|굽|돕|눕|덮|깎|닦|볶|꺾|섞|찢|쫓|뱉|맡|짓|젓|긋|빗|뽑|씹|접|감|참|품|삼|담|남|넘)(?:은|는|던|고|며|을|니|지))$/;
+// 겹낱말 끝에 뜻 없이 흔히 붙는 글자 — "물"은 "식물 · 건물 · 선물"과, "법"은 "맞춤법"과 같은 말이 아니다. 이런 글자는 세 글자 넘는 겹낱말("수돗물")에서만 끝 글자로 견준다
+export const ONE_CHAR_TAILISH = new Set(['물', '법', '일', '말', '길', '집', '방', '문', '점', '선', '장', '원', '자', '기', '도', '지', '사', '수', '실', '인', '관', '부', '비']);
+// 한 글자로 줄어든 용언 꼴 ("뭐 해" · "이리 와") — 겹낱말 끝("화해 · 평화")과 견주지 않는다
+export const ONE_CHAR_VERB = new Set(['법', '같', '오', '헐', '엥', '에', '해', '돼', '봐', '줘', '와', '가', '써', '서', '자', '펴', '켜', '져', '쳐']);
+// 기억이 무엇의 상태를 정하거나 바꾸는가 (사서가 적는 갈래)
+export const MEMORY_ASPECTS = ['job', 'home', 'relationship', 'looks', 'owner', 'plan'];
+// 또렷이 맞은 기억이 있으면, 그 몇 배에 못 미치는 기억은 자리가 남아도 싣지 않는다
+export const RECALL_KEEP_RATIO = 0.5;
+// 어느 장면에서나 흔히 나오는 넓은 범주·일상 낱말 — 인물 일치 없이 혼자서는 기억을 콕 집는 신호(ownCue · rareWords)로 치지 않는다
+export const BROAD_CUE = new Set([
+  '음식', '식사', '음료', '간식', '날씨', '기분', '얼굴', '머리', '모습', '사이', '관계', '시간', '아침', '점심', '저녁', '오후', '일상', '건강', '대화', '이야기', '생각', '마음', '사람', '외출', '휴식', '가게', '거리', '집', '방', '옷', '몸', '손', '눈', '일', '직장', '돈', '물', '밤', '오늘', '어제', '내일', '요즘', '처음', '예전', '고마워', '미안해', '안녕',
+  'food', 'drink', 'meal', 'weather', 'mood', 'face', 'hair', 'work', 'job', 'money', 'time', 'home', 'house', 'room', 'clothes', 'health', 'family', 'travel', 'music', 'morning', 'evening', 'night', 'hand', 'eyes', 'body', 'talk', 'life', 'day', 'place', 'thing', 'thanks', 'thank', 'sorry', 'hello', 'please', 'water', 'level', 'world', 'point',
+  '食べ物', '食事', '天気', '気分', '顔', '髪', '仕事', 'お金', '時間', '家', '部屋', '服', '朝', '夜', '話', '方法', '今日', '明日',
+  '食物', '天气', '心情', '脸', '头发', '工作', '钱', '时间', '家', '房间', '衣服', '早上', '晚上', '说话', '方法', '今天', '明天',
+]);
+// 무엇의 상태를 묻는가 — 일 · 집 · 사이 · 겉모습 · 물건 주인 · 약속.
+// 일상 표현("머리 아프네", "얼굴 빨개졌어", "그 사이에", "어디서 우산 샀더라")에 오탐되지 않도록 상태를 묻는 결만 잡는다
+export const ASPECT_ASK: [string, RegExp][] = [
+  ['owner', /누가\s*[^?.!]{0,12}(?:가지|갖|간직|지니|들고|보관|맡)|주인이?\s*누구|누구\s*(?:거|것|손)|who (?:has|holds|owns|keeps|is holding|is keeping)|whose|誰が[^?？。]{0,10}(?:持|預)|持ち主|谁[^?？。]{0,8}(?:拿|保管|收)|在谁/],
+  ['plan', /(?:언제|몇\s*시|어디서)[^?.!]{0,16}(?:만나|하기로|보기로|모이|열리|약속|출발|예정|가기로|오기로)|약속[^?.!]{0,8}(?:언제|어디|몇\s*시)|when (?:and where |are we |is the |do we )|what time|where are we (?:meeting|supposed)|いつ[^?？。]{0,12}(?:会|集|や)|何時|什么时候|几点/],
+  ['job', /무슨\s*일|어떤\s*일|직업|직장|어디서\s*일|일하(?:는|던|고\s*있|였|니|냐|지|나)|맡(?:고\s*있|은\s*(?:일|역할|자리|직책))|근무|벼슬|직책|부서|무슨\s*팀|어느\s*(?:쪽|팀|부서)|for a living|(?:what|where)[^?]{0,20}(?:job|work|working|works|post|duty|assigned)|(?:his|her|their|your)\s+(?:job|occupation|work|post|duty)|どんな仕事|何の仕事|仕事(?:は|って|し)|どこで働|働いて|バイト|勤め|什么工作|在哪儿?工作|上班|职位/],
+  ['home', /어디(?:서|에)?\s*(?:살|지내|머물|묵)|사는\s*(?:곳|데|집)|거처|숙소|이사(?:했|갔|온|한|하)|where (?:do|does|did|am|is|are)[^?]{0,20}(?:live|living|stay|staying|sleep|sleeping)|(?:live|living|stay|staying|sleeping) (?:now|these days|nowadays|at first)|住ん|暮らし|泊ま|通って|住在|住哪/],
+  ['relationship', /(?:둘|두\s*사람|서로|하고|이랑|랑|와|과)[^?.!]{0,12}(?:사이|관계)|(?:무슨|어떤)\s*(?:사이|관계)|사이(?:가|는|였|야|니|지|인지)|관계(?:가|는|였|야|니)|사귀|연인|약혼|혼사|혼인|결혼|연애|getting along|get along|relationship|between (?:you|them|us|me)|dating|engaged|seeing (?:anyone|someone)|仲(?:が|は|良|悪|直)|関係|付き合|距離感|关系|交往/],
+  ['looks', /머리\s*(?:모양|스타일|색|길이|어떻|어땠|어때|길었|짧았|잘랐)|외모|생김새|옷차림|차림새|겉모습|어떻게\s*생겼|(?:얼굴|모습|생김)[^?.!]{0,10}(?:어떻|어땠|어때|생겼|생긴|닮|기억|바뀌|변했)|수염|안경|look(?:s|ing)?\s+like|(?:what\s+(?:does|did|is|was)[^?]{0,20}(?:hair|face|look|appearance|wearing))|髪(?:型|の色|の長さ)|見た目|格好|どんな顔|长什么样|长相|发型|打扮/],
+];
+// 일상 인사·날씨·안부·식사 잡담 — 사람 이름만 겹치고 내용이 안 맞은 기억을 억지로 끌고 오지 않게 거른다
+export const CASUAL_SMALLTALK_RE = /(?:잘\s*잤|잘\s*자|안녕|좋은\s*(?:아침|하루|저녁|밤)|날씨\s*(?:좋|춥|덥|흐리|맑|시원)|배고프|배고파|배고픈|뭐\s*먹을|밥\s*먹었|점심\s*뭐|저녁\s*뭐|기분\s*(?:좋|나쁘|어때)|좋아\s*보이|피곤하|피곤해|괜찮아\?|별일\s*없|수고했|고마워|고맙|미안해|^\s*(?:thanks|thank you|thx|hello|hi|hey|ok|okay|sure|yep|yeah)\s*[.!~?]*$|good\s+(?:morning|night|evening)|how\s+are\s+you|nice\s+weather|what\s+should\s+we\s+eat|are\s+you\s+hungry|おはよう|おやすみ|元気|いい天気|お腹すい|ありがとう|早上好|晚安|天气真好|吃什么|谢谢)/i;
+
+export const FIRST_PERSON_RE = /(?:^|[^가-힣])(?:나|내|내가|나는|난|나를|날|나한테|나랑|나도|저|제|제가|저는|전|저를|저한테|우리)(?![가-힣])|\b(?:i|i'm|i've|i'd|me|my|mine|myself)\b|俺|僕|私|わたし|あたし|我/i;
+// 사람 자체를 묻는 말
+export const ABOUT_PERSON_RE = /어떤\s*(?:사람|애|분|녀석|놈|아이)|누구(?:야|지|니|냐|였|예요|인지)|에\s*대해|what kind of (?:person|man|woman|guy|girl)|who (?:is|was|are)\b|tell me about|what do (?:you|we) know about|どんな(?:人|奴|子)|誰(?:だ|な|です)|について|什么样的人|是谁|关于/;
+export const KO_FILLER_RE = /^(?:하하|히히|호호|흐흐|아하|오호|우와|아이고|어머|진짜|정말|그냥|잠깐|잠깐만|잠시|잠시만|덕분|고마워|고맙|미안|죄송|안녕|알겠|그래|그럼|글쎄|아니|맞아|좋아|싫어|괜찮)/;
+export const EN_CHATTER = new Set(['good', 'nice', 'great', 'okay', 'thanks', 'thank', 'haha', 'really', 'well', 'slow', 'hold', 'second', 'morning', 'night', 'today', 'funny', 'sure', 'right', 'yeah', 'sorry', 'please', 'wait', 'just', 'take', 'saved', 'sleep', 'slept']);
+export function askedAspects(queryLower: string): string[] {
+  const out: string[] = [];
+  for (const [name, re] of ASPECT_ASK) if (re.test(queryLower)) out.push(name);
+  return out;
+}
 
 /* ------------------------------------------------------------
  * 번체 → 간체 맞추기 — 채팅 단위로 정한다 (일본어 채팅에서는 끈다)
@@ -578,4 +682,49 @@ export function keyFactsBlock(mem: Mem, from: number, to: number, digests: strin
 export function tidyReply<T>(text: T): T {
   if (typeof text !== 'string') return text;
   return text.replace(/(^|[\s"“'‘(\[])[ऀ-෿฀-๿]{1,8}(?=[가-힯぀-ヿ一-鿿])/g, '$1') as T;
+}
+
+/* ------------------------------------------------------------
+ * 요약 속 낱말로 기억 잇기 — 꼬리표 · 단서가 없어도 이어지게
+ * ------------------------------------------------------------ */
+
+// 요약에 나온 내용 낱말과 이웃한 두 낱말 묶음("노란 깃털", "깃털 펜")을 고리로 쓴다. 흔한 말은 잇는 쪽에서 걸러진다 (여러 기억에 두루 나오는 고리는 다리로 치지 않는다)
+const summaryLinkMemo = new WeakMap<MemItem, { s: string; v: string[]; sig: string }>();
+const subjectSig = new WeakMap<Set<string>, string>();
+let subjectMemo: { key: MemItem[] | null; n: number; set: Set<string> } = { key: null, n: -1, set: new Set() };
+/** 요약의 맨 앞에서 조사를 달고 나온 두 글자 낱말 — 그 기억의 주어다 ("보람은 다음 달 떠난다") */
+export function subjectWords(rows: MemItem[]): Set<string> {
+  if (subjectMemo.key === rows && subjectMemo.n === rows.length) return subjectMemo.set;
+  const set = new Set<string>();
+  for (const m of rows) {
+    const first = wordsOf(m.summary || '')[0]; if (!first) continue;
+    const st = looseStem(first);
+    if (st !== first && [...st].length === 2) set.add(st);
+  }
+  subjectSig.set(set, [...set].sort().join('|'));
+  subjectMemo = { key: rows, n: rows.length, set };
+  return set;
+}
+/** 이 기억의 요약 속 고리들. subjects: 다른 기억의 주어로 나온 두 글자 낱말 (조연 이름) — 두 글자 낱말은 이것만 고리로 쓴다 */
+export function summaryLinks(m: MemItem, subjects: Set<string> | null = null): string[] {
+  // 주어 목록이 바뀌면 다시 센다 (개수만 보면 같은 수의 다른 목록에 낡은 고리를 돌려준다)
+  const sig = subjects ? subjectSig.get(subjects) ?? [...subjects].sort().join('|') : '';
+  const had = summaryLinkMemo.get(m);
+  if (had && had.s === m.summary && had.sig === sig) return had.v;
+  const names = new Set((m.entities || []).map(e => low(e)));
+  const words = wordsOf(m.summary || '').map(w => { const st = looseStem(w); return [...st].length >= 2 ? st : w; });
+  const keep = words.map(w => [...w].length >= 2 && !names.has(w) && !LEX_FUNC_LOW.has(w) && !enStop(w) && !cjkStop(w) && !verbStems(w).length && !(/^[a-z]+$/.test(w) && w.length < 4));
+  const v: string[] = [];
+  for (let i = 0; i < words.length; i++) {
+    if (!keep[i]) continue;
+    // 두 글자 낱말은 다른 기억의 주어로 나온 것만 (조연 이름 "보람" · "석진") — 아무 두 글자 낱말이나 고리로 쓰면 엉뚱한 기억이 딸려 온다
+    if ([...words[i]].length >= 3 || subjects?.has(words[i])) v.push(words[i]);
+    if (keep[i + 1]) v.push(`${words[i]} ${words[i + 1]}`);
+  }
+  // 성 한 글자에 부르는 말이 붙은 이름 ("맹 노인" · "홍 대감") — 꾸미는 말 · 가리키는 말("그 편지 · 한 사람 · 내 방")은 성이 아니다
+  for (let i = 0; i + 1 < words.length; i++) {
+    if (/^[가-힣]$/.test(words[i]) && keep[i + 1] && !/^(?:그|이|저|한|두|세|네|내|제|안|못|다|더|덜|또|잘|좀|막|딱|꼭|왜|뭐|늘|곧)$/.test(words[i])) v.push(`${words[i]} ${words[i + 1]}`);
+  }
+  summaryLinkMemo.set(m, { s: m.summary, v, sig });
+  return v;
 }

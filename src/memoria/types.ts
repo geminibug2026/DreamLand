@@ -40,6 +40,14 @@ export interface MemItem {
   cues?: string[];
   /** 이 교환 안에서 매듭지어진 일 (다툼이 화해로 끝났다) — 지난 일로만 싣는다 */
   closed?: boolean;
+  /** 사람에게 늘 따라붙는 조건 (두려움 · 알레르기 · 금기 · 맹세) — 그 사람이 상황 속에 불리면 낱말이 안 겹쳐도 싣는다 */
+  lasting?: boolean;
+  /** 이 기억이 정하거나 바꾸는 상태의 갈래 (job · home · relationship · looks · owner · plan) — 상태를 묻는 말에 갈래로 찾는다 */
+  aspect?: string;
+  /** 사서가 "이 기억을 잇는다"고 짚은 옛 기억 id */
+  links?: string[];
+  /** 회상 단서 판 (1 = 걸릴 만한 낱말 · 상태를 묻는 말까지 받은 기억). 없으면 옛 기억 — 단서 달기 대상 */
+  cueRev?: number; /** 단서를 물었는데 답에서 빠진 횟수 (두 번이면 그만 묻는다) */ cueTry?: number;
   /** 인물의 오해 · 착각 (옵션 misbeliefTracking) — 일반 회상에서 빠지고 3중 관문으로 조용히 주입 */
   misbelief?: boolean;
   /** 오해와 어긋나는 실제 사실 (표시 · 해소 참고용) */
@@ -93,7 +101,7 @@ export interface Pivot { id: string; way: string; who: string; with?: string; wa
 export interface RowHistory { id: string; turn: number; createdTurn?: number; prev?: string | null; prevTurn?: number | null; prevMsgId?: string; msgId?: string; reMsgId?: string; manual?: boolean }
 export interface CanonRow extends RowHistory { key: string; value: string; scope: string; scopeName?: string; [k: string]: unknown }
 export interface StatusRow extends RowHistory { entity: string; slot: string; value: string; claim?: string; owner?: string; /** 요약 때 "더는 맞지 않는다"고 본 턴 (다시 적히면 지워진다) */ expired?: number | null; [k: string]: unknown }
-export interface Pledge { id: string; kind: string; summary: string; status: string; turn?: number; msgId?: string; manual?: boolean; resolvedTurn?: number | null; resolution?: string | null; priority?: number; owner?: string; createdTurn?: number; created?: number; suggestResolved?: boolean; suggestTurn?: number | null; suggestBy?: string; resolvedBy?: string; updMsgId?: string; reMsgId?: string; prev?: { summary: string; status: string; priority?: number; owner?: string } | null; prevTurn?: number | null; sleptTurn?: number | null;
+export interface Pledge { id: string; kind: string; summary: string; status: string; turn?: number; msgId?: string; manual?: boolean; resolvedTurn?: number | null; resolution?: string | null; priority?: number; owner?: string; createdTurn?: number; created?: number; suggestResolved?: boolean; suggestTurn?: number | null; suggestBy?: string; resolvedBy?: string; updMsgId?: string; reMsgId?: string; prev?: { summary: string; status: string; priority?: number; owner?: string } | null; prevTurn?: number | null; /** prev 문구를 적은 답변 (처음 문구면 빈칸) · 그보다 앞선 문구들 (분기 · 되감기 때 그 시점으로) */ prevBy?: string; hist?: { summary: string; status: string; priority?: number; owner?: string; turn: number | null; by?: string }[]; sleptTurn?: number | null;
   /** 사서가 "풀린 듯"이라며 적은 경위 (근거가 모자라 닫지 않았을 때 — ✔로 확정하면 해소 경위가 된다) */
   suggestHow?: string | null;
   /** 어떻게 끝났는가 — kept(지킴) · broken(어김) · dropped(없던 일) · replaced(다른 약속으로 바뀜). 사서가 "풀린 듯"이라 할 때의 판정은 suggestOutcome */
@@ -274,7 +282,7 @@ export interface Hooks {
 export interface HistLine { role: string; content: string }
 export interface SceneNow { any: boolean; location?: string; date?: string; time?: string; present?: string; mood?: string }
 export interface RecallParts { cos: number; lex: number; imp: number; rec: number; bonus: number }
-export interface RecallRow { id: string; kind: string; summary: string; included: boolean; reason?: string; excluded?: string; via?: string; score?: number; parts?: RecallParts }
+export interface RecallRow { id: string; kind: string; summary: string; included: boolean; reason?: string; excluded?: string; via?: string; score?: number; parts?: RecallParts; /** 어느 길로 찾았나 (graph-1hop · graph-2hop · episodic · ctx · time-early · time-now) */ tags?: string[]; hops?: number }
 /** 답 하나(스와이프마다)를 만들 때 실린 기억 · 아깝게 빠진 기억 (k: 메시지 id:스와이프 번호) */
 export interface ShownEntry { k: string; at: number; tokens: number; intent?: string; short?: boolean; centered?: boolean; sections: { name: string; tokens: number }[]; rows: { id: string; kind: string; summary: string; inc: boolean; why?: string; out?: string; score?: number; mode?: string }[] }
 export interface PacketDiag {
@@ -327,6 +335,9 @@ export interface MemoryUi {
   reconcile(mem: Mem, msgs: Msg[]): boolean;
   pending(mem: Mem, msgs: Msg[], o?: PendingOpt): Msg[];
   unrecordedCount?(chat: ChatM | null | undefined, mem: Mem, msgs: Msg[]): number;
+  /** 단서 없이 적힌 옛 기억 수 · 사서에게 단서를 받아 붙이기 */
+  oldCueCount?(mem: Mem): number;
+  fillOldCues?(chat: ChatM, mem: Mem, opt?: { signal?: AbortSignal; onProgress?: ((done: number, total: number) => void) | null; stop?: (() => boolean) | null }): Promise<{ done: number; added: number; left: number }>;
   dropTurn(mem: Mem, msgId: string): void;
   recalClock(chat: ChatM, mem: Mem, o?: { signal?: AbortSignal; onProgress?: (done: number, total: number) => void }): Promise<{ before: number; after: number; failed?: number } | null>;
   add(chatId: string, rec: Partial<MemItem>): Promise<unknown>;

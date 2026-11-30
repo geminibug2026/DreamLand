@@ -1,1 +1,0 @@
-export{xt as cfg,Ot as translate}from"./boot-CGCwfv9M.js";

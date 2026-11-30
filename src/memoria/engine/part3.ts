@@ -6,13 +6,14 @@ import type { MemoryApi } from './api';
 import type { StatusBar } from './part1';
 import type { CastCard, Cfg, ChatM, Mem, MemItem, Milestone, Msg, Summary, SummarySrc, Turn } from '../types';
 import { mainScript, turnMatches } from './base';
-import { G, NARRATOR, PUBLIC_ONLY, PAST_QUERY_RE, NOW_QUERY_RE, DETAIL_QUERY_RE, str, list, clip, low, cleanStr, visibleProse, sanitizeRecord, ekey, vec, cos, cueText, indexText, vecOf, cleanMultiline, normScope, sameKnowledgeScope, storyFossilWeight, grams, lexical, gramOverlap, calibrate, parseLoose, toDays, ago, dcache, dvec, normLockKind, normVisibility, overrides, pendingEmbeds, queryEmbedCache, preps, overlap, canonSlot, VOLATILE, STANDING_KINDS, SETTLED_AT_SUMMARY, recallRuns, mergeTraits } from './base';
+import { G, NARRATOR, PUBLIC_ONLY, PAST_QUERY_RE, NOW_QUERY_RE, DETAIL_QUERY_RE, str, list, clip, low, cleanStr, visibleProse, sanitizeRecord, ekey, vec, cos, cueText, indexText, vecOf, cleanMultiline, normScope, sameKnowledgeScope, storyFossilWeight, grams, lexical, gramOverlap, calibrate, parseLoose, toDays, ago, dcache, dvec, normLockKind, normVisibility, overrides, pendingEmbeds, queryEmbedCache, preps, overlap, canonSlot, VOLATILE, STANDING_KINDS, SETTLED_AT_SUMMARY, recallRuns, mergeTraits, cache } from './base';
 import * as MP from '../prompts';
 import { chunkTurnsOf } from './base';
-import { THREAD_KINDS, SECRET_KINDS, withDeadline, hasPhrase, splitClosedLine, isEndedValue, ungroundedFigures, recallCooldown, rareQueryWords, rareStrong, strayHidden, pickTranscript, transcriptTerms, wordsOf, contentWords, isNoSpaceCjk, looseStem, toSimp, adnominalStems, conceptTags, cjkStop, verbStems, enStems, jaStems } from '../craft';
-import { lexStats, queryVecOf, bareNamesInText, nameIn, cardNamedIn, toCharGrams, stemSet, lexScore, tokenSim, hintForms, syncSimpMode, chatSense, cueNameList, summaryScriptWithoutNames, assignTurnCues, lockCues, badKoCue, dropLexStats, ONE_CHAR_SKIP, CJK_ONE_CHAR_SKIP, ASK_FILLER, HINT_FILLER, type BgLine, type LexQuery, type CueCtx, ARC_ANCHOR, keyFactsBlock, newCallsIn, peopleLost } from './lexicon';
+import { THREAD_KINDS, SECRET_KINDS, withDeadline, hasPhrase, splitClosedLine, isEndedValue, ungroundedFigures, recallCooldown, rareQueryWords, rareStrong, strayHidden, pickTranscript, transcriptTerms, wordsOf, contentWords, isNoSpaceCjk, looseStem, toSimp, adnominalStems, conceptTags, cjkStop, verbStems, koCommon, enStop, phoneticKey, extractFuriganaForms, crossScriptSame } from '../craft';
+import { lexStats, queryVecOf, bareNamesInText, nameIn, cardNamedIn, toCharGrams, stemSet, lexScore, tokenSim, hintForms, syncSimpMode, chatSense, cueNameList, summaryScriptWithoutNames, assignTurnCues, lockCues, badKoCue, dropLexStats, ONE_CHAR_SKIP, CJK_ONE_CHAR_SKIP, ASK_FILLER, HINT_FILLER, type BgLine, type LexQuery, type CueCtx, ARC_ANCHOR, keyFactsBlock, newCallsIn, peopleLost, lexContentHit, memIndexText, turnLocationMap, summaryLinks, subjectWords, LEX_FUNC_LOW, ONE_CHAR_VERB, ONE_SYL_VERB_FORM, ONE_CHAR_TAILISH, BROAD_CUE, CASUAL_SMALLTALK_RE, FIRST_PERSON_RE, ABOUT_PERSON_RE, KO_FILLER_RE, EN_CHATTER, RECALL_KEEP_RATIO, askedAspects, MEMORY_ASPECTS } from './lexicon';
+import { wantsCues } from './part2';
 import { storyOnly as storyOnlyText } from '../guards';
-import { titleTargets } from '../stage';
+import { titleTargets, detectSpeechShift } from '../stage';
 import type { TranscriptHit } from '../craft';
 import { prose, clipStr } from './base';
 import { t as tr } from '../../i18n';
@@ -43,7 +44,7 @@ export interface RecallOpts { msgs?: Msg[]; type?: string; query?: string | null
 export interface ChunkRecord { text: string; unverified: string[] }
 /** 왜 골랐는지 (기억 id 별) */
 export interface RecallTraceParts { cos: number; lex: number; imp: number; rec: number; bonus: number; sem: number }
-export interface RecallTrace { reason: string; mode: 'pinned' | 'trigger' | 'direct' | 'association'; score?: number; parts?: RecallTraceParts; via?: string }
+export interface RecallTrace { reason: string; mode: 'pinned' | 'trigger' | 'direct' | 'association'; score?: number; parts?: RecallTraceParts; via?: string; /** 연상으로 건넌 다리 수 */ hops?: number; /** 어느 길로 찾았나 (graph-1hop · graph-2hop · episodic · ctx · time-early · time-now) */ tags?: string[] }
 /** 회상 결과 */
 export interface RecallResult { selected: MemItem[]; pinned: MemItem[]; triggered: MemItem[]; hidden: number; trace: Map<string, RecallTrace>; query: string; inputs: RecallInputs;
   /** 질문 종류 (current 지금 형편 · history 지난 일 · detail 자세한 사실) · 짧은 입력이라 직전 장면을 함께 봤나 · 임베딩의 흔한 결을 걸렀나 */
@@ -72,7 +73,9 @@ function centeredCos(C: EmbedCenter, q: Float32Array, qm: number, qq: number, m:
 const genericGate = (cc: number | null) => cc == null ? 1 : cc <= 0 ? 0.4 : cc >= 0.1 ? 1 : 0.4 + 6 * cc;
 /** 연상의 씨앗 · 연상으로 이어진 기억 */
 export interface RecallSeed { m: MemItem; score: number }
-export interface AssocLink { m: MemItem; score: number; via: string; cues: string[] }
+export interface AssocLink { m: MemItem; score: number; via: string; cues: string[]; /** 씨앗에서 건넌 다리 수 (1 · 2) */ hops?: number; /** 씨앗에 없던 물음 낱말을 채워 준 수 */ completionHits?: number }
+/** 이어진 기억 찾기 옵션 */
+export interface AssocOpts { limit?: number; maxHops?: number; canonicalName?: (n: string) => string; queryTokens?: Set<string> | null; docTermsOf?: ((id: string) => Set<string> | null | undefined) | null; extraCuesOf?: ((m: MemItem) => string[]) | null }
 /** 자료실에서 고른 대목 */
 export interface DossierExcerpt { title?: string; text: string; score: number }
 /** 지금 장면 (상태 보드의 scene 줄) */
@@ -92,7 +95,7 @@ interface CuratorMerge { keep?: unknown; absorb?: unknown; summary?: unknown }
 interface CuratorReweight { id?: unknown; importance?: unknown }
 interface CuratorPlan { merge?: unknown; drop?: unknown; reweight?: unknown }
 /** 회상 후보 (v = 요약 축 내장 벡터) */
-interface Cand { m: MemItem; score: number; v: ReturnType<typeof vec>; /** 물음에 내용이 있는데 이름만 겹쳤다 · 내용이 맞았다 · 맞은 인물 열쇠 */ nameOnlyRisk?: boolean; topicHit?: boolean; whoKeys?: string[] }
+interface Cand { m: MemItem; score: number; v: ReturnType<typeof vec>; /** 물음에 내용이 있는데 이름만 겹쳤다 · 내용이 맞았다 · 맞은 인물 열쇠 */ nameOnlyRisk?: boolean; topicHit?: boolean; whoKeys?: string[]; /** 상황이 담긴 말에서 불린 사람에게 늘 따라붙는 것 · 그래서 남겨 둔 것 */ situationalLasting?: boolean; lastingKeep?: boolean; /** 물은 갈래의 상태 기억 */ state?: boolean; /** 이어 적힌 · 이어진 기억으로 들어온 것 */ linked?: boolean }
 /** 회상이 읽는 한 줄 — 대화 메시지이거나 조립된 기록 */
 type Line = Msg | HistoryMsg;
 
@@ -155,7 +158,7 @@ export interface Part3 {
   authorizedEntities(chat: Chat, mem: Mem): Set<string>;
   authorized(chat: Chat, mem: Mem): Set<string>;
   knowsMemory(m: MemItem, auth: Set<string>): boolean;
-  findAssociations(mem: Mem, memories: MemItem[], seeds: RecallSeed[], opts?: { limit?: number; canonicalName?: (n: string) => string }): AssocLink[];
+  findAssociations(mem: Mem, memories: MemItem[], seeds: RecallSeed[], opts?: AssocOpts): AssocLink[];
   associations(mem: Mem, rows: MemItem[], seeds: RecallSeed[], limit?: number): AssocLink[];
   recallInputs(mem: Mem, history: HistoryMsg[] | null | undefined, opt?: RecallOpts): RecallInputs;
   recallEx(chat: Chat, mem: Mem, history?: HistoryMsg[] | null, opt?: RecallOpts): RecallResult;
@@ -163,6 +166,8 @@ export interface Part3 {
   cueCtx(chat: Chat, mem: Mem, msgs: Msg[]): CueCtx;
   /** 채팅 말 단서 채우기 (모델 호출 없음, 채팅마다 한 번). 반환: 손댄 기억 · 서약 수 */
   backfillCues(chat: Chat, mem: Mem, msgs: Msg[]): number;
+  fillOldCues(chat: ChatM, mem: Mem, opt?: { signal?: AbortSignal; onProgress?: Progress | null; stop?: (() => boolean) | null }): Promise<{ done: number; added: number; left: number }>;
+  oldCueCount(mem: Mem): number;
   retrieveMemories(chat: Chat, mem: Mem, history?: HistoryMsg[] | null, opt?: RecallOpts): RecallResult;
   recall(mem: Mem, history?: HistoryMsg[] | null): MemItem[];
   pickRecalledChapter(mem: Mem, query: string | null | undefined, sceneText?: string | null, shown?: Set<string> | null): Summary | null;
@@ -540,7 +545,7 @@ export const part3: Part3 & ThisType<MemoryApi> = {
       mergedKeepIds.add(keep.id);
       const newSummary = cleanStr(mg?.summary, 300); if (newSummary) keep.summary = newSummary;
       for (const a of absorb) {   // 흡수되는 기억의 인물 · 태그 · 단서를 합치고, 중요도는 최댓값
-        keep.entities = [...new Set([...(keep.entities || []), ...(a.entities || [])])].slice(0, 8); keep.tags = [...new Set([...(keep.tags || []), ...(a.tags || [])])].slice(0, 8); keep.hints = [...new Set([...(keep.hints || []), ...(a.hints || [])])].slice(0, 6);
+        keep.entities = [...new Set([...(keep.entities || []), ...(a.entities || [])])].slice(0, 8); keep.tags = [...new Set([...(keep.tags || []), ...(a.tags || [])])].slice(0, 8); keep.hints = [...new Set([...(keep.hints || []), ...(a.hints || [])])].slice(0, 12);
         keep.importance = Math.max(keep.importance, a.importance); removeIds.add(a.id);
       }
       delete keep.av; delete keep.acv;   // 임베딩은 다음 계산 때 다시
@@ -804,28 +809,107 @@ export const part3: Part3 & ThisType<MemoryApi> = {
   authorized(chat, mem) { return this.authorizedEntities(chat, mem); },
   /** 이 시점(auth)이 비공개 기억을 아는가 — 소유자이거나, 아는 사람 목록에 있거나 */
   knowsMemory(m, auth) { if (m.owner && auth.has(low(m.owner))) return true; return (m.knowers || []).some(k => auth.has(low(k))); },
-  /** 드문 공통 단서로 이어진 기억을 더 찾는다. 직접적이고 흔치 않은 증거만 잇고, 등급 · 소유자 경계는 넘지 않으며, 연상을 다시 연상으로 잇지 않는다 */
-  findAssociations(mem, memories, seeds, { limit = 2, canonicalName: keyOf } = {}) {
+  /**
+   * 이어진 기억 찾기 — 먼저 잡힌 기억(씨앗)에서 드문 고리(꼬리표 · 단서 · 요약 속 낱말)를 타고 한두 다리 건너간다 (HippoRAG 식 걸음).
+   * 같은 앎의 범위(등급 · 소유자) 안에서만 잇는다 — 비밀 기억이 다른 사람 쪽으로 새지 않게. 물음에는 있는데 씨앗에는 없는 낱말을 채워 주는 기억은 조금 더 올린다
+   */
+  findAssociations(mem, memories, seeds, { limit = 2, maxHops = 1, canonicalName: keyOf, queryTokens = null, docTermsOf = null, extraCuesOf = null } = {}) {
     const generic = new Set(['manual', 'carried', 'episode_raw', 'event', 'relationship', 'fact', 'secret', '사건', '관계', '기억']);
     const knowledgeKey: (m: MemItem) => string = m => JSON.stringify([m.visibility || 'public', normScope(m.owner)]), canonicalName: (n: string) => string = keyOf || (n => ekey(this.canonName(mem, n)));
-    const rows = memories.filter(m => !m.disabled), cues = new Map<string, Set<string>>(rows.map(m => [m.id, new Set<string>([...(m.tags || []), ...(m.hints || [])].map(normScope).filter(s => s.length >= 2 && !generic.has(s)))]));
-    const scopes = new Map<string, { size: number; frequency: Map<string, number> }>();
-    for (const m of rows) { const k = knowledgeKey(m); if (!scopes.has(k)) scopes.set(k, { size: 0, frequency: new Map() }); const sc = scopes.get(k)!; sc.size++; for (const t of cues.get(m.id)!) sc.frequency.set(t, (sc.frequency.get(t) || 0) + 1); }
-    const seedIds = new Set(seeds.map(s => s.m.id)), links: AssocLink[] = [];
+    const rows = memories.filter(m => !m.disabled), active = (seeds || []).filter(s => s && s.m && s.score >= 0.18).slice(0, 3);
+    if (!rows.length || !active.length) return [];
+    const cueMap = new Map<string, Set<string>>(), rowById = new Map<string, MemItem>();
+    const scopes = new Map<string, { size: number; frequency: Map<string, number>; rows: MemItem[] }>();
     for (const m of rows) {
-      if (seedIds.has(m.id) || m.pinned) continue;
-      const entities = new Set((m.entities || []).map(canonicalName)); let best: AssocLink | null = null;
-      for (const seed of seeds.slice(0, 3)) {
-        if (seed.score < 0.18 || !sameKnowledgeScope(m, seed.m)) continue;
-        const scope = scopes.get(knowledgeKey(m))!, shared = [...(cues.get(m.id) || [])].filter(t => cues.get(seed.m.id)?.has(t) && scope.frequency.get(t)! <= Math.max(2, Math.ceil(scope.size * 0.12)));
-        const person = (seed.m.entities || []).some(e => entities.has(canonicalName(e)));
-        if (shared.length < 2 && !(shared.length && person)) continue;
-        const score = Math.min(0.48, seed.score * 0.65 + Math.min(0.12, shared.length * 0.04));
-        if (!best || score > best.score) best = { m, score, via: seed.m.id, cues: shared.slice(0, 3) };
-      }
-      if (best) links.push(best);
+      rowById.set(m.id, m);
+      const set = new Set<string>([...(m.tags || []), ...(m.hints || []), ...(m.cues || []), ...(extraCuesOf ? extraCuesOf(m) : [])].map(normScope).filter(t => t.length >= 2 && !generic.has(t)));
+      cueMap.set(m.id, set);
+      const k = knowledgeKey(m); if (!scopes.has(k)) scopes.set(k, { size: 0, frequency: new Map(), rows: [] });
+      const sc = scopes.get(k)!; sc.size++; sc.rows.push(m);
+      for (const t of set) sc.frequency.set(t, (sc.frequency.get(t) || 0) + 1);
     }
-    return links.sort((a, b) => b.score - a.score || String(a.m.id).localeCompare(String(b.m.id))).slice(0, limit);
+    const seedIds = new Set(active.map(s => s.m.id)), best = new Map<string, AssocLink>();
+    // 범위마다 따로 걷는다 — 범위가 다르면 고리가 같아도 잇지 않는다
+    const byScope = new Map<string, RecallSeed[]>();
+    for (const s of active) { const k = knowledgeKey(s.m); if (!byScope.has(k)) byScope.set(k, []); byScope.get(k)!.push(s); }
+    for (const [scopeKey, scopeSeeds] of byScope) {
+      const sc = scopes.get(scopeKey); if (!sc || sc.size < 2) continue;
+      // 고리는 몇 안 되는 기억만 가진 것이어야 한다 — 서고가 커질수록 "비밀 · 보관" 같은 흔한 단서가 아무 기억이나 잇지 않게
+      const maxDf = Math.max(3, Math.ceil(sc.size * 0.02));
+      // 이 범위에서 드문 고리 → 그 고리를 가진 기억들
+      const bridgeToMems = new Map<string, string[]>(), memToBridges = new Map<string, string[]>();
+      for (const m of sc.rows) {
+        const bridges: string[] = [];
+        for (const t of cueMap.get(m.id) || []) { const df = sc.frequency.get(t) || 0; if (df >= 2 && df <= maxDf) { bridges.push(t); if (!bridgeToMems.has(t)) bridgeToMems.set(t, []); bridgeToMems.get(t)!.push(m.id); } }
+        if (bridges.length) memToBridges.set(m.id, bridges);
+      }
+      // 씨앗마다 처음 무게
+      const prior = new Map<string, number>(); let priorSum = 0;
+      for (const s of scopeSeeds) { if (!memToBridges.has(s.m.id)) continue; prior.set(s.m.id, (prior.get(s.m.id) || 0) + s.score); priorSum += s.score; }
+      if (!priorSum) continue;
+      for (const [id, v] of prior) prior.set(id, v / priorSum);
+      // 무게를 고리로, 고리에서 다시 기억으로 네 번 흘린다 (매번 씨앗으로 0.28 되돌림) — 두 번이면 한 다리, 네 번이면 두 다리까지 닿는다
+      const alpha = 0.72, reachedVia = new Map<string, string>(), reachedCues = new Map<string, Set<string>>();
+      let p = new Map(prior);
+      for (const s of scopeSeeds) reachedVia.set(s.m.id, s.m.id);
+      for (let iter = 0; iter < 4; iter++) {
+        const bridgeMass = new Map<string, number>(), bridgeOwner = new Map<string, { mid: string; delta: number }>();
+        for (const [mid, mass] of p) {
+          if (mass < 1e-4) continue;
+          const bridges = memToBridges.get(mid); if (!bridges?.length) continue;
+          // 드문 고리일수록 많이 흘린다
+          let wSum = 0; const ws = bridges.map(b => { const w = 1 / Math.sqrt(bridgeToMems.get(b)!.length); wSum += w; return w; });
+          for (let i = 0; i < bridges.length; i++) {
+            const b = bridges[i], delta = mass * (ws[i] / wSum);
+            bridgeMass.set(b, (bridgeMass.get(b) || 0) + delta);
+            if (!bridgeOwner.has(b) || delta > bridgeOwner.get(b)!.delta) bridgeOwner.set(b, { mid, delta });
+          }
+        }
+        const next = new Map<string, number>();
+        for (const [id, pr] of prior) next.set(id, (1 - alpha) * pr);
+        for (const [b, bMass] of bridgeMass) {
+          const targets = bridgeToMems.get(b); if (!targets?.length) continue;
+          const share = (alpha * bMass) / targets.length, fromMid = bridgeOwner.get(b)?.mid;
+          for (const tid of targets) {
+            next.set(tid, (next.get(tid) || 0) + share);
+            if (!seedIds.has(tid)) {
+              if (!reachedVia.has(tid) && fromMid) reachedVia.set(tid, reachedVia.get(fromMid) || fromMid);
+              if (!reachedCues.has(tid)) reachedCues.set(tid, new Set());
+              reachedCues.get(tid)!.add(b);
+            }
+          }
+        }
+        p = next;
+      }
+      const topSeed = scopeSeeds[0], seedEntities = new Set((topSeed.m.entities || []).map(canonicalName));
+      const seedDocTerms = docTermsOf ? docTermsOf(topSeed.m.id) : null;
+      const missing = queryTokens && seedDocTerms ? [...queryTokens].filter(t => !seedDocTerms.has(t)) : [];
+      // 흘러든 무게를 회상 점수 크기로 맞춘다
+      let maxWalk = 0; for (const [mid, val] of p) if (!seedIds.has(mid) && val > maxWalk) maxWalk = val;
+      if (maxWalk <= 0) continue;
+      for (const [mid, val] of p) {
+        if (seedIds.has(mid) || val < maxWalk * 0.04) continue;
+        const m = rowById.get(mid); if (!m || m.pinned) continue;
+        const cues = [...(reachedCues.get(mid) || [])]; if (!cues.length) continue;
+        const directShared = cues.filter(t => cueMap.get(topSeed.m.id)?.has(t)), person = (m.entities || []).some(e => seedEntities.has(canonicalName(e)));
+        const relWalk = val / maxWalk, twoHop = directShared.length === 0;
+        if (twoHop && maxHops < 2) continue;
+        // 먼저 잡힌 1등을 덮어쓰지 않게 늘 그 아래로
+        let score = Math.min(topSeed.score - 0.015, Math.min(0.49, topSeed.score * (0.58 + 0.22 * relWalk) + Math.min(0.10, directShared.length * 0.04) + (person ? 0.03 : 0)));
+        // 씨앗에는 없고 물음에만 있던 낱말을 이 기억이 채워 주면 씨앗 바로 아래까지 올린다
+        let completionHits = 0;
+        if (missing.length && docTermsOf) { const mt = docTermsOf(mid); if (mt?.size) for (const qt of missing) if (mt.has(qt)) completionHits++; }
+        const pairOnly = (min: number) => cues.some(t => sc.frequency.get(t) === 2 && [...t].length >= min);
+        if (completionHits > 0) score = Math.min(topSeed.score - 0.005, Math.max(score, topSeed.score * 0.88 + Math.min(0.08, completionHits * 0.04)));
+        else if (relWalk < 0.12 && !pairOnly(2)) continue;   // 흘러든 무게가 적으면, 둘만 가진 고리로 닿은 것만 남긴다
+        else if (directShared.length < 2 && !(directShared.length && person) && !(twoHop && relWalk >= 0.15) && !(topSeed.score >= 0.4 && pairOnly(2))) continue;   // 한 다리도 약하고 두 다리 흐름도 적고 물음도 못 채우면 잡음이다
+        // 둘만 가진 고리로 닿은 것이 아니면 씨앗의 0.85배를 넘지 않는다 — 여럿이 나눠 가진 단서("여행 · 배")로 닿은 기억이 사서가 이어 둔 기억보다 앞서지 않게
+        if (!cues.some(t => sc.frequency.get(t) === 2)) score = Math.min(score, topSeed.score * 0.85);
+        const prev = best.get(mid);
+        if (!prev || score > prev.score) best.set(mid, { m, score, via: reachedVia.get(mid) || topSeed.m.id, cues: cues.slice(0, 3), hops: twoHop ? 2 : 1, completionHits });
+      }
+    }
+    return [...best.values()].sort((a, b) => b.score - a.score || String(a.m.id).localeCompare(String(b.m.id))).slice(0, limit);
   },
   associations(mem, rows, seeds, limit = 2) { return this.findAssociations(mem, rows, seeds, { limit }); },
   /**
@@ -900,12 +984,23 @@ export const part3: Part3 & ThisType<MemoryApi> = {
     let me = ''; try { me = chat ? S.persona(chat)?.name || '' : ''; } catch { /* 페르소나를 못 읽어도 회상은 한다 */ }
     const leads = [me, ...(chat?.charIds || []).map(id => S.get('chars', id)?.name || '')].filter(Boolean);
     const ql = low(query);
-    // 다른 이름 · 호칭으로 불린 사람 — "선배가 그때 뭐라 했지?"의 "선배", 별명이나 옛 이름으로 부른 사람도 그 사람의 기억과 맞게 한다 (기억의 인물 칸은 카드 이름으로 적혀 있다)
+    // 다른 이름 · 호칭 · 다른 글자(レオン↔레온, 桜(さくら)↔사쿠라) · 외래어 음운 흔들림(세바스챤↔세바스찬)으로 불린 사람 — 그 사람의 기억과 맞게 한다 (기억의 인물 칸은 카드 이름으로 적혀 있다)
     const calledKeys = new Set<string>();
+    let selfKey = '';   // '나'로 가리킨 플레이어 — 이름으로 부른 것보다 약한 증거다
     if (tune && ql.trim()) {
-      for (const c of mem.cast) if (!c.disabled && (c.aka || []).some(n => n && ([...String(n)].length >= 2 ? ql.includes(low(n)) : /^[가-힣]$/.test(n) && nameIn(ql, String(n))))) calledKeys.add(ekey(c.name));
+      const qNameTokens = [...new Set(wordsOf(query).flatMap(w => { const st = looseStem(w); return st !== w ? [w, st] : [w]; }))].filter(w => [...w].length >= 2);
+      const qPhonetics = new Set(qNameTokens.filter(w => [...w].length >= 3).map(phoneticKey).filter(Boolean));
+      for (const c of mem.cast) {
+        if (c.disabled) continue;
+        const forms = [...new Set([...extractFuriganaForms(c.name), ...(c.aka || []).flatMap(extractFuriganaForms)])].filter(Boolean);
+        const directHit = forms.some(n => { const nl = low(n); return [...nl].length >= 2 ? ql.includes(nl) : /^[가-힣]$/.test(nl) && nameIn(ql, nl); });
+        const soundHit = !directHit && forms.some(f => qNameTokens.some(qt => crossScriptSame(qt, f)) || ([...String(f)].length >= 3 && qPhonetics.has(phoneticKey(f))));
+        if (directHit || soundHit) calledKeys.add(ekey(c.name));
+      }
       const calls = (mem.bonds || []).filter(b => !b.disabled && this.bondNow(b)?.calls).map(b => { const card = mem.cast.find(c => ekey(c.name) === ekey(this.canonName(mem, b.to))); return { to: card?.name || b.to, calls: String(this.bondNow(b)!.calls), forms: card?.aka || [] }; });
       for (const hit of calls.length ? titleTargets(ql, calls) : []) calledKeys.add(ekey(hit.to));
+      // "내 슬라이드 · where did I stay · 俺と美咲" — 사서는 기억을 이름으로 적지만 플레이어는 자기를 '나'라고 한다
+      if (me && FIRST_PERSON_RE.test(query)) { selfKey = ekey(this.canonName(mem, me)); calledKeys.add(selfKey); }
     }
     const lexW = lexStats(mem, active, bg, lines.length);
     // 낱말 축 · 문장 벡터에서는 물음 속 이름에 붙은 조사를 뗀다 — "마르코가 만드는 요리"가 같은 "마르코가"가 든 다른 기억에 조사까지 맞아 이기던 것. 이름 찾기는 원래 물음 그대로 한다
@@ -954,12 +1049,21 @@ export const part3: Part3 & ThisType<MemoryApi> = {
     const muted = (m: MemItem) => mute.length > 0 && !m.pinned && mute.some(w => low(`${m.summary} ${m.quote || ''} ${(m.hints || []).join(' ')}`).includes(w));
     // 드문 낱말: 입력의 낱말 가운데 서고 전체에서 몇 기억에만 나오는 것 — 그 기억을 가리키는 강한 단서 (기억이 8개 미만이면 쓰지 않는다).
     // 낱말이 간체로 쪼개졌으니 같은 글자로 견준다. 낱말 축이 이미 쪼개 둔 같은 글이면 그 소문자 꼴을 다시 쓴다
-    const indexLower = new Map(active.map(m => { const text = indexText(m), d = lexW.docs.get(m.id); return [m.id, d && d.text === text ? (d.low ??= toSimp(low(text))) : toSimp(low(text))]; }));
+    const indexLower = new Map(active.map(m => { const text = memIndexText(mem, m), d = lexW.docs.get(m.id); return [m.id, d && d.text === text ? (d.low ??= toSimp(low(text))) : toSimp(low(text))]; }));
+    // 때를 가리키는 말(지금 · 처음 · 최근 · 직전 · 직후)은 때를 고르는 말이지 주제 낱말이 아니다 — 드문 낱말로 치지 않는다
+    const TEMPORAL_META = new Set(['지금', '현재', '요즘', '처음', '초반', '예전', '옛날', '최근', '방금', '아까', '직전', '직후', '나중', '원래', '당시', '그때', 'before', 'after', 'first', 'recently', 'currently', 'now', 'latest', 'originally', '最初', '当初', '现在', '最近', '今', '以前', '之后']);
+    const isTemporalMeta = (w: string) => TEMPORAL_META.has(w) || TEMPORAL_META.has(looseStem(w));
+    const earlyQ = /(?:처음|초반|첫날|첫\s*만남|맨\s*처음|원래|예전|옛날|이전에|전에는|한때|at first|first time|originally|in the beginning|used to|back then|formerly|最初|当初|以前|昔|第一次|从前|原来)/i.test(ql);
+    const latestQ = !earlyQ && /(?:가장\s*최근|제일\s*최근|지금|현재|요즘|방금|최근에|most recent|latest|right now|currently|nowadays|最近|现在|今)/i.test(ql);
+    const beforeQ = /(?:직전|하기\s*전|기\s*전|전에|앞서|before|prior to|just before|直前|之前)/i.test(ql);
+    const afterQ = /(?:직후|난\s*뒤|한\s*뒤|고\s*난\s*뒤|그\s*뒤|그\s*후|이후에|afterwards|following|直後|之后|以后)/i.test(ql);
+    const whyQ = /(?:왜|어쩌다|이유|까닭|때문|무슨\s*일|why|how come|what caused|reason|なぜ|なんで|どうして|为什么|为何)/i.test(ql);
     // 기억 글에서도, 대화 원문에서도 드물어야 한다 — 기억 한 곳에만 적힌 "받은 · 했던"이 직접 가리킨 것으로 잡혀 엉뚱한 기억을 밀어 올렸다.
-    // 이름의 일부일 뿐인 말("리아"가 "아리아" 속에)은 드문 낱말로 치지 않는다 (이름 · 다른 이름 자체는 인물 일치가 맡는다). 원래 꼴과 간체 꼴을 함께
+    // 이름의 일부일 뿐인 말("리아"가 "아리아" 속에)은 드문 낱말로 치지 않는다 (이름 · 다른 이름 자체는 인물 일치가 맡는다). 원래 꼴과 간체 꼴을 함께.
+    // 용언 꼴 · 어디에나 나오는 말 · 넓은 범주 낱말("음식 · 날씨")도 드문 낱말로 치지 않는다
     const allNames = [...new Set([...leads, ...mem.cast.flatMap(c => [c.name, ...(c.aka || [])])].map(n => low(n || '')).filter(Boolean).flatMap(n => [n, toSimp(n)]))];
     const isNameBit = (w: string) => { const st = looseStem(w); return allNames.some(n => n.includes(st) || n.includes(w)); };
-    const rareWords = rareQueryWords(query, [...indexLower.values()]).filter(r => (lexW.wordDf.get(r.word) || 0) <= Math.max(2, lexW.n * 0.02) && !isNameBit(r.word));
+    const rareWords = rareQueryWords(query, [...indexLower.values()]).filter(r => (lexW.wordDf.get(r.word) || 0) <= Math.max(2, lexW.n * 0.02) && !isNameBit(r.word) && !isTemporalMeta(r.word) && !verbStems(r.word).length && !koCommon(r.word) && !ONE_SYL_VERB_FORM.test(r.word) && !BROAD_CUE.has(r.word) && !BROAD_CUE.has(looseStem(r.word)));
     // 낱말 축의 무게: 그 채팅에서 드문 낱말 · 조각일수록 무겁다. "깬 게 뭐였지 · 빌린 거" — 매인 이름씨 앞 꾸밈꼴의 줄기도 물음 낱말로
     const qStems = stemSet(lexQuery);
     for (const st of adnominalStems(wordsOf(lexQuery))) qStems.add(st);
@@ -968,12 +1072,13 @@ export const part3: Part3 & ThisType<MemoryApi> = {
     const qLex: LexQuery = { stems: qStems, grams: qG, raw: qT };
     // 서고에 드문 개념 묶음이 물음과 같으면 드문 낱말처럼 친다 ("싸웠던" ↔ "다투었다"). 흔한 묶음은 치지 않는다
     const rareConcepts = qConcepts.map(c => ({ c, df: lexW.wordDf.get(c) || 0 })).filter(x => x.df >= 1 && x.df <= Math.max(2, Math.floor(active.length * 0.04))).map(x => ({ word: x.c, idf: lexW.idf(x.df) }));
-    // 한 글자 이름씨("배 · 검 · 빚" · 한자 "船 · 伞")가 붙어 쓴 겹낱말 끝("돛단배 · 帆船")에 든 기억 — 드물 때만 드문 낱말처럼 친다 (드문 낱말로 이미 센 한 글자는 다시 세지 않는다)
+    // 한 글자 이름씨("배 · 검 · 빚" · 한자 "船 · 伞")가 붙어 쓴 겹낱말 끝("돛단배 · 帆船")에 든 기억 — 드물 때만 드문 낱말처럼 친다 (드문 낱말로 이미 센 한 글자는 다시 세지 않는다).
+    // 한 글자 용언 꼴("뭐 해 · 파는")은 이름씨로 읽지 않고, 뜻 없이 흔히 붙는 끝 글자("물 · 법")는 세 글자 넘는 겹낱말에서만 견준다
     const oneCharHits = new Map<string, { word: string; idf: number }[]>(), rareWordSet = new Set(rareWords.map(r => r.word));
-    const oneCharQuery = [...qT].map(looseStem).filter(w => ((/^[가-힣]$/.test(w) && !ONE_CHAR_SKIP.has(w)) || (/^\p{Script=Han}$/u.test(w) && !cjkStop(w) && !CJK_ONE_CHAR_SKIP.has(w))) && !isNameBit(w) && !rareWordSet.has(w));
+    const oneCharQuery = [...qT].filter(w => [...w].length <= 2 && !ONE_SYL_VERB_FORM.test(w)).map(looseStem).filter(w => ((/^[가-힣]$/.test(w) && !ONE_CHAR_SKIP.has(w) && !ONE_CHAR_VERB.has(w)) || (/^\p{Script=Han}$/u.test(w) && !cjkStop(w) && !CJK_ONE_CHAR_SKIP.has(w))) && !isNameBit(w) && !rareWordSet.has(w));
     for (const ch of new Set(oneCharQuery)) {
-      const han = /^\p{Script=Han}$/u.test(ch), script = han ? /^\p{Script=Han}+$/u : /^[가-힣]+$/, ids: string[] = [];
-      for (const m of active) { const d = lexW.docs.get(m.id); if (d && (d.words.has(ch) || [...d.raw].some(rw => { const w = han ? rw : looseStem(rw); return w.length >= 2 && w.length <= 4 && w.endsWith(ch) && script.test(w) && !w.endsWith(`${ch}${ch}`); }))) ids.push(m.id); }   // 조사를 뗀 꼴로 겹낱말 끝을 본다
+      const han = /^\p{Script=Han}$/u.test(ch), script = han ? /^\p{Script=Han}+$/u : /^[가-힣]+$/, ids: string[] = [], minLen = han || !ONE_CHAR_TAILISH.has(ch) ? 2 : 3;
+      for (const m of active) { const d = lexW.docs.get(m.id); if (d && ((han ? d.words.has(ch) : [...d.raw].some(rw => looseStem(rw) === ch)) || [...d.raw].some(rw => { const w = han ? rw : looseStem(rw); return w.length >= minLen && w.length <= 4 && w.endsWith(ch) && script.test(w) && !w.endsWith(`${ch}${ch}`); }))) ids.push(m.id); }   // 조사를 뗀 꼴로 겹낱말 끝을 본다
       if (!ids.length || ids.length > Math.max(2, Math.floor(active.length * 0.04))) continue;
       const idf = lexW.idf(ids.length);
       for (const id of ids) oneCharHits.set(id, [...(oneCharHits.get(id) || []), { word: ch, idf }]);
@@ -982,13 +1087,55 @@ export const part3: Part3 & ThisType<MemoryApi> = {
     const pointed = rareWords.length > 0 || rareConcepts.length > 0 || oneCharHits.size > 0;
     // 물음에 사람 이름 말고 다른 내용이 있는가 — 같은 사람의 기억끼리 동점일 때 내용이 맞은 쪽이 이기게 쓴다
     const topicWords = [...contentWords(query)].filter(w => !isNameBit(w) && !ASK_FILLER.has(w) && !HINT_FILLER.has(w));
-    const topicForms = topicWords.flatMap(w => [w, looseStem(w), ...verbStems(w), ...enStems(w), ...jaStems(w)]);
+    const topicForms = [...new Set([...stemSet('', topicWords), ...adnominalStems(topicWords)])];
+    // 물음의 내용 낱말마다의 꼴 — 낱말 여럿 가운데 하나만 우연히 겹친 기억을 가려내는 데 쓴다 (일본어 가타카나 ↔ 히라가나 겹침은 하나로 묶는다)
+    const topicByWord: string[][] = [], seenKana = new Set<string>();
+    for (const w of topicWords) {
+      if (enStop(w) || cjkStop(w) || koCommon(w) || LEX_FUNC_LOW.has(w)) continue;
+      const hk = w.replace(/[ァ-ヶ]/g, ch => String.fromCharCode(ch.charCodeAt(0) - 0x60)).replace(/ー/g, '');
+      if (hk !== w && seenKana.has(hk)) continue;
+      if (/^[\p{Script=Hiragana}\p{Script=Katakana}ー]+$/u.test(w)) { if (seenKana.has(hk)) continue; seenKana.add(hk); }
+      const forms = stemSet('', [w]); for (const c of conceptTags(forms)) forms.add(c);
+      topicByWord.push([...forms].filter(f => !f.startsWith('~p:')));
+    }
+    const casual = CASUAL_SMALLTALK_RE.test(ql);   // 인사 · 날씨 · 안부 · 밥 이야기
+    // 단서가 몇 개의 기억에 달려 있는지 — 여러 기억에 두루 달린 단서("음식 · 날씨 · 방법")는 하나 맞았다고 그 기억을 가리키는 것이 아니다
+    const hintDf = new Map<string, number>();
+    for (const m of active) for (const h of new Set((m.hints || []).map(x => low(x).trim()))) hintDf.set(h, (hintDf.get(h) || 0) + 1);
+    // 띄어쓰기 없는 말은 낱말 경계가 흔들리고, 다른 말로 적힌 기억과는 낱말이 겹칠 수 없다 — 그때는 낱말 수로 따지지 않는다
+    const noSpaceQuery = isNoSpaceCjk(query), queryScript = mainScript(query);
+    const nameWords = new Set(allNames.flatMap(n => [n, ...n.split(/\s+/)]).filter(n => [...n].length >= 2 && !enStop(n) && !cjkStop(n) && !LEX_FUNC_LOW.has(n)));
+    const queryNames = [...new Set([...qT].flatMap(w => [w, looseStem(w)]).filter(w => nameWords.has(w)))];
+    // 말에 담긴 것(물건 · 곳 · 일)을 가리키는 낱말 수 — 이름 · 풀이말 · 흔한 부사 · 감탄을 뺀 것. "너 진짜 웃기다 · 잠깐만 기다려 줘"는 0~1, "탁주 한 사발 받아"는 2
+    const substance = topicByWord.reduce((n, forms) => {
+      const w = forms[0];
+      if (!w || nameWords.has(w) || nameWords.has(looseStem(w)) || koCommon(w) || koCommon(looseStem(w)) || enStop(w) || cjkStop(w)) return n;
+      if (/^[가-힣]+$/.test(w)) return n + ([...looseStem(w)].length >= 2 && !verbStems(w).length && !KO_FILLER_RE.test(w) ? 1 : 0);
+      if (/^[a-z]+$/.test(w)) return n + (w.length >= 4 && !EN_CHATTER.has(w) ? 1 : 0);
+      return n + (/\p{Script=Han}|[\p{Script=Katakana}ー]{2,}/u.test(w) ? 1 : 0);
+    }, 0);
     const hasTopic = topicWords.length > 0 || rareConcepts.length > 0 || oneCharHits.size > 0;
     if (pointed) sW = Math.min(sW, shortQ ? 0.55 : 0.35);
     // 의미 임베딩이 없으면 문맥 유사도는 내장 해시 벡터뿐이다 — 아무 상관 없는 기억도 우연히 0.2~0.3을 받는다. 그때는 낱말 축에 무게를 옮긴다 (아무것도 콕 집지 않은 짧은 입력만 장면 문맥을 주 신호로)
     if (tune && !apiQ && !apiS && (!shortQ || pointed)) W = intent === 'current' ? { c: 0.30, lex: 0.44, imp: 0.10, rec: 0.16 } : intent === 'detail' ? { c: 0.24, lex: 0.56, imp: 0.12, rec: 0.08 } : { c: 0.30, lex: 0.48, imp: 0.12, rec: 0.10 };
     const tLex: LexQuery | null = tT && tG && !pointed ? { stems: stemSet(tail), grams: tG, raw: tT } : null;
     const hay = toSimp(ql);   // 직접 가리킴: 낱말은 간체로 쪼개졌다 — 번체로 쓴 물음도 같은 글자로 견준다
+    const hasSemantic = !!(apiQ || apiS);
+    // 임베딩 모델마다 닮음 값의 폭이 다르다 (어떤 모델은 상관없는 글끼리도 0.8이 나온다) — 고정된 바닥값만으로는 걸러지지 않는다.
+    // 물음 축과 장면 축 저마다 서고 전체의 닮음 분포에서 얼마나 튀는지(표준편차 몇 배)를 잰다: 평균 근처면 안 닮은 것이다
+    const zScore = (q: Float32Array | null | undefined): ((id: string) => number | null) => {
+      if (!q) return () => null;
+      const map = new Map<string, number>(); let s = 0, s2 = 0, n = 0;
+      for (const m of active) {
+        if (!(m.av instanceof Float32Array) || !this.vecOk(m.avm)) continue;
+        let v = cos(q, m.av); if (m.acv instanceof Float32Array) v = Math.max(v, cos(q, m.acv));
+        map.set(m.id, v); s += v; s2 += v * v; n++;
+      }
+      if (n < 12) return () => null;
+      const mean = s / n, std = Math.sqrt(Math.max(0, s2 / n - mean * mean));
+      return id => (std > 0 && map.has(id) ? (map.get(id)! - mean) / std : null);
+    };
+    const standsOut = zScore(apiQ), standsOutScene = zScore(apiS);
     for (const m of active) {
       if (muted(m) || m.misbelief) continue;
       if (m.visibility !== 'public' && !this.knowsMemory(m, auth)) { out.hidden++; continue; }
@@ -1003,16 +1150,24 @@ export const part3: Part3 & ThisType<MemoryApi> = {
       // apiTopic: 물음 자체와 의미로 맞은 정도 — 낱말이 바꿔 말해졌어도 내용이 맞은 기억을 "이름만 겹침"으로 깎지 않게
       let sem = 0, gate = 1, apiTopic = 0;
       if ((apiQ || apiS) && m.av instanceof Float32Array && this.vecOk(m.avm)) {
-        sem = apiQ ? calibrate(cos(apiQ, m.av), floor) : 0; apiTopic = sem;
-        for (const aq of apiAux) if (aq) sem = Math.max(sem, calibrate(cos(aq, m.av), floor) * 0.92);
-        if (apiS) sem = Math.max(sem, calibrate(cos(apiS, m.av), floor) * sW);
-        if (m.acv instanceof Float32Array) { if (apiQ) { const qc = calibrate(cos(apiQ, m.acv), floor) * 0.97; sem = Math.max(sem, qc); apiTopic = Math.max(apiTopic, qc); } if (apiS) sem = Math.max(sem, calibrate(cos(apiS, m.acv), floor) * sW * 0.97); }
+        let qPart = apiQ ? calibrate(cos(apiQ, m.av), floor) : 0; apiTopic = qPart;
+        for (const aq of apiAux) if (aq) qPart = Math.max(qPart, calibrate(cos(aq, m.av), floor) * 0.92);
+        let sPart = apiS ? calibrate(cos(apiS, m.av), floor) * sW : 0;
+        if (m.acv instanceof Float32Array) { if (apiQ) { const qc = calibrate(cos(apiQ, m.acv), floor) * 0.97; qPart = Math.max(qPart, qc); apiTopic = Math.max(apiTopic, qc); } if (apiS) sPart = Math.max(sPart, calibrate(cos(apiS, m.acv), floor) * sW * 0.97); }
+        // 서고 평균보다 뚜렷이 닮지 않았으면 의미 유사도를 덜 믿는다 (표준편차 0.5배 아래는 0, 1.5배부터 온전히) — 장면 축에도 따로
+        const zQ = standsOut(m.id); if (zQ != null) { const f = Math.max(0, Math.min(1, zQ - 0.5)); qPart *= f; apiTopic *= f; }
+        const zS = standsOutScene(m.id); if (zS != null) sPart *= Math.max(0, Math.min(1, zS - 0.5));
+        sem = Math.max(qPart, sPart);
         if (C && sem > 0) { const cc = [cQ && centeredCos(C, cQ.q, cQ.qm, cQ.qq, m), cS && centeredCos(C, cS.q, cS.qm, cS.qq, m)].filter((x): x is number => typeof x === 'number'); gate = cc.length ? genericGate(Math.max(...cc)) : 1; sem *= gate; apiTopic *= gate; }
         c = Math.max(c, sem);
       }
       // 어휘 축: 맞은 낱말 · 글자 조각을 그 채팅에서 드문 정도로 무게 매겨 견준다 (흔한 말만 겹치면 예전 셈의 절반까지)
       const lex = lexScore(lexW, m.id, qLex, tLex);
       const hitEnts = (m.entities || []).filter(e => e && (ql.includes(low(e)) || (calledKeys.size > 0 && calledKeys.has(keyOf(e))))), entityHit = hitEnts.length > 0;
+      // '나'로만 이어진 기억은 낱말 · 단서가 함께 맞을 때만 사람이 맞은 것으로 친다 ("how do I fix a tyre"에 내 기억이 딸려 오지 않게)
+      const selfOnly = !!selfKey && entityHit && hitEnts.every(e => keyOf(e) === selfKey && !ql.includes(low(e)));
+      // 별명 · 호칭 · 다른 글자로 인물이 맞았다 — 원문 표기가 달라 낱말 축 점수를 못 받는 만큼 보탠다
+      const indirectEntityHit = entityHit && !hitEnts.some(e => ql.includes(low(e)));
       // 단서는 글자 그대로 들어 있거나, 줄기로 맞으면 맞은 것으로 친다 — 한 낱말 단서는 줄기 하나, 여러 낱말 단서는 서로 다른 낱말 둘 이상(그중 내용 낱말 하나). 이미 맞은 인물 이름에 통째로 든 단서는 중복이다
       const hintHit = (m.hints || []).some(h => {
         const hl = low(h).trim(); if (hl.length < 2 || hitEnts.some(e => low(e).includes(hl))) return false;
@@ -1029,61 +1184,224 @@ export const part3: Part3 & ThisType<MemoryApi> = {
       // 같은 개념 묶음 · 한 글자 이름씨 — 낱말은 달라도 같은 일을 말한다. 드문 낱말보다 조금 약하게, "직접 가리킴"으로는 치지 않는다
       const docWords = lexW.docs.get(m.id)?.words, oneHits = oneCharHits.get(m.id) || [];
       const conceptHits = [...(docWords ? rareConcepts.filter(r => docWords.has(r.word)) : []), ...oneHits];
-      const rareBoost = Math.min(0.2, rareHits.reduce((a, r) => a + 0.03 * r.idf, 0) + conceptHits.reduce((a, r) => a + 0.025 * r.idf, 0)) + (rare ? 0.06 : 0);
-      // 관문: 사전확률만으로는 절반의 의미 유사도라도 있어야 통과 (무관한 기억이 쏟아지지 않게)
-      if (c < cfg.minCosine && lex < 0.035 && !entityHit && !hintHit && !rareHits.length && !conceptHits.length && !(presenceHit && c >= cfg.minCosine * 0.5)) continue;
-      // 지나간 기억(잃어버린 물건, 이미 치른 약속, 뒤집힌 사실)은 평소 회상에서 빠진다. 사용자가 그 일을 직접 꺼내거나 옛일을 되짚을 때만 후보가 되고, 실릴 때 "지금은 이렇다"가 붙는다.
+      const rareBoost = Math.min(0.24, rareHits.reduce((a, r) => a + 0.03 * r.idf, 0) + conceptHits.reduce((a, r) => a + 0.045 * r.idf, 0)) + (rare ? 0.06 : 0);
+      // 내용 낱말이 셋 이상인 물음인데 그중 하나만 우연히 겹쳤으면 거른다 ("끓는점이 몇 도야" ↔ "물이 샜다"). 가나 없이 한자만 이어 쓴 물음은 낱말 경계가 흔들려 세지 않는다
+      const unsegmentedHan = noSpaceQuery && !/[\p{Script=Hiragana}\p{Script=Katakana}]/u.test(query);
+      const wordHits = docWords && topicByWord.length >= 3 && !unsegmentedHan && mainScript(m.summary) === queryScript ? topicByWord.reduce((n, forms) => n + (forms.some(f => docWords.has(f)) ? 1 : 0), 0) : 99;
+      const namedHere = !!docWords && queryNames.some(n => docWords.has(n));   // 물음에 나온 이름이 이 기억에 있으면 사람으로 이어진 것이다
+      // 단서 하나만 맞았으면: 넓은 일상 범주("머리 · 얼굴 · 사이 · 음식 · 날씨")가 아니고, 이 기억에만(많아야 둘) 달린 구체 단서일 때만 믿는다
+      const ownCue = hintHit && (m.hints || []).some(h => { const hl = low(h).trim(); return hl.length >= 2 && !BROAD_CUE.has(hl) && (hintDf.get(hl) || 0) <= 2 && ql.includes(hl); });
+      const specificHintHit = hintHit && (m.hints || []).some(h => { const hl = low(h).trim(); return hl.length >= 2 && (!BROAD_CUE.has(hl) || (entityHit && !casual)) && (ql.includes(hl) || hintForms(hl).some(wf => wf.some(t => !HINT_FILLER.has(t) && qStems.has(t)))); });
+      const hintSure = hintHit && (ownCue || (specificHintHit && (wordHits >= 2 || entityHit)) || (wordHits >= 2 && entityHit));
+      // 드문 낱말 하나만 맞았을 때: 인물 일치 · 두 낱말 이상 일치 · 긴 드문 낱말(서고에 한두 번) · 두 글자 드문 낱말(한 번)일 때만 믿는다
+      const rareSure = rareHits.length > 0 && (entityHit || wordHits >= 2 || rareHits.length >= 2 || rareHits.some(r => { const df = lexW.wordDf.get(r.word) || 0, len = [...r.word].length; return (df <= 2 && (len >= 3 || /^\p{Script=Han}{2,}$/u.test(r.word))) || (df <= 1 && len >= 2 && !/^[a-z0-9]+$/.test(r.word)); }));
+      const conceptSure = conceptHits.length > 0 && (entityHit || wordHits >= 2 || (wordHits >= 1 && (topicByWord.length < 3 || conceptHits.some(r => (lexW.wordDf.get(r.word) || 0) <= 2))));
+      const tLexHit = !!tLex && lex >= 0.05 && lexContentHit(lexW, m.id, tLex);
+      const hasSignal = (lex >= 0.035 && (namedHere || (wordHits >= 2 && lexContentHit(lexW, m.id, qLex)))) || tLexHit || (entityHit && !selfOnly) || hintSure || rareSure || conceptSure;
+      // 관문: 낱말 · 인물 · 단서 · 개념 가운데 아무것도 안 맞은 기억 — 의미 임베딩이 없으면 싣지 않는다 (내장 벡터는 칸이 128개뿐이라 상관없는 기억도 우연히 점수를 받는다).
+      // 임베딩이 있어도 의미로만 걸린 것은 서고에서 뚜렷이 튀는 것만 (물음 표준편차 2배, 장면만으로는 2.5배)
+      if (!hasSignal && !(presenceHit && c >= cfg.minCosine * 0.5)) {
+        if (!hasSemantic || c < cfg.minCosine) continue;
+        const zQ = standsOut(m.id), zS = standsOutScene(m.id);
+        if ((zQ != null || zS != null) && (zQ == null || zQ < 2) && (zS == null || zS < 2.5)) continue;
+      }
+      if (!hasSemantic && !tLexHit && !entityHit && !hintSure && !rareSure && !conceptSure && !presenceHit && lex < 0.06 && c < 0.45) continue;
+      // 지나간 기억(잃어버린 물건, 이미 치른 약속, 뒤집힌 사실)은 평소 회상에서 빠진다. 사용자가 그 일을 직접 꺼내거나 옛일 · 처음을 되짚을 때만 후보가 되고, 실릴 때 "지금은 이렇다"가 붙는다.
       // "직접 가리킴"은 그것이 쓰일 때만 따진다 (기억마다 요약을 쪼개 이름과 견주는 일이 회상의 큰 몫이었다)
       const age = Math.max(0, T - 1 - (m.turn ?? T));
-      const needDirect = (!!m.retired && !pastQ) || (coolIds.has(m.id) && !rare) || (m.when === 'dream' && intent !== 'current' && intent !== 'history') || (!!m.closed && !pastQ && age > 8);
+      const needDirect = (!!m.retired && !pastQ && !earlyQ) || (coolIds.has(m.id) && !rare) || (m.when === 'dream' && intent !== 'current' && intent !== 'history') || (!!m.closed && !pastQ && age > 8);
       const direct = needDirect && (hintHit || rare || this.raisedDirectly(m, hay, knownNames));
-      if (m.retired && !pastQ && !direct) continue;
+      if (m.retired && !pastQ && !earlyQ && !direct) continue;
       let fossil = this.fossilWeight(age, cfg);   // 화석화: 턴 나이와 이야기 나이 중 더 오래됐다고 말하는 쪽 (10년을 건너뛰면 직전 턴도 옛일)
       if (ages) fossil = Math.min(fossil, storyFossilWeight(ages.get(m.turn!) ?? 0));
       if ((m.importance || 0) >= 0.75) fossil = Math.max(fossil, 0.7);   // "잊으면 이야기가 깨지는 급" 기억은 깊은 화석화를 면한다
-      // 옛일을 되짚는 질문이거나, 그 기억에만 있는 드문 낱말로 직접 가리켰으면 나이로 깎지 않는다 · 연달아 실렸어도 미루지 않는다
-      const rec = pastQ ? 0.55 : rare ? Math.max(0.55, Math.exp(-age / 18) * fossil) : Math.exp(-age / 18) * fossil, bonus = (entityHit ? 0.08 : 0) + (hintHit ? 0.07 : 0) + (presenceHit ? 0.05 : 0) + rareBoost;
+      if (m.lasting && !m.retired) fossil = Math.max(fossil, 0.85);   // 늘 따라붙는 조건(알레르기 · 두려움 · 맹세)도 시간이 건너뛰어도 밀리지 않게
+      // 오래될수록 천천히 식는다 (처음엔 빨리, 나중엔 느리게). 다시 불린 기억은 조금 덜 식는다. 옛일 · 처음을 묻거나 그 기억에만 있는 드문 낱말로 가리켰으면 나이로 깎지 않는다
+      const powerDecay = Math.pow(1 + age / (latestQ ? 12 : 18), latestQ ? -0.82 : -0.55);
+      const echoLift = (m.echoes || 0) > 0 && !((m.coldRun || 0) > 0) ? Math.min(0.08, Math.log1p(m.echoes || 0) * 0.03) : 0;
+      const rec = pastQ || earlyQ ? 0.55 : rare ? Math.max(0.55, powerDecay * fossil) : Math.min(1, powerDecay * fossil + echoLift);
+      // 때를 묻는 말: "처음 · 초반"은 앞 턴을, "지금 · 최근"은 최신 턴을 앞세운다
+      const posRatio = Math.max(0, Math.min(1, ((m.turn ?? -1) + 1) / Math.max(1, T)));
+      const temporalBias = earlyQ ? (1 - posRatio) * 0.11 : latestQ ? posRatio * 0.11 : 0;
       const cool = coolHistory.length && !rare ? recallCooldown(coolHistory, m.id, { before: coolBefore, direct: direct || pastQ, echoed: (m.echoes || 0) > 0 && !((m.coldRun || 0) > 0) }) : 1;
       // 그때의 일(회상 · 꿈 · 들은 말)은 지금 형편을 물을 때 덜 앞세운다. 꿈은 따로 꺼내지 않으면 조금 뒤로. 자세한 사실을 물으면 원문 인용이 있는 기억을 조금 앞세운다
       const era = m.when ? (intent === 'current' ? 0.85 : m.when === 'dream' && intent !== 'history' && !direct ? 0.92 : 1) : 1, quoteBonus = intent === 'detail' && m.quote ? 0.03 : 0;
-      // 매듭지은 일은 직접 꺼내거나 옛일을 물을 때가 아니면 평소 회상의 자리를 크게 양보한다 (v2.24.6: 0.88 → 0.58)
+      // 매듭지은 일은 직접 꺼내거나 옛일을 물을 때가 아니면 평소 회상의 자리를 크게 양보한다
       const settled = m.closed && !pastQ && !direct && age > 8 ? 0.58 : 1;
-      // 물음에 내용이 있는데 이 기억은 사람 이름만 겹쳤다 — 감점은 아래에서, 같은 사람의 기억 가운데 내용이 맞은 것이 실제로 있을 때만
-      const topicHit = hintHit || rareHits.length > 0 || conceptHits.length > 0 || apiTopic >= 0.25 || (!!docWords && topicForms.some(w => docWords.has(w)));
-      const score = (W.c * Math.max(0, c) + W.lex * lex + W.imp * (m.importance || 0) + W.rec * rec + bonus + quoteBonus) * cool * era * settled * (m.retired ? 0.7 : 1);
-      if (score < cfg.minScore) continue;
-      cands.push({ m, score, v: v.sum, nameOnlyRisk: entityHit && hasTopic && !topicHit, topicHit, whoKeys: hitEnts.map(keyOf) });
-      out.trace.set(m.id, { mode: 'direct', score, parts: { cos: Math.max(0, c), lex, imp: m.importance || 0, rec, bonus, sem }, reason: [rareHits.length && tr('memoria.engine.why.rare', { words: rareHits.map(r => r.word).join(', ') }), conceptHits.length > oneHits.length && tr('memoria.engine.why.concept'), oneHits.length && tr('memoria.engine.why.oneChar', { words: oneHits.map(r => r.word).join(', ') }), cool < 0.8 && tr('memoria.engine.why.cooled'), m.retired && tr('memoria.engine.why.retired'), gate < 0.8 && tr('memoria.engine.why.generic'), era < 1 && tr('memoria.engine.why.era'), entityHit && tr('memoria.engine.why.entity'), hintHit && tr('memoria.engine.why.hint'), presenceHit && tr('memoria.engine.why.present'), lex >= 0.035 && tr('memoria.engine.why.lexical'), c >= cfg.minCosine && tr('memoria.engine.why.context')].filter(Boolean).join(' · ') || tr('memoria.engine.why.score') });
+      // 물음에 내용이 있는데 이 기억은 사람 이름만 겹쳤다 — 감점은 아래에서. 잡담이 아니고 인물이 맞았으면 그 사람의 넓은 주제어(얼굴 · 집 · 일)도 내용으로 친다
+      const topicHit = specificHintHit || rareHits.length > 0 || conceptHits.length > 0 || apiTopic >= 0.25 || (!!docWords && topicForms.some(w => (!BROAD_CUE.has(w) || (entityHit && !casual)) && docWords.has(w)));
+      // 물린 옛 사실은 평소엔 뒤로, "처음엔 · 예전엔"을 물으면 오히려 그것이 답이다
+      const retiredMult = m.retired ? (earlyQ ? 1.1 : latestQ ? 0.6 : 0.7) : 1;
+      // 늘 따라붙는 조건은 단서 · 상황이 실제로 닿았을 때 확실히 앞세운다 (이름만 불린 잡담에는 싣지 않는다)
+      const lastingBonus = m.lasting && !m.retired && topicHit ? 0.08 : 0;
+      const bonus = (entityHit ? 0.08 + Math.min(0.1, (hitEnts.length - 1) * 0.05) : 0) + (indirectEntityHit ? 0.04 : 0) + (hintSure ? (ownCue ? (entityHit ? 0.2 : 0.13) : 0.07) : 0) + (presenceHit ? 0.05 : 0) + lastingBonus + rareBoost;
+      const score = (W.c * Math.max(0, c) + W.lex * lex + W.imp * (m.importance || 0) + W.rec * rec + bonus + quoteBonus + temporalBias) * cool * era * settled * retiredMult;
+      // 상황이 담긴 말("이안, 크림 수프 먹어 봐")에서 불린 사람에게 늘 따라붙는 것 — 점수가 낮아도 후보에 남긴다 (아래에서 자리를 따로 준다)
+      const situationalLasting = !!(m.lasting && !m.retired && entityHit && !casual && !shortQ && !pastQ && !earlyQ && substance >= 2);
+      if (score < cfg.minScore && !situationalLasting) continue;
+      cands.push({ m, score, v: v.sum, nameOnlyRisk: entityHit && hasTopic && !topicHit, topicHit, situationalLasting, whoKeys: hitEnts.map(keyOf) });
+      const ctxLoc = m.turn != null ? turnLocationMap(mem)?.get(m.turn) || '' : '';
+      const ctxLocHit = !!ctxLoc && !low(m.summary).includes(low(ctxLoc)) && wordsOf(ctxLoc).some(w => w.length >= 2 && ql.includes(w));
+      const tags: string[] = []; if (ctxLocHit) tags.push('ctx');
+      if (earlyQ && temporalBias >= 0.05) tags.push('time-early'); else if (latestQ && temporalBias >= 0.05) tags.push('time-now');
+      out.trace.set(m.id, { mode: 'direct', score, tags, parts: { cos: Math.max(0, c), lex, imp: m.importance || 0, rec, bonus, sem }, reason: [ctxLocHit && tr('memoria.engine.why.ctx', { place: ctxLoc }), earlyQ && temporalBias >= 0.05 && tr('memoria.engine.why.timeEarly'), latestQ && temporalBias >= 0.05 && tr('memoria.engine.why.timeNow'), rareHits.length && tr('memoria.engine.why.rare', { words: rareHits.map(r => r.word).join(', ') }), conceptHits.length > oneHits.length && tr('memoria.engine.why.concept'), oneHits.length && tr('memoria.engine.why.oneChar', { words: oneHits.map(r => r.word).join(', ') }), cool < 0.8 && tr('memoria.engine.why.cooled'), m.retired && tr('memoria.engine.why.retired'), gate < 0.8 && tr('memoria.engine.why.generic'), era < 1 && tr('memoria.engine.why.era'), entityHit && tr('memoria.engine.why.entity'), hintHit && tr('memoria.engine.why.hint'), presenceHit && tr('memoria.engine.why.present'), lex >= 0.035 && tr('memoria.engine.why.lexical'), c >= cfg.minCosine && tr('memoria.engine.why.context')].filter(Boolean).join(' · ') || tr('memoria.engine.why.score') });
     }
-    // 물음에 내용이 있는데 이름만 겹친 기억 — 같은 사람의 다른 기억이 내용으로 맞았을 때만 그 뒤로 민다 (모두 의역이라 아무것도 안 맞았으면 깎지 않는다)
-    const steppedOut = new Set<string>();   // 이름만 겹쳐 문턱 아래로 내려간 기억 — 연상으로 다시 들어오지 않게
+    // 물음에 내용이 있는데 이름만 겹친 기억 — 같은 사람의 다른 기억이 내용으로 맞았으면 뒤로 민다 (모두 의역이라 아무것도 안 맞았으면 깎지 않는다).
+    // 그 사람을 묻는 말("어떤 사람이야 · 예전엔 · 요즘 무슨 일 해")이 아니면 이름만 겹친 기억은 싣지 않는다 — "하린, 잠깐만 기다려 줘"처럼 부르기만 한 말에 그 사람의 기억 열 개가 딸려 오지 않게
+    const askedList = askedAspects(ql), topK = opt.topK || cfg.topK;
+    const steppedOut = new Set<string>();   // 이름만 겹쳐 빠진 기억 — 연상으로 다시 들어오지 않게
+    const drop = (i: number) => { const x = cands[i]; cands.splice(i, 1); out.trace.delete(x.m.id); steppedOut.add(x.m.id); };
     if (hasTopic) {
       const solved = new Set<string>(); for (const x of cands) if (x.topicHit) for (const k of x.whoKeys || []) solved.add(k);
+      const nameOnlyOk = askedList.length > 0 || pastQ || earlyQ || ABOUT_PERSON_RE.test(ql);
       for (let i = cands.length - 1; i >= 0; i--) {
-        const x = cands[i]; if (!x.nameOnlyRisk || !(x.whoKeys || []).some(k => solved.has(k))) continue;
+        const x = cands[i]; if (!x.nameOnlyRisk) continue;
+        // 단서가 아직 안 붙은 옛 기억은 낱말로 찾을 길이 없다 — 내용이 있는 말이면 예전처럼 이름만 겹쳐도 남긴다 (단서가 붙으면 이 길은 닫힌다)
+        if (!(nameOnlyOk || x.situationalLasting || (!x.m.cueRev && !casual && (asks || substance >= 1)))) { drop(i); continue; }
+        if (!(x.whoKeys || []).some(k => solved.has(k))) continue;
         x.score *= 0.85;
-        if (x.score < cfg.minScore) { cands.splice(i, 1); out.trace.delete(x.m.id); steppedOut.add(x.m.id); continue; }
+        if (x.score < cfg.minScore && !x.situationalLasting) { drop(i); continue; }
         const t = out.trace.get(x.m.id); if (t) { t.score = x.score; t.reason = `${tr('memoria.engine.why.nameOnly')} · ${t.reason}`; }
       }
     }
-    cands.sort((a, b) => b.score - a.score);
-    if (cfg.associative !== false) {
-      const seeds = cands.filter(c => c.score >= Math.max(0.18, (cands[0]?.score || 0) * 0.75)).slice(0, 3);
-      for (const link of this.findAssociations(mem, eligible.filter(m => !m.retired), seeds, { canonicalName: keyOf })) {
-        if (out.triggered.some(m => m.id === link.m.id) || steppedOut.has(link.m.id)) continue;
-        const ex = cands.find(c => c.m.id === link.m.id); if (ex && ex.score >= link.score) continue;
-        if (ex) ex.score = link.score; else cands.push({ m: link.m, score: link.score, v: vecOf(link.m).sum });
-        out.trace.set(link.m.id, { reason: tr('memoria.engine.why.link', { cues: link.cues.join(', ') }), mode: 'association', via: link.via, score: link.score });
+    const bySc = () => cands.sort((a, b) => b.score - a.score), findC = (id: string) => cands.find(x => x.m.id === id);
+    bySc();
+    // 앞뒤 턴 함께 보기: 맨 위에 잡힌 일이 있을 때, 같은 사람 · 같은 앎의 범위에서 바로 앞(왜 · 전에) · 바로 뒤(뒤에) 턴의 기억을 함께 올린다
+    if (cands.length && (whyQ || beforeQ || afterQ)) {
+      const anchor = cands[0];
+      if (anchor.score >= 0.24 && anchor.m.turn != null && anchor.m.turn >= 0) {
+        const anchorKeys = new Set((anchor.m.entities || []).map(keyOf));
+        const selfExplains = /(?:때문|바람에|탓에|생겼|넘어져|스쳐|맞아|걸려|두고|이유로|로\s*인해|because|from\s+the|over\s+|due\s+to)/i.test(String(anchor.m.summary || ''));
+        const wantBefore = whyQ || beforeQ, wantAfter = afterQ && !beforeQ;
+        for (const m of eligible) {
+          if (m.id === anchor.m.id || m.pinned || m.retired || out.triggered.some(t => t.id === m.id) || steppedOut.has(m.id)) continue;
+          if (!sameKnowledgeScope(m, anchor.m) || m.turn == null) continue;
+          const dt = m.turn - anchor.m.turn;
+          if (!((wantBefore && dt < 0 && dt >= -2) || (wantAfter && dt > 0 && dt <= 3))) continue;
+          if (!(m.entities || []).some(e => anchorKeys.has(keyOf(e)))) continue;
+          // 맨 위 일이 까닭을 스스로 말하지 않는 "왜" · 콕 집은 "직전 · 직후"면 그 바로 위로 올린다
+          const above = (beforeQ && dt < 0) || (afterQ && dt > 0) || (whyQ && dt < 0 && !selfExplains);
+          const score = above ? anchor.score + 0.025 / Math.abs(dt) : Math.max(0.24, anchor.score * 0.94);
+          const had = findC(m.id);
+          if (had) { if (had.score < score) had.score = score; } else cands.push({ m, score, v: vecOf(m).sum });
+          out.trace.set(m.id, { reason: tr(dt < 0 ? 'memoria.engine.why.sceneBefore' : 'memoria.engine.why.sceneAfter'), mode: 'association', via: anchor.m.id, score, tags: ['episodic'] });
+        }
+        bySc();
       }
-      cands.sort((a, b) => b.score - a.score);
     }
-    // MMR 다양화 + 종류 · 턴별 상한. 직접 적은 · 이어받은 기억은 턴 번호가 의미 없으므로 턴 상한을 나눠 쓰지 않는다.
+    // 상태를 묻는 말("요즘 무슨 일 해 · 어디 살아 · 그 비녀 누가 갖고 있어")이면 무엇을 묻는지(일 · 집 · 사이 · 겉모습 · 물건 주인 · 약속)를 가려 그 사람(물건 · 약속은 물음에 나온 낱말이 든 기억)의 그 갈래 기억을 싣는다:
+    // 처음 · 예전을 물으면 물린 것(없으면 바뀌지 않은 가장 이른 것), 아니면 물리지 않은 가장 나중 것부터. 낱말이 안 겹쳐도("어디서 지내" ↔ "거처를 옮겼다") 갈래로 찾는다
+    if (askedList.length) {
+      const said = (m: MemItem) => (m.entities || []).some(e => ql.includes(low(e)) || calledKeys.has(keyOf(e)));
+      const things = topicByWord.map(f => f[0]).filter(w => [...w].length >= 2);
+      const about = (m: MemItem) => { const s = low(m.summary); return things.some(w => s.includes(w) || s.includes(looseStem(w))); };
+      const states: Cand[] = [], seenState = new Set<string>(), turnOf = (m: MemItem) => m.turn ?? -1;
+      for (const asked of askedList) {
+        const byThing = asked === 'owner' || asked === 'plan', who = (m: MemItem) => (byThing ? about(m) || said(m) : said(m));
+        let rows = eligible.filter(m => m.aspect === asked && !m.disabled && (earlyQ ? !!m.retired : !m.retired) && who(m));
+        if (earlyQ && !rows.length) rows = eligible.filter(m => m.aspect === asked && !m.disabled && !m.retired && who(m));   // 한 번도 바뀌지 않아 물린 것이 없으면 가장 이른 것이 처음 모습이다
+        rows = rows.sort((x, y) => (byThing ? Number(about(y)) - Number(about(x)) : 0) || (earlyQ ? turnOf(x) - turnOf(y) : turnOf(y) - turnOf(x))).slice(0, 2);
+        for (const m of rows) {
+          if (seenState.has(m.id) || states.length >= 3) continue;
+          seenState.add(m.id);
+          let x = findC(m.id); if (!x) { x = { m, score: 0, v: vecOf(m).sum, topicHit: true, whoKeys: [] }; cands.push(x); }
+          x.state = true; x.topicHit = true; states.push(x);
+        }
+      }
+      if (states.length) {
+        bySc();
+        const top = cands[0]?.score || 0.5, stronger = cands.some(x => !x.state && x.topicHit && x.score >= 0.58);
+        states.forEach((x, i) => {
+          // 처음 · 요즘을 콕 집었거나 다른 또렷한 답이 없으면 맨 위쪽으로, 여러 가지를 함께 물었으면 열 개 안에 확실히 들게
+          const target = earlyQ || latestQ || !stronger ? top + 0.03 - i * 0.005 : Math.max(x.score, top * 0.72 - i * 0.005, 0.48);
+          if (x.score < target) x.score = target;
+          const had = out.trace.get(x.m.id);
+          out.trace.set(x.m.id, { ...(had || { mode: 'direct' as const }), reason: [had?.reason, tr('memoria.engine.why.stateAsked')].filter(Boolean).join(' · '), score: x.score });
+        });
+        bySc();
+      }
+    }
+    // 상황이 담긴 말에서 불린 사람에게 늘 따라붙는 것(알레르기 · 두려움 · 금기 · 맹세) — 셋까지 열 개 안에 남긴다.
+    // 잡담 · 상태 물음 · 옛일 물음에는 붙이지 않아 장부를 어지럽히지 않고, 또렷이 맞은 기억의 자리도 뺏지 않는다
+    if (!casual && !shortQ && !askedList.length && !pastQ && !earlyQ && topicByWord.length >= 2) {
+      const pool = cands.filter(x => x.situationalLasting && !x.state).sort((a, b) => b.score - a.score), keepMax = substance >= 2 ? 3 : 0;
+      const keep = pool.slice(0, keepMax), gone = new Set(pool.slice(keepMax).filter(x => x.score < cfg.minScore));
+      for (let i = cands.length - 1; i >= 0; i--) if (gone.has(cands[i])) { out.trace.delete(cands[i].m.id); cands.splice(i, 1); }
+      if (keep.length) {
+        bySc();
+        const fl = Math.max(cfg.minScore, (cands[Math.min(cands.length - 1, Math.max(0, topK - 1))]?.score || 0) + 0.005);
+        keep.forEach((x, i) => {
+          x.lastingKeep = true; if (x.score < fl) x.score = fl - i * 0.001;
+          const had = out.trace.get(x.m.id);
+          out.trace.set(x.m.id, { ...(had || { mode: 'direct' as const }), reason: [had?.reason, tr('memoria.engine.why.lasting')].filter(Boolean).join(' · '), score: x.score });
+        });
+        bySc();
+      }
+    } else for (let i = cands.length - 1; i >= 0; i--) if (cands[i].situationalLasting && cands[i].score < cfg.minScore) { out.trace.delete(cands[i].m.id); cands.splice(i, 1); }
+    // 바뀐 사실의 앞뒤 잇기 — 사서가 옛 사실을 물릴 때 남긴 표시(물린 턴)로 짝을 찾는다.
+    // "처음엔 · 예전엔"을 물었는데 새 사실만 잡혔으면 그것이 밀어낸 옛 사실을, 지금을 물었는데 옛 사실만 잡혔으면 그 뒤의 새 사실을 바로 위에 올린다
+    if (cands.length && (earlyQ || latestQ || intent === 'current')) {
+      const sameWho = (x: MemItem, y: MemItem) => (x.entities || []).some(e => (y.entities || []).some(f => keyOf(e) === keyOf(f)));
+      bySc();
+      for (const x of cands.slice(0, 4)) {
+        const r = x.m.retired;
+        const pairs = earlyQ ? eligible.filter(o => o.retired && o.retired.turn === x.m.turn && o.id !== x.m.id && sameWho(o, x.m))
+          : r ? eligible.filter(n => !n.retired && n.turn === r.turn && n.id !== x.m.id && sameWho(n, x.m)) : [];
+        if (!pairs.length) continue;
+        // 같은 턴에 적힌 기억이 여럿이면 "지금은 이렇다"는 글과 가장 닮은 것
+        const pick = earlyQ || pairs.length === 1 ? pairs[0] : pairs.map(n => [n, overlap(r?.now || '', n.summary)] as const).sort((a, b) => b[1] - a[1])[0][0];
+        const score = x.score + 0.02, had = findC(pick.id);
+        if (had) { if (had.score < score) had.score = score; } else cands.push({ m: pick, score, v: vecOf(pick).sum, topicHit: true });
+        out.trace.set(pick.id, { reason: tr(earlyQ ? 'memoria.engine.why.changedBefore' : 'memoria.engine.why.changedAfter'), mode: 'association', via: x.m.id, score, tags: [earlyQ ? 'time-early' : 'time-now'] });
+      }
+      bySc();
+    }
+    // 사서가 기록할 때 이어 둔 기억 — 또렷이 맞은 기억에서 같은 앎의 범위 안의 기억만 두 다리까지 함께 싣는다 (낱말 고리를 찾을 필요가 없다)
+    if (cands.length && (cands[0].score || 0) >= 0.45) {
+      const byId = new Map(eligible.map(m => [m.id, m])), back = new Map<string, string[]>();   // 이 기억을 잇는다고 적힌 뒤의 기억들
+      for (const m of eligible) for (const id of list<string>(m.links)) { if (!back.has(id)) back.set(id, []); back.get(id)!.push(m.id); }
+      const near = (from: MemItem) => [...list<string>(from.links), ...(back.get(from.id) || [])].map(id => byId.get(id))
+        .filter((x): x is MemItem => !!x && !x.disabled && !x.pinned && (!x.retired || earlyQ || pastQ) && !steppedOut.has(x.id) && !out.triggered.some(t => t.id === x.id) && sameKnowledgeScope(from, x));
+      const top = cands[0], seeds = cands.filter(x => x.score >= Math.max(0.45, top.score * 0.75)).slice(0, 2);
+      let added = 0;
+      for (const s of seeds) {
+        const seen = new Set([s.m.id]); let ring = [s.m];
+        for (let hop = 1; hop <= 2 && added < 3; hop++) {
+          const next: MemItem[] = [];
+          for (const from of ring) for (const m of near(from)) {
+            if (seen.has(m.id) || added >= 3) continue;
+            seen.add(m.id); next.push(m);
+            const score = Math.min(top.score - 0.01 * hop, s.score * (hop === 1 ? 0.9 : 0.8)), had = findC(m.id);
+            if (had) { if (had.score >= score) continue; had.score = score; had.linked = true; } else cands.push({ m, score, v: vecOf(m).sum, linked: true, topicHit: true });
+            out.trace.set(m.id, { reason: tr(hop === 1 ? 'memoria.engine.why.linked' : 'memoria.engine.why.linked2'), mode: 'association', via: s.m.id, score, hops: hop, tags: [hop === 2 ? 'graph-2hop' : 'graph-1hop'] });
+            added++;
+          }
+          ring = next;
+        }
+      }
+      bySc();
+    }
+    // 이어진 기억: 먼저 잡힌 기억에서 꼬리표 · 단서 · 요약 속 낱말을 타고 한두 다리 건너간다 (같은 앎의 범위 안에서만). 어렴풋이 걸린 기억에서는 건너가지 않는다 — 건너간 기억까지 줄줄이 엉뚱해진다
+    if (cfg.associative !== false && (cands[0]?.score || 0) >= 0.45) {
+      const seeds = cands.filter(x => x.score >= Math.max(0.18, (cands[0]?.score || 0) * 0.75)).slice(0, 3);
+      const graphQuery = new Set([...topicForms, ...qConcepts].filter(t => t && !LEX_FUNC_LOW.has(t) && !isTemporalMeta(t)));
+      // 요약 속 낱말로 잇는 것은 먼저 잡힌 기억이 또렷이 맞았을 때만
+      const subjects = (cands[0]?.score || 0) >= 0.5 ? subjectWords(eligible) : null;
+      for (const link of this.findAssociations(mem, eligible.filter(m => !m.retired), seeds, { limit: 3, maxHops: 2, canonicalName: keyOf, queryTokens: graphQuery, docTermsOf: id => lexW.docs.get(id)?.words || null, extraCuesOf: subjects ? (m => summaryLinks(m, subjects)) : null })) {
+        if (out.triggered.some(m => m.id === link.m.id) || steppedOut.has(link.m.id)) continue;
+        const ex = findC(link.m.id); if (ex && ex.score >= link.score) continue;
+        if (ex) { ex.score = link.score; ex.linked = true; } else cands.push({ m: link.m, score: link.score, v: vecOf(link.m).sum, linked: true, topicHit: true });
+        out.trace.set(link.m.id, { reason: tr(link.hops === 2 ? 'memoria.engine.why.link2' : 'memoria.engine.why.link', { cues: link.cues.join(', ') }), mode: 'association', via: link.via, score: link.score, hops: link.hops, tags: [link.hops === 2 ? 'graph-2hop' : 'graph-1hop'] });
+      }
+      bySc();
+    }
+    // MMR 다양화 + 종류 · 턴별 상한 (늘 topK 안). 직접 적은 · 이어받은 기억은 턴 번호가 의미 없으므로 턴 상한을 나눠 쓰지 않는다. 물은 갈래의 상태 기억 · 남겨 둔 늘 따라붙는 것은 종류 상한에 막히지 않는다.
     // 닮음은 문장 벡터와 함께 낱말 겹침(자카드)도 본다 — 틀만 같은 기억("날씨 이야기를 나눴다 / 바람 이야기를 나눴다")을 가릴 때만 (같은 사람 이야기라 이름이 겹치는 것까지 닮음으로 치지 않게)
-    const pool = cands.slice(0, 80), picked: Cand[] = [], perKind: Record<string, number> = {}, perTurn: Record<string | number, number> = {}, lam = cfg.mmrLambda, topK = opt.topK || cfg.topK, tk: (m: MemItem) => string | number = m => m.manual ? m.id : m.turn!;
+    const pool = cands.slice(0, 80), picked: Cand[] = [], perKind: Record<string, number> = {}, perTurn: Record<string | number, number> = {}, lam = cfg.mmrLambda, tk: (m: MemItem) => string | number = m => m.manual ? m.id : m.turn!;
     while (picked.length < topK && pool.length) {
       let best = -1, bestV = -Infinity;
       for (let i = 0; i < pool.length; i++) {
-        const x = pool[i]; if ((perKind[x.m.kind] || 0) >= cfg.maxPerKind || (perTurn[tk(x.m)] || 0) >= cfg.maxPerTurn) continue;
+        const x = pool[i]; if ((!x.state && !x.lastingKeep && (perKind[x.m.kind] || 0) >= cfg.maxPerKind) || (perTurn[tk(x.m)] || 0) >= cfg.maxPerTurn) continue;
         let maxSim = 0, dupe = false;
         for (const p of picked) { const cs = cos(x.v, p.v), ts = tokenSim(lexW, x.m.id, p.m.id), s = ts >= 0.5 ? Math.max(cs, ts) : cs; maxSim = Math.max(maxSim, s); if (tk(p.m) === tk(x.m) && s > 0.82) { dupe = true; break; } }   // 같은 턴의 사실상 같은 기억(원문 발췌 vs 사서의 사건 기억)은 하나만
         if (dupe) continue;
@@ -1092,6 +1410,9 @@ export const part3: Part3 & ThisType<MemoryApi> = {
       if (best < 0) break;
       const x = pool.splice(best, 1)[0]; perKind[x.m.kind] = (perKind[x.m.kind] || 0) + 1; perTurn[tk(x.m)] = (perTurn[tk(x.m)] || 0) + 1; picked.push(x);
     }
+    // 또렷이 맞은 기억이 있으면, 그에 한참 못 미치는 군더더기(이름만 겹친 기억 등)는 자리가 남아도 싣지 않는다 (물은 갈래 · 이어 적힌 · 늘 따라붙는 기억은 그대로)
+    const lead = picked[0]?.score || 0;
+    if (lead >= 0.5) for (let i = picked.length - 1; i >= 1; i--) { const x = picked[i]; if (x.state || x.linked || x.lastingKeep) continue; if (x.score < lead * (x.topicHit ? 0.42 : RECALL_KEEP_RATIO)) picked.splice(i, 1); }
     out.selected = picked.map(x => x.m);
     return out;
   },
@@ -1107,6 +1428,36 @@ export const part3: Part3 & ThisType<MemoryApi> = {
    * 기억의 원문 메시지가 기록할 때 그대로면(턴의 해시) 그 턴의 내 말 · 답에서 단서를 고른다. 모델 호출 없음, 채팅마다 한 번.
    * 지워졌거나 바뀐(스와이프 · 편집) 메시지, 직접 쓴 기억은 건드리지 않는다. 같은 말로 요약한 채팅은 해시도 세지 않고 지나간다
    */
+  /** 단서를 달 옛 기억 수 (걸릴 만한 낱말 단서를 받기 전에 적힌 기억) */
+  oldCueCount(mem) { return mem.memories.filter(wantsCues).length; },
+  /**
+   * 옛 기억에 단서 달기 — 걸릴 만한 낱말 · 상태를 묻는 말 단서는 기록 때 붙는다. 그 전에 적힌 기억은 사서가 요약만 읽고 단서 · 늘 따라붙는 것 · 상태 갈래를 덧붙인다 (요약은 그대로).
+   * 기억 30개마다 호출 1회. 빠뜨린 번호는 다음에 다시 묻는다. 반환: { done: 읽은 기억 수, added: 붙인 단서 수, left: 남은 기억 수 }
+   */
+  async fillOldCues(chat, mem, { signal, onProgress = null, stop = null } = {}) {
+    const rows = mem.memories.filter(wantsCues), BATCH = 30; let done = 0, added = 0;
+    for (let i = 0; i < rows.length; i += BATCH) {
+      if (stop?.() || signal?.aborted) break;
+      const batch = rows.slice(i, i + BATCH), lines = batch.map((m, k) => `[${k + 1}] (${m.kind || 'event'}) ${m.summary}`).join('\n');
+      const got = parseLoose(await this.call(chat, MP.CUE_FILL_PROMPT, lines, 3000, signal, 'record')) as Record<string, unknown> | null;
+      if (!got || typeof got !== 'object') throw new Error(tr('memoria.engine.cueFill.unread'));
+      if ((cache.get(chat.id) || mem) !== mem) break;   // 기다리는 사이 서고가 바뀌었다
+      const lasting = new Set(list<unknown>(got.lasting).map(Number)), aspects = (got.aspect && typeof got.aspect === 'object' ? got.aspect : {}) as Record<string, unknown>;
+      batch.forEach((m, k) => {
+        const names = new Set((m.entities || []).map(e => low(e)));
+        const raw = got[k + 1] ?? got[String(k + 1)], fresh = list<unknown>(raw).map(h => cleanStr(h, 40)).filter(h => h && !names.has(low(h)));
+        // 빠뜨린 번호는 다음에 다시 묻는다 (두 번까지). 답은 했는데 쓸 단서가 없으면(이름뿐 등) 다 물은 것으로 친다
+        if (!fresh.length) { if (raw == null) m.cueTry = (m.cueTry || 0) + 1; else { m.cueRev = 1; } return; }
+        const before = (m.hints || []).length;
+        m.hints = [...new Set([...(m.hints || []), ...fresh])].slice(0, 8); added += m.hints.length - before;
+        if (lasting.has(k + 1)) m.lasting = true;
+        const asp = String(aspects[k + 1] ?? aspects[String(k + 1)] ?? '').toLowerCase(); if (MEMORY_ASPECTS.includes(asp)) m.aspect = asp;
+        m.cueRev = 1; delete m.av; delete m.acv; delete m.avm;   // 의미 임베딩은 다음 정리 때 새 글로 다시 잡는다
+      });
+      done += batch.length; dropLexStats(mem); await this.save(mem); onProgress?.(done, rows.length);
+    }
+    return { done, added, left: mem.memories.filter(wantsCues).length };
+  },
   backfillCues(chat, mem, msgs) {
     if (!msgs.length) return 0;   // 대화가 아직 안 열렸으면 다음 회상 때
     // 채팅의 주된 글자 — 요약(속 채팅 말 이름은 빼고)이 같은 글자인 기억은 볼 것도 없다. 표본이 비었으면 다음 기회에
@@ -1269,6 +1620,9 @@ export const part3: Part3 & ThisType<MemoryApi> = {
     const grown = (c.growth || []).slice(-3).map(g => g.text).filter(Boolean).join('; ');
     if (c.core) bits.push(grown ? `core (how they were when the story began — where "changed in this story" differs, that is how they are now): ${c.core}` : `core (constant — the story does not rewrite this): ${c.core}`);
     if (c.voice) bits.push(`voice: ${c.voice}`);
+    // 말씨가 바뀐 자리 (존댓말 → 반말 같은) — 모은 대사에서 읽는다. 턴 번호는 t1부터
+    const reg = detectSpeechShift((c.lines || []).map(l => ({ text: l.text, turn: (Number(l.turn) || 0) + 1 })));
+    if (reg?.shiftedFrom) bits.push(`speech register: shifted ${reg.shiftedFrom} → ${reg.current}${reg.shiftTurn ? ` (t${reg.shiftTurn})` : ''} — keep ${reg.current} unless the scene pulls them back`);
     if (c.traits?.length) bits.push(mergeTraits([], c.traits, 10).join(', '));   // 직접 적거나 잠근 카드에 겹친 칸이 있어도 장부에는 한 번만
     if (grown) bits.push(`changed in this story (how they are now — this outranks the core): ${grown}`);
     if (c.relationships?.length) bits.push(c.relationships.map(r => `${r.target}: ${r.relation}`).join('; '));

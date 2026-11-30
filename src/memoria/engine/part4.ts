@@ -4,11 +4,11 @@ import { tokens } from '../../lib/engine';
 import type { MemoryApi } from './api';
 import type { DossierExcerpt, HistoryMsg, LatestStatus, RecallOpts, RecallTrace, SceneSnapshot } from './part3';
 import type { Bond, CanonRow, CastCard, ChatM, Item, Mem, MemItem, Milestone, Msg, Plan, Pledge, StatusRow, Summary } from '../types';
-import { G, NARRATOR, VOLATILE, list, low, getStringHash, canonSlot, ekey, cleanStr, cleanMultiline, visibleProse, overlap, ago, packetSections, normLockKind, overrides, audits, lasts, freezes, preps, recallRuns, repliesOf, PACKET_HEADER, PACKET_FOOTER, NOW_HEADER, NOW_FOOTER, STABLE_OPT_KEYS } from './base';
+import { G, NARRATOR, VOLATILE, MEMORY_DEFAULTS, list, low, getStringHash, canonSlot, ekey, cleanStr, cleanMultiline, visibleProse, overlap, ago, packetSections, normLockKind, overrides, audits, lasts, freezes, preps, recallRuns, repliesOf, PACKET_HEADER, PACKET_FOOTER, NOW_HEADER, NOW_FOOTER, STABLE_OPT_KEYS } from './base';
 import * as MP from '../prompts';
 import { t as tr } from '../../i18n';
 import { statusOneLine } from '../scene';
-import { hasPhrase, stripPhrases, diffStableEntries, shouldRefreeze, pickPledges, pledgeHeldBack, stripOpenLines, isEndedValue, threadTouched, keptMilestones, wordsOf, isStopWord, cjkStop } from '../craft';
+import { hasPhrase, stripPhrases, diffStableEntries, shouldRefreeze, pickPledges, pledgeHeldBack, stripOpenLines, isEndedValue, threadTouched, keptMilestones, wordsOf, isStopWord, cjkStop, bookendOrder } from '../craft';
 import { addressTermsIn, tallyAddress, pickDeadlines, storyDays, personNowLine, titleTargets, saysTitle } from '../stage';
 import type { AddressHit, AddressPerson, AddressRow } from '../stage';
 import { dayOnFile } from './part2';
@@ -91,7 +91,7 @@ export interface PacketSections {
   /** 이야기 전개 속도 */
   pace?: string;
   /** 조용한 오해 · 착각 (3중 관문 통과 항목, 최대 2건) */
-  misbeliefs?: { name: string; summary: string }[];
+  misbeliefs?: { name: string; summary: string; m?: MemItem }[];
   /** 오랜만에 다시 나온 사람 — 누구인지 · 장면 사람들과의 사이(부르는 말) · 마지막으로 있었던 일 (매 턴 바뀌는 구간에만 싣는다) */
   returning?: PacketReturn[];
   /** 검사가 찾은 어긋남 — 기록 쪽 문장과 함께 다음 답 몇 개 동안만 (매 턴 바뀌는 구간에만 싣는다. 없으면 한 줄도 싣지 않는다) */
@@ -346,7 +346,7 @@ export const part4: Part4 & ThisType<MemoryApi> = {
         }
       }
       for (const x of mbCands.sort((a, b) => b.score - a.score || String(a.m.id).localeCompare(String(b.m.id))).slice(0, 2)) {
-        misbeliefs.push({ name: x.name, summary: x.m.summary });
+        misbeliefs.push({ name: x.name, summary: x.m.summary, m: x.m });
       }
     }
     const trackerLine = mem.trackers?.length ? this.trackerLine(mem, [...inSceneCast.map(c => c.name), personaNameOf(chat)].filter(Boolean)) : '';
@@ -401,7 +401,7 @@ export const part4: Part4 & ThisType<MemoryApi> = {
     // 기록은 "무슨 일이 있었나"이지 "어떻게 쓰나"가 아니다 — 서술자 말투의 요약과 옛 대사가 문체 견본으로 읽히면, 오래된 대화일수록 묵은 말투와 말버릇이 되살아난다
     if (P.voice && VOICE_LINES[P.voice]) lines.push(VOICE_LINES[P.voice]);
     if (P.pace && PACE_LINES[P.pace]) lines.push(PACE_LINES[P.pace]);
-    if (P.styleGuard !== false) lines.push('- These notes record WHAT happened, not HOW to write: take facts only, write in the current chat\'s voice, and never reuse their wording or replay an old line. Who a character is comes from their description and Cast entry — keep it constant, changing only as Cast or Bonds record, gradually. A relationship stands at the stage Bonds gives: neither jump ahead of it nor slide back unless the scene earns it. Treat settled entries as past ground rather than loops to replay, and keep each character\'s own boundaries and priorities intact rather than softening automatically toward the user.');
+    if (P.styleGuard !== false) lines.push('- These notes record WHAT happened, not HOW to write: take facts only, write in the current chat\'s voice, and never reuse their wording or replay an old line. Who a character is comes from their description and Cast entry — keep it constant, changing only as Cast or Bonds record, gradually; growth updates what shifted without erasing the rest of their temperament, pride, or voice. A relationship stands at the stage Bonds gives: neither jump ahead of it nor slide back unless the scene earns it. Treat settled entries as past ground rather than loops to replay, and keep each character\'s own boundaries and priorities intact rather than softening automatically toward the user.');
     // 지식 경계 지시 — 비밀 · 믿음 · 지식 격차가 실제로 걸려 있을 때만
     const hasAsymmetry = P.protectedRecall.length > 0 || P.hiddenProtected > 0 || P.locks.some(l => ['keep_secret', 'knowledge_gap'].includes(normLockKind(l.kind))) || P.states.some(s => s.claim === 'belief');
     if (P.narratorMode) lines.push(`- ${MP.NARRATOR_KNOWLEDGE_GUIDANCE}`);
@@ -479,7 +479,8 @@ export const part4: Part4 & ThisType<MemoryApi> = {
         ? '## Recalled Moments (relevant to now — background only: most replies need none of these on the page, and a moment already brought up once is not brought up again. Entries marked "ago in-story" are the distant past, never the present scene)'
         : '## Recalled Moments (relevant to now — background only: most replies need none of these on the page, and a moment already brought up once is not brought up again)');
       // 인용은 위쪽 회상부터 채운다 — 예산이 빠듯할 때 전부 떼는 대신 가장 잘 맞는 몇 줄만 남긴다
-      recall.forEach((m, i) => lines.push(this.formatMemoryLine(m, quotesOn && i < excerptLimit, lineOpt)));
+      // 가운데 놓인 글은 모델이 잘 놓친다 — 가장 맞는 기억을 맨 앞과 맨 끝에, 나머지를 가운데에 둔다. 인용은 원래 순위대로 위쪽 기억부터 준다
+      bookendOrder(recall.map((m, i) => ({ m, i }))).forEach(({ m, i }) => lines.push(this.formatMemoryLine(m, quotesOn && i < excerptLimit, lineOpt)));
     }
     // 원문 회상 — 숨긴 옛 대화의 그 대목 그대로. 매 턴 달라지는 것이라 여기(고정 장부 밖)에만 싣고, 인용을 떼는 단수에서는 함께 뗀다
     if (P.transcript?.length && withExcerpts && recallLimit > 0) {
@@ -569,7 +570,7 @@ export const part4: Part4 & ThisType<MemoryApi> = {
       for (const m of P.minds) lines.push(`- ${m.name}: ${m.lines.join(' / ')}`);
     }
     if (P.misbeliefs?.length && protectedLimit > 0 && stateLimit > 0) {
-      lines.push('## Quiet Misreadings (background lens only — NEVER voice, monologue, or drag this in unless the scene directly touches it; it only colors how that character silently reads what happens)');
+      lines.push('## Quiet Misreadings (background lens only — NEVER voice, monologue, or drag this in unless the scene directly touches it. When relevant, let it color a brief hesitation, word choice, or boundary; most replies should ignore it completely. Drop it once the scene plainly disproves it.)');
       for (const mb of P.misbeliefs) lines.push(`- ${mb.name} still assumes: ${mb.summary} (does not know otherwise yet)`);
     }
     if (P.trackerLine && stateLimit > 0) lines.push(P.trackerLine);
@@ -668,7 +669,7 @@ export const part4: Part4 & ThisType<MemoryApi> = {
     if (fixed) { const once = !!overrides.get(chat.id), out = { ...place(fixed), picked: [], tokens: tokens(fixed), trim: 0, fixed: once ? 'once' : 'pin', diag: null }; if (!opts.preview) lasts.set(chat.id, out); return out; }
     if (!(mem.turns.length || mem.memories.length || mem.canon.length || mem.status.length || mem.cast.length || mem.bonds?.length || mem.pledges.length || mem.dossier.length || mem.arcs.length || mem.chunks.length)) return null;
     if (Array.isArray(opts.msgs) && opts.anchor === undefined) { const src = ((opts.type === 'regen' || opts.type === 'swipe') && opts.msgs[opts.msgs.length - 1]?.role === 'assistant' ? opts.msgs.slice(0, -1) : opts.msgs).filter(m => !m.hidden); opts = { ...opts, anchor: [...src].reverse().find(m => m.role === 'assistant')?.id || '' }; }
-    const began = Date.now(), P = this.buildPacketSections(chat, mem, history, opts), budget = opts.budget || cfg.tokenBudget || 8000;
+    const began = Date.now(), P = this.buildPacketSections(chat, mem, history, opts), budget = opts.budget || cfg.tokenBudget || MEMORY_DEFAULTS.tokenBudget;
     const empty = !P.publicRecall.length && !P.protectedRecall.length && !P.locks.length && !P.rules.length && !P.states.length && !P.characters.length && !P.scene?.any && !P.milestones.length && !P.items.length && !P.summaries.length && !(P.sources || []).length && !P.supervisorPlan && !P.recent.length && !(P.transcript || []).length;
     if (empty && !P.narratorMode) return null;
     const splitMode = cfg.splitInjection === true && !opts.limits, placed = pos === 'split';
@@ -711,7 +712,8 @@ export const part4: Part4 & ThisType<MemoryApi> = {
       w = place(text);
     }
     if (!w.text) return null;
-    const inc = fallback ? [] : [...P.publicRecall.slice(0, L.recallLimit ?? Infinity), ...P.protectedRecall.slice(0, L.protectedLimit ?? Infinity)], ids = new Set(inc.map(m => m.id)), elig = new Set([...P.publicRecall, ...P.protectedRecall].map(m => m.id));
+    // 조용한 오해도 실린 것으로 센다 — 회상 이력에 남아야 최근 두 번 쉬어가기(관문 3)가 걸린다 (보호 · 상태 칸이 모두 남은 단계에서만 실린다)
+    const inc = fallback ? [] : [...P.publicRecall.slice(0, L.recallLimit ?? Infinity), ...P.protectedRecall.slice(0, L.protectedLimit ?? Infinity), ...((L.protectedLimit ?? Infinity) > 0 && (L.stateLimit ?? Infinity) > 0 ? (P.misbeliefs || []).flatMap(x => x.m ? [x.m] : []) : [])], ids = new Set(inc.map(m => m.id)), elig = new Set([...P.publicRecall, ...P.protectedRecall].map(m => m.id));
     const diag = { sections: packetSections(w.text), hidden: P.hiddenProtected, fallback, narrator: P.narratorMode, narratorMode: P.narratorMode, direction: !!P.supervisorPlan, budget, split, intent: P.recallIntent || '', shortQ: !!P.recallShort, centered: !!P.recallCentered,
       rows: P.recallCandidates.map(m => ({ id: m.id, summary: m.summary, kind: m.kind, turn: m.turn, ...P.trace.get(m.id), included: ids.has(m.id), excluded: ids.has(m.id) ? '' : elig.has(m.id) ? tr('memoria.engine.excluded.budget') : tr('memoria.engine.excluded.dup') })) };
     const out = { ...w, picked: inc, tokens: used, trim, diag, fixed: '' };

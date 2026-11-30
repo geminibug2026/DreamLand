@@ -465,8 +465,8 @@ export const part5: Part5 & ThisType<MemoryApi> = {
     m.memories = m.memories.filter(x => typeof x.summary === 'string'); m.cast = m.cast.filter(x => typeof x.name === 'string'); m.dossier = m.dossier.filter(x => Array.isArray(x.chunks));
     for (const x of m.memories) if (x.knowers != null && !Array.isArray(x.knowers)) x.knowers = [];
     // 덧붙은 칸 — 모양이 어긋난 것만 걷어 낸다 (없으면 옛 기록 그대로)
-    for (const x of m.memories) { for (const k of ['witnesses', 'guessers', 'dim', 'learned', 'cues'] as const) if (x[k] != null && !Array.isArray(x[k])) delete x[k]; }
-    for (const x of m.pledges) if (x.cues != null && !Array.isArray(x.cues)) delete x.cues;   // 채팅 말 단서
+    for (const x of m.memories) { for (const k of ['witnesses', 'guessers', 'dim', 'learned', 'cues', 'links'] as const) if (x[k] != null && !Array.isArray(x[k])) delete x[k]; }
+    for (const x of m.pledges) { if (x.cues != null && !Array.isArray(x.cues)) delete x.cues; if (x.hist != null && !Array.isArray(x.hist)) delete x.hist; }   // 채팅 말 단서 · 앞선 문구들
     if (m.forgot != null && (typeof m.forgot !== 'object' || !Array.isArray(m.forgot.holes) || !Array.isArray(m.forgot.swept))) delete m.forgot;   // 잊은 것 찾기
     for (const t of m.turns) { if (t.parts != null && !Array.isArray(t.parts)) delete t.parts; if (t.beats != null && !Array.isArray(t.beats)) delete t.beats; }
     if (m.trackers != null && !Array.isArray(m.trackers)) delete m.trackers; if (m.dateFix != null && !Array.isArray(m.dateFix)) delete m.dateFix;

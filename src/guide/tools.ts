@@ -132,7 +132,7 @@ export const MEM_SETTINGS: Record<string, 'b' | 's' | [number, number] | string[
   associative: 'b', audit: 'b', refProfile: 'b', refLore: 'b', cast: 'b', lockEdited: 'b', items: 'b', milestones: 'b', storyClock: 'b',
   skipOoc: 'b', dueDates: 'b', presentNow: 'b', guardSecrets: 'b', timeRoles: 'b', evidence: 'b', recallTune: 'b', storyDates: 'b', sceneCards: [0, 2], mindLines: [0, 3], chapterRecall: 'b',
   responseTokens: [256, 65536], reasoningHeadroom: [0, 32768],
-  tokenBudget: [200, 24000], position: ['split', 'chat', 'before'], depth: [0, 10000], topK: [1, 30], chunkTurns: [3, 200], chunkTurnsTalk: [0, 200], rpBatch: [1, 50], talkBatch: [1, 50],
+  tokenBudget: [200, 40000], position: ['split', 'chat', 'before'], depth: [0, 10000], topK: [1, 30], chunkTurns: [3, 200], chunkTurnsTalk: [0, 200], rpBatch: [1, 50], talkBatch: [1, 50],
   maxMemories: [50, 2000], consolidateEvery: [0, 200], arcConsolidateEvery: [0, 500], threadSleepTurns: [0, 1000], pledgeSweepTurns: [0, 1000], eraKeep: [3, 50],
   statusMode: ['auto', 'custom', 'off'], statusInject: 'b', qrMode: ['side', 'all', 'keep'], replyCheck: 'b', checkMode: ['off', 'each', 'batch'], checkEvery: [1, 50], checkConfirm: 'b', driftNote: 'b', gradeMode: ['manual', 'flagged', 'every'], gradeEvery: [1, 50], forgetHidden: 'b',
   styleGuard: 'b', recallCooldown: 'b', recallVoice: ['quiet', 'natural', 'active'], recallQuotes: 'b', rawRecall: ['auto', 'off'], voiceSamples: [0, 4], feelingLines: [0, 3], tieNotes: 'b', bannedPhrases: 's', banInChat: 'b', banTell: 'b',

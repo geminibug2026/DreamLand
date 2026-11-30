@@ -53,14 +53,14 @@ export const VOICE_LINES: Record<string, string> = {
 /** 이야기 전개 속도 (장부 머리말 한 줄) */
 export const PACE_LINES: Record<string, string> = {
   normal: '',
-  slow: '- Pacing (slow burn): let relationships, trust, and major reveals unfold through small earned shifts before jumping to the next stage — do not stall artificially, just let moments breathe.',
-  fast: '- Pacing (decisive): move emotional turns, decisions, and tensions forward cleanly when the scene opens a door rather than circling in place.',
+  slow: '- Pacing (slow burn): Let trust, forgiveness, and confession build across beats rather than jumping stages in a single reply — favor small shifts (a pause, a glance, a guarded half-step) first. Do not stall artificially when the scene clearly earns a breakthrough.',
+  fast: '- Pacing (brisk): Move emotional turns and open tensions forward decisively when the scene gives an opening; avoid circling the same hesitation.',
 };
 
 /** 오해 · 착각 추적 지시문 (misbeliefTracking 설정이 켜졌을 때만 기록 호출에 덧붙인다) */
 export const MISBELIEF_DIRECTIVE = `
 
-MISBELIEFS (opt-in): if this exchange clearly shows a non-user character forming or holding a concrete FALSE assumption about someone or something (they misread an intent, believe a lie, or missed a key fact the scene shows is otherwise), include a top-level array "misbeliefs" (max 2): [{"who":"Name","about":"Name or topic","believes":"one plain clause of what they wrongly assume","truth":"one plain clause of what is actually true","said":"4 to 15 words copied character for character from this exchange that show the misreading"}]. Only clear, on-screen false assumptions — never ordinary uncertainty, speculation, or the player character's beliefs. Most exchanges add none.`;
+MISREADINGS (optional — only when this exchange clearly shows a character holding a false assumption or misreading someone's motive or fact that differs from what the story shows): include a top-level array "misbeliefs" (at most 2): [{"who":"Name","about":"Name or topic","believes":"what they mistakenly assume, in one plain clause","truth":"what is actually true, or null if unclear","said":"a short verbatim phrase copied character for character from this exchange showing the misreading"}]. Do not file ordinary uncertainty, admitted guesses, or passing moods — only a real misreading that can shape how they act. Never for the player's character unless stated outright.`;
 
 /** 작가 계획 머리말 */
 export const PLAN_HEAD = '## Where the Story Is Heading (the author\'s plan — only what it keeps hidden is listed. No character knows the answers: nobody states, guesses or stumbles onto them; let the story approach them at its own pace)';

@@ -339,3 +339,76 @@ export function personNowLine(name: string, slots: LookSlot[]): string {
         .map(s => `${LOOK_WORD.get(s.slot) || s.slot.replace(/_/g, ' ')} ${s.value}${s.note ? ` ${s.note}` : ''}`);
     return bits.length ? `- ${name}: ${bits.join(' · ')}` : '';
 }
+
+/* ------------------------------------------------------------
+ * 말씨 — 존댓말 · 반말이 바뀐 자리 (인물 카드 · 스토리 바이블)
+ * ------------------------------------------------------------ */
+export type SpeechRegister = 'polite' | 'casual' | 'neutral';
+export interface SpeechShift { current: 'polite' | 'casual'; shiftedFrom: '' | 'polite' | 'casual'; shiftTurn: number; total: number }
+const KO_POLITE_RE = /(?:습니다|습니까|세요|셔요|시죠|네요|군요|거든요|잖아요|이에요|예요|죠|요)[.?!…~"'”」』\s]*$/;
+const KO_BNIDA_RE = /([가-힣])(?:니다|니까)[.?!…~"'”」』\s]*$/;
+// 반말 말끝. 한 글자 말끝은 같은 낱말 안에 앞 글자가 있을 때만 본다 — 「네.」 「아, 네」 같은 대답은 반말이 아니다.
+// 「어디 가?」 「이거 봐」처럼 띄어 쓴 한 글자 동사는 반말. 조사 · 이름 끝과 겹치는 가 · 자 · 마 · 서 · 나 · 니 · 라 는 동사 꼴에 붙었을 때만 (「제가…」 「제 이름은 유나」 「언니」 「사라」가 반말로 잡히던 것)
+const KO_CASUAL_RE = /(?:잖아|거든|구나|냐고|다고|라고|지마|하자|가자|먹자|보자|놀자|할래|갈래|볼래|줄게|할게|볼게|갈게|겠어|었어|았어|였어|했어|됐어|있어|없어|[가-힣](?:와|봐|줘|돼|둬|놔|써|쳐|켜|타|내|어|아|야|냐|지|군|네|래|해)|\s(?:가|와|봐|줘|해|마|돼|둬|놔|써|쳐|켜|타)|(?:있|없|았|었|였|했|겠|는|됐|갔|왔|봤|하)(?:나|니)|(?:해|몰|하|가|와|봐|먹|줘|그래|달)라)[.?!…~"'”」』\s]*$/;
+const JA_POLITE_RE = /(?:ございます|でしょうか|ませんか|ました|ません|ください|ですよ|ですね|です|ます)[。？！…~"'”」』\s]*$/;
+const JA_CASUAL_RE = /(?:だぜ|だよ|だね|だろ|だろう|じゃん|かよ|なの|ってば|だな|だぞ|するぞ|行くぞ|だよな|じゃねえ|ないぞ)[。？！…~"'”」』\s]*$/;
+const STATUS_NOISE_RE = /(?:HP\s*\d|MP\s*\d|Lv\.?\s*\d|호감도\s*\d|\d+\s*\/\s*\d+|```|\|.*\|)/i;
+
+/**
+ * 대사 한 줄의 말씨(존댓말 / 반말 / 중립)를 규칙으로 가린다 (모델 호출 없음).
+ * 상태창 · 능력치 · 코드블록 줄은 무시한다.
+ */
+export function lineSpeechRegister(text: unknown): SpeechRegister {
+  const raw = String(text ?? '').trim().replace(/^["“「『']+|["”」』']+$/g, '').trim();
+  if (raw.length < 2 || STATUS_NOISE_RE.test(raw)) return 'neutral';
+  if (/[가-힣]/.test(raw)) {
+    if (KO_POLITE_RE.test(raw)) return 'polite';
+    const bn = raw.match(KO_BNIDA_RE);
+    if (bn && (bn[1].charCodeAt(0) - 0xAC00) % 28 === 17) return 'polite'; // -ㅂ니다 / -ㅂ니까 (합니다·입니다·됩니다·계십니다 등)
+    if (KO_CASUAL_RE.test(raw)) return 'casual';
+    return 'neutral';
+  }
+  if (/[\u3041-\u3096\u30A1-\u30FC]/.test(raw)) {
+    if (JA_POLITE_RE.test(raw)) return 'polite';
+    if (JA_CASUAL_RE.test(raw)) return 'casual';
+    return 'neutral';
+  }
+  if (/\p{Script=Han}/u.test(raw)) {
+    if (raw.includes('您') && !raw.includes('你')) return 'polite';
+    if (raw.includes('你') && !raw.includes('您')) return 'casual';
+  }
+  return 'neutral';
+}
+
+/**
+ * 인물의 대사 기록(`lines: [{ text, turn }]`)에서 지금 말씨와 존댓말 ↔ 반말이 바뀐 자리를 찾는다 (모델 호출 없음).
+ * 기계적인 말끝 나열 없이, 실제로 말이 바뀐 순간(예: 존댓말 → 반말)만 깔끔하게 잡아낸다.
+ */
+export function detectSpeechShift(lines: { text?: unknown; turn?: unknown }[] | null | undefined): SpeechShift | null {
+  const tagged = (lines || [])
+    .map((l) => ({ turn: Number(l?.turn) || 0, reg: lineSpeechRegister(l?.text) }))
+    .filter((x) => x.reg !== 'neutral')
+    .sort((a, b) => a.turn - b.turn);
+  if (tagged.length < 2) return null;
+  const polite = tagged.filter((x) => x.reg === 'polite').length;
+  const casual = tagged.filter((x) => x.reg === 'casual').length;
+  // 전환점 탐지: 앞쪽 최소 2줄이 한쪽 말씨이고, 뒤쪽 최근 최소 2줄이 반대 말씨로 확 바뀌었을 때
+  if (tagged.length >= 4 && polite >= 2 && casual >= 2) {
+    for (let split = 2; split <= tagged.length - 2; split++) {
+      const head = tagged.slice(0, split);
+      const tail = tagged.slice(split);
+      const headPol = head.filter((x) => x.reg === 'polite').length / head.length;
+      const tailPol = tail.filter((x) => x.reg === 'polite').length / tail.length;
+      if (headPol >= 0.75 && tailPol <= 0.25) {
+        return { current: 'casual', shiftedFrom: 'polite', shiftTurn: tail[0].turn, total: tagged.length };
+      }
+      if (headPol <= 0.25 && tailPol >= 0.75) {
+        return { current: 'polite', shiftedFrom: 'casual', shiftTurn: tail[0].turn, total: tagged.length };
+      }
+    }
+  }
+  const ratio = polite / tagged.length;
+  if (tagged.length >= 3 && ratio >= 0.8) return { current: 'polite', shiftedFrom: '', shiftTurn: 0, total: tagged.length };
+  if (tagged.length >= 3 && ratio <= 0.2) return { current: 'casual', shiftedFrom: '', shiftTurn: 0, total: tagged.length };
+  return null;
+}

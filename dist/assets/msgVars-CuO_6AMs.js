@@ -1,0 +1,1 @@
+export{Tg as displaySwipesVars,Eg as displayVarsOf,Dg as migrateVars,Og as setVarsOf,kg as swipesVars,Ag as varsOf}from"./boot-DSviwaAK.js";

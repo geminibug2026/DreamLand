@@ -1,1 +1,0 @@
-export{wb as go,Tb as pageNames}from"./boot-CGCwfv9M.js";

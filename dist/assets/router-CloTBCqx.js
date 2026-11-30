@@ -1,0 +1,1 @@
+export{wb as go,Tb as pageNames}from"./boot-DSviwaAK.js";

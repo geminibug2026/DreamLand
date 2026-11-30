@@ -195,7 +195,7 @@ export const part1: Part1 & ThisType<MemoryApi> = {
    * 저장은 다음 설정 저장 때 함께 된다 (그전까지는 열 때마다 같은 판정을 다시 한다)
    */
   migrateSettings(s = S.settings.memory) {
-    if (!s || typeof s !== 'object' || ((s.promptRev || 1) >= MP.PROMPT_REV && (s.settingsRev || 1) >= 5)) return false;
+    if (!s || typeof s !== 'object' || ((s.promptRev || 1) >= MP.PROMPT_REV && (s.settingsRev || 1) >= 6)) return false;
     if ((s.promptRev || 1) < MP.PROMPT_REV) {
       if (!s.promptOutdated || typeof s.promptOutdated !== 'object') s.promptOutdated = {};
       for (const k of PROMPT_KEYS) {
@@ -213,6 +213,8 @@ export const part1: Part1 & ThisType<MemoryApi> = {
     if ((s.settingsRev || 1) < 4) { if (s.preserveRecent === 6) s.preserveRecent = 20; s.settingsRev = 4; }
     // rev 5: 옛 기록을 최근 대화 옆에 끌어오는 회상 덧붙이기를 기본으로 끈다 — 켜 두면 모델이 끝난 시절(이야기 첫머리)로 되돌아갔다 (옛 기본값 그대로인 것만 · 직접 바꾼 값은 둔다)
     if ((s.settingsRev || 1) < 5) { if (s.rawRecall === 'auto') s.rawRecall = 'off'; if (s.sceneCards === 1) s.sceneCards = 0; if (s.mindLines === 2) s.mindLines = 0; s.settingsRev = 5; }
+    // rev 6: 주입 예산 기본값 8000 → 20000 (옛 기본값 그대로인 것만 · 직접 바꾼 값은 둔다)
+    if ((s.settingsRev || 1) < 6) { if (s.tokenBudget === 8000) s.tokenBudget = MEMORY_DEFAULTS.tokenBudget; s.settingsRev = 6; }
     return true;
   },
   /** 기본 프롬프트 글 (key: archivist · supervisor · chunk · arc) */
@@ -369,6 +371,11 @@ export const part1: Part1 & ThisType<MemoryApi> = {
       syncDaysToDates(mem.turns); mem.clockDays = mem.turns.reduce((a, t) => a + (t.days || 0), 0);
       changed = true;
     }
+    // 지워진 답을 읽어 둔 사서의 답은 다시 쓸 일이 없다 (분기 · 되감기 · 삭제로 잘린 뒤)
+    if (Array.isArray(mem.recCache) && mem.recCache.length) {
+      const kept = mem.recCache.filter(c => c && byId.has(String(c.k).split(':')[0]));
+      if (kept.length !== mem.recCache.length) { mem.recCache = kept; changed = true; }
+    }
     // 이야기 이어쓰기 · 확장 태그가 섞인 요약을 정리하고, 별칭이 있는데도 다른 표기로 남아 있는 상태 · 기억을 정식 이름으로 접는다 (접을 게 없으면 순회만 하고 끝난다)
     const repaired = this.repairSummaryRecords(mem);
     if (repaired) { console.info(`[장기기억] 요약 복구: 이야기 이어쓰기 · 확장 태그가 섞인 기록 ${repaired}건 정리`); changed = true; }
@@ -508,9 +515,15 @@ export const part1: Part1 & ThisType<MemoryApi> = {
     // 그 턴에 처음 생긴 서약만 지운다 — 옛 서약이 이 턴에 다시 적혀 턴만 옮겨진 경우까지 지우면 오래 지켜 온 서약이 통째로 사라진다
     mem.pledges = mem.pledges.flatMap(l => {
       if (l.msgId === msgId && !l.manual) return [];
-      if (l.updMsgId === msgId && !l.reMsgId) return [l.prev   // 이 턴에서 문구 · 우선순위 · 상태가 다시 적힌 서약 → 그 이전 값으로
-        ? { ...l, summary: l.prev.summary, status: l.prev.status, priority: l.prev.priority, owner: l.prev.owner || '', turn: l.prevTurn ?? l.createdTurn ?? 0, updMsgId: '', prev: null, prevTurn: null }
-        : { ...l, turn: l.createdTurn ?? 0, updMsgId: '' }];
+      if (l.updMsgId === msgId && !l.reMsgId) {   // 이 턴에서 문구 · 우선순위 · 상태가 다시 적힌 서약 → 그 이전 값으로 (그 앞의 문구가 남아 있으면 한 단계 더 되돌릴 수 있게 이어 둔다)
+        if (!l.prev) return [{ ...l, turn: l.createdTurn ?? 0, updMsgId: '' }];
+        const hist = Array.isArray(l.hist) ? l.hist : [], older = hist.length ? hist[hist.length - 1] : null;
+        const back: Pledge = { ...l, summary: l.prev.summary, status: l.prev.status, priority: l.prev.priority, owner: l.prev.owner || '', turn: l.prevTurn ?? l.createdTurn ?? 0,
+          updMsgId: l.prevBy || '', prev: older ? { summary: older.summary, status: older.status, priority: older.priority, owner: older.owner || '' } : null, prevTurn: older ? older.turn ?? null : null, prevBy: older?.by || '', hist: hist.slice(0, -1) };
+        delete back.cues; delete back.cueSum;   // 단서는 물린 문구에 맞춘 것이라 버린다 — 다음 기록 때 다시 맞춘다
+        if (!back.hist!.length) delete back.hist;
+        return [back];
+      }
       if (l.reMsgId === msgId) return [{ ...l, turn: l.createdTurn ?? l.turn ?? 0, reMsgId: '' }];   // 재확인만 됐다 — 재확인 이전 시점으로
       return [l];
     });
@@ -552,6 +565,7 @@ export const part1: Part1 & ThisType<MemoryApi> = {
     for (const k of ['canon', 'status'] as const) mem[k].forEach(x => mv(x, 'turn', 'prevTurn', 'createdTurn'));
     mem.status.forEach(x => mv(x, 'expired'));
     mem.pledges.forEach(x => mv(x, 'turn', 'prevTurn', 'createdTurn', 'created', 'resolvedTurn', 'suggestTurn', 'sleptTurn', 'seenTurn', 'seenPrev', 'wokeTurn'));
+    for (const l of mem.pledges) for (const h of Array.isArray(l.hist) ? l.hist : []) if (h.turn != null) mv(h as { turn: number }, 'turn');   // 앞선 문구들의 턴
     for (const l of mem.pledges) { for (let x = l.latest; x; x = x.was) mv(x, 'turn'); for (let x = l.due; x; x = x.was) if (x.turn >= 0) mv(x, 'turn'); }   // "지금" 줄 · 기한의 턴 (직접 정한 기한 -1 은 턴 번호가 아니다)
     mem.items.forEach(x => mv(x, 'turn', 'first', 'updated', 'dormant'));
     for (const c of mem.cast) { mv(c, 'first', 'updated', 'prevTurn', 'coreTurn'); for (const l of c.lines || []) if (l.msgId) mv(l, 'turn'); for (const g of c.growth || []) if (g.msgId) mv(g, 'turn'); }   // 직접 적은 줄(턴 0)은 턴 번호가 아니다
@@ -898,27 +912,26 @@ export const part1: Part1 & ThisType<MemoryApi> = {
     });
     const keptTurns = totalTurns - cutIdx.size;
     const cutTurns = cutIdx.size;
-    // 걸친 요약(묶음 · 연대기)과 경계에서 다시 열릴 턴 계산
+    // 걸친 요약(묶음 · 연대기)과 경계에서 다시 열릴 턴 — 걷어 낸 뒤에도 남는 요약(안 걸친 묶음 · 연대기, 걸친 연대기의 안 걸친 묶음)이 덮지 못하게 되는 남은 턴.
+    // 걸친 묶음 안의 남은 턴만 세면, 연대기 범위 안인데 그 아래 묶음 사이에 끼어 있던 턴(묶음이 비어 건너뛴 창)을 빠뜨린다 (dropAffectedSummaries 와 같은 셈)
     const hits = (from: number, to: number) => { for (const i of cutIdx) if (i >= from && i <= to) return true; return false; };
-    const reopenedSet = new Set<number>();
+    const orig: [number, number][] = [], kept: [number, number][] = [];
     let affectedChunks = 0, affectedArcs = 0;
     for (const c of mem.chunks || []) {
-      if (!hits(c.from, c.to)) continue;
-      affectedChunks++;
-      for (let i = Math.max(0, c.from); i <= Math.min(totalTurns - 1, c.to); i++) if (!cutIdx.has(i)) reopenedSet.add(i);
+      if (c.carried || !(c.to >= c.from)) continue;
+      orig.push([c.from, c.to]);
+      if (hits(c.from, c.to)) affectedChunks++; else kept.push([c.from, c.to]);
     }
-    for (const a of mem.arcs || []) {
-      if (a.carried || !hits(a.from, a.to)) continue;
+    for (const x of mem.arcs || []) {
+      if (x.carried || !(x.to >= x.from)) continue;
+      orig.push([x.from, x.to]);
+      if (!hits(x.from, x.to)) { kept.push([x.from, x.to]); continue; }
       affectedArcs++;
-      if (Array.isArray(a.src) && a.src.length) {
-        for (const sc of a.src) {
-          if (!hits(sc.from, sc.to)) continue;
-          for (let i = Math.max(0, sc.from); i <= Math.min(totalTurns - 1, sc.to); i++) if (!cutIdx.has(i)) reopenedSet.add(i);
-        }
-      } else {
-        for (let i = Math.max(0, a.from); i <= Math.min(totalTurns - 1, a.to); i++) if (!cutIdx.has(i)) reopenedSet.add(i);
-      }
+      for (const sc of Array.isArray(x.src) ? x.src : []) if (!hits(sc.from, sc.to)) kept.push([sc.from, sc.to]);   // 안 걸친 묶음은 되살아난다
     }
+    const inSpans = (spans: [number, number][], i: number) => spans.some(([f, t]) => i >= f && i <= t);
+    const reopenedSet = new Set<number>();
+    for (let i = 0; i < totalTurns; i++) if (!cutIdx.has(i) && inSpans(orig, i) && !inSpans(kept, i)) reopenedSet.add(i);
     const reopenTurns = reopenedSet.size;
     const cutMemories = mem.memories.filter(m => !m.manual && !m.pinned && !!m.msgId && cutMsgIds.has(m.msgId)).length;
     const alive = (idx: number) => Number.isInteger(idx) && idx >= 0 && idx < totalTurns && !cutIdx.has(idx);
