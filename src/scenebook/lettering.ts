@@ -15,7 +15,7 @@ export const slotShownId = (it?: { id?: string; sel?: number; versions?: { id?: 
   return v?.lettered || v?.id || it.id || '';
 };
 
-const SIDE = 640, MIN_SCORE = .45, MARK_SCORE = .15;
+const SIDE = 640, MIN_SCORE = .45, MARK_SCORE = .1;
 const baseUrl = () => new URL('vendor/bubbles/', document.baseURI);
 
 interface OrtTensor { data: ArrayLike<number | bigint> }
