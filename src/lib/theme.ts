@@ -84,7 +84,9 @@ export function applyTheme() {
     const bad = six(getComputedStyle(root).getPropertyValue('--bad').trim() || (t.tone === 'dark' ? '#f09aae' : '#d8607a')); set('--bad-ink', bad ? legible(bad, ink, grounds, 4.5) : null);
     if (think) set('--think', legible(think, ink, grounds, 4.5));
   }
-  set('--r', (t.radius ?? 20) + 'px'); set('--glass', String(1 - Math.min(0.9, Math.max(0, t.glass || 0))));
+  const glassAmt = Math.min(0.9, Math.max(0, t.glass || 0));
+  set('--r', (t.radius ?? 20) + 'px'); set('--glass', String(1 - glassAmt));
+  root.classList.toggle('has-glass', glassAmt > 0.01);
   set('--bg-image', t.bgImage ? `url("${t.bgImage}")` : 'none'); set('--bg-dim', String(t.bgDim ?? 0.25)); set('--bg-blur', (t.bgBlur || 0) + 'px');
   root.classList.toggle('has-bg-image', !!t.bgImage);
   root.dataset.pattern = t.bgImage ? 'none' : (t.pattern || 'grid');
@@ -110,7 +112,7 @@ function saveBootLook(color: string) {
     const root = document.documentElement; let style = root.getAttribute('style') || '';
     if (style.length > 400000) style = style.replace(/--bg-image:[^;]*;?/, '');   // 아주 큰 배경 그림은 빼고 (저장 칸이 넘치지 않게 — 그림만 조금 늦게 뜬다)
     const fonts = [...document.querySelectorAll<HTMLLinkElement>('link[data-font]')].map(l => [l.dataset.font, l.href]);
-    const cls = ['has-bg-image', 'no-motion'].filter(k => root.classList.contains(k)), css = document.getElementById('user-css')?.textContent || '';
+    const cls = ['has-bg-image', 'has-glass', 'no-motion'].filter(k => root.classList.contains(k)), css = document.getElementById('user-css')?.textContent || '';
     localStorage.setItem('dl-boot-look', JSON.stringify({ v: 1, theme: root.dataset.theme, tone: root.dataset.tone, pattern: root.dataset.pattern, style, cls, fonts, css: css.length > 400000 ? '' : css, color }));
   } catch { /* 저장 칸이 가득 차도 앱은 그대로 */ }
 }

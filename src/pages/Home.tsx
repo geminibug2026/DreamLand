@@ -4,7 +4,7 @@ import { Btn, Emblem, Icon, IconBtn, InkName, useStages, useThumb } from '../kit
 import type { Char, Folder } from '../types';
 import { charPicker, choiceBox, confirmBox, menu, promptBox, usePaged } from '../ui';
 import { moonPhase } from '../lib/moon';
-import { go } from '../lib/router';
+import { go, route } from '../lib/router';
 import { S, fmtTime, newChar, on, uid } from '../lib/core';
 import { startMenu } from '../chat/start';
 import { locale, t, tn } from '../i18n';
@@ -167,10 +167,15 @@ const Card = memo(function Card({ c, name, sub, fav, noPic, sel, drag, folder, r
 function Home() {
   // ver: 캐릭터 · 대화방이 바뀌었거나 보기(정렬 · 폴더 …)를 바꿨을 때 오른다. 아래 셈은 ver 가 같으면 다시 하지 않는다
   const [ver, redraw] = useReducer((x: number) => x + 1, 0);
-  // 홈에 올 때(켤 때 · 다른 화면에서 돌아올 때) 맨 위(성도 · 이어서)를 먼저 그려 보이고, 아래의 책상 · 캐릭터 목록은 그다음 화면부터 차례로 붙인다 (한 번에 수천 개를 만드느라 누른 뒤 화면이 멈추지 않게)
-  // 차례: 책상 앞쪽 위젯 → 책상 나머지 → 캐릭터 목록 머리 · 카드 12장 → 나머지 카드. 한 단계가 한 화면 안에 끝나는 크기로 나눈다
-  const stage = useStages(4);
-  useEffect(() => { const offs = [on('chars', redraw), on('chats', redraw)]; return () => offs.forEach(f => f()); }, []);
+  // 홈에 올 때 맨 위(성도 · 이어서 · 책상 앞쪽)를 먼저 그려 보이고, 나머지 책상 · 캐릭터 목록은 다음 2프레임에 붙인다 (홈은 숨겨 두어 재방문 시 즉시 표시)
+  const stage = useStages(2);
+  const dirty = useRef(false);
+  useEffect(() => {
+    const mark = () => { if (route.page === 'home') redraw(); else dirty.current = true; };
+    const onRoute = (p?: unknown) => { if (p === 'home' && dirty.current) { dirty.current = false; redraw(); } };
+    const offs = [on('chars', mark), on('chats', mark), on('route', onRoute)];
+    return () => offs.forEach(f => f());
+  }, []);
   const [q, setQ] = useState(view.q), dq = useDeferredValue(q);   // 글자는 바로 찍고, 목록은 한 박자 뒤에 따라온다 (타자가 밀리지 않게)
   const [pick, setPickRaw] = useState(view.pick), setPick = (i: number) => { view.pick = i; setPickRaw(i); };
   const fs = folders();
@@ -215,7 +220,7 @@ function Home() {
     ioRef.current.observe(el);
   }, [bigPage, pageKey, shown]);
   useEffect(() => () => ioRef.current?.disconnect(), []);
-  const visibleRows = stage > 3 ? (bigPage ? pg.rows.slice(0, shown) : pg.rows) : pg.rows.slice(0, 12);
+  const visibleRows = stage > 1 ? (bigPage ? pg.rows.slice(0, shown) : pg.rows) : pg.rows.slice(0, 12);
   const set = (patch: Partial<typeof view>) => { Object.assign(view, patch); redraw(); };
   const addFolder = async () => { const fo = await newFolder(); if (fo) set({ folder: fo.id }); };
 
@@ -274,8 +279,8 @@ function Home() {
   return <section className="home hm">
     <Stage picks={picks} pick={pick} setPick={setPick} ver={ver} />
     {recent.length ? <Recent recent={recent} ver={ver} /> : null}
-    {stage > 0 ? <DeskSec upto={stage > 1 ? undefined : DESK_FIRST} /> : null}
-    {stage > 2 ? <div>
+    <DeskSec upto={stage > 0 ? undefined : DESK_FIRST} />
+    {stage > 0 ? <div>
       <SecHead title={t('home.chars')} sub="characters"><em>{tn('home.charCount', list.length)}</em><span className="hm-sp" />
         {narrow ? seg : <>
         <Btn label={t('common.import')} ic="import" cls="hm-line hm-wide" onClick={() => void importDialog()} />
@@ -309,7 +314,7 @@ function Home() {
       <div className={'hm-grid ' + SIZES[size][0]} ref={el => { grid.current = el; pg.listRef(el); }}>
 
         {visibleRows.map(c => <Card key={c.id} c={c} name={c.name} sub={c.tags.slice(0, 2).join(' · ')} fav={!!c.fav} noPic={!c.avatar} av={c.avatar} sel={c.id === selId} drag={fs.length > 0} folder={folderName(c)} redraw={redraw} />)}
-        {stage > 3 && shown < pg.rows.length ? <div ref={moreRef} style={{ gridColumn: '1 / -1', height: 1 }} aria-hidden="true" /> : null}
+        {stage > 1 && shown < pg.rows.length ? <div ref={moreRef} style={{ gridColumn: '1 / -1', height: 1 }} aria-hidden="true" /> : null}
         {list.length ? null : term || view.tag || view.fav ? <div className="fx-empty hm-none"><SearchNone /><p>{t('home.none.search')}</p></div>
           : view.folder && view.folder !== '-' ? <div className="fx-empty hm-none folder-empty"><FolderNone /><p>{t('home.folder.empty')}</p></div>
           : !S.chars.length ? <div className="fx-empty hm-none"><ArchEmpty /><p>{t('home.none.chars')}</p></div> : null}

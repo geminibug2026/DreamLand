@@ -24,10 +24,12 @@ export function sweep() {
   live = live.filter(x => { if (x.el.isConnected) { x.seen = true; return true; } if (x.seen || t - x.at > 60000) { gone.push(x); return false; } return true; });
   if (gone.length) setTimeout(() => { for (const x of gone) x.root.unmount(); });
 }
-/** 옛 코드가 가져다 붙일 요소에 React 조각을 올린다. 요소가 화면에서 빠지면 알아서 내린다 */
-export function mountNode<T extends HTMLElement>(el: T, node: ReactNode): T {
+/** 옛 코드가 가져다 붙일 요소에 React 조각을 올린다. 요소가 화면에서 빠지면 알아서 내린다. sync=false 면 렌더 블로킹 없이 비동기로 올린다 */
+export function mountNode<T extends HTMLElement>(el: T, node: ReactNode, sync = true): T {
   sweep();
-  const root = createRoot(el); flushSync(() => root.render(node));
+  const root = createRoot(el);
+  if (sync) flushSync(() => root.render(node));
+  else root.render(node);
   live.push({ el, root, seen: el.isConnected, at: Date.now() });
   return el;
 }

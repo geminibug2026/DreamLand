@@ -499,7 +499,7 @@ function decorateNow() {
 let watching = false;
 function watchDom() {
   if (watching) return; watching = true;
-  new MutationObserver(recs => { for (const r of recs) for (const n of r.addedNodes) if (n.nodeType === 1 && ((n as Element).matches('article.msg, .msgs, textarea, .composer-box, .msg-tools, .msg-body') || (n as Element).querySelector('article.msg, .msgs, textarea, .msg-tools'))) { decorateNow(); return; } }).observe(document.body, { childList: true, subtree: true });
+  new MutationObserver(recs => { if (!document.getElementById('page')?.classList.contains('page-chat')) return; for (const r of recs) for (const n of r.addedNodes) if (n.nodeType === 1 && ((n as Element).matches('article.msg, .msgs, textarea, .composer-box, .msg-tools, .msg-body') || (n as Element).querySelector('article.msg, .msgs, textarea, .msg-tools'))) { decorateNow(); return; } }).observe(document.body, { childList: true, subtree: true });
   decorateNow();
 }
 

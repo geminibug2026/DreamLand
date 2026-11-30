@@ -31,10 +31,12 @@ export function go(page: string, arg?: unknown, fromHistory?: boolean, ready = f
   if (snapPage() && snapPage() !== page) snapDone();   // 덮어 둔 첫 화면이 다른 화면의 것이면 바로 걷는다
   else if (snapPage()) setTimeout(snapDone, 2500);   // 같은 화면이어도 그사이 모양이 달라졌으면(지운 대화 등) 오래 덮어 두지 않는다
   const root = document.getElementById('page') as HTMLElement;
-  root.className = 'page-' + page; root.replaceChildren();
+  root.className = 'page-' + page;
+  for (const ch of Array.from(root.children)) { if (!(ch as HTMLElement).dataset.keepPage) ch.remove(); }
   document.querySelectorAll<HTMLElement>('#rail [data-page]').forEach(b => b.classList.toggle('on', b.dataset.page === page));
   pages[page](root, arg);
-  S.set({ lastPage: page });
+  // lastPage 는 다음 부팅용 기록일 뿐 설정 변경이 아니다 — 전역 settings 이벤트(15+ 리스너 · 기능 탭 무효화)를 쏘지 않는다
+  if (S.settings.lastPage !== page) { S.settings.lastPage = page; S.saveSettings(); }
   try { localStorage.setItem('dl-boot-page', page); } catch { /* 저장 칸이 없어도 그대로 */ }
   const html = document.documentElement; if (html.dataset.bootPage && html.dataset.bootPage !== page) delete html.dataset.bootPage;   // 첫 화면 바탕(vendor/boot-look.js)은 첫 화면에서만
   emit('route', page);

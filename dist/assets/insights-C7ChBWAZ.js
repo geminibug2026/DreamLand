@@ -1,1 +1,0 @@
-export{n as openInsights}from"./insights-ECDWAW6k.js";

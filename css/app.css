@@ -43,7 +43,8 @@ h1, h2, h3, p { margin: 0; }
 
 /* 뼈대 */
 #app { position: relative; z-index: 1; display: grid; grid-template-columns: 84px 1fr; height: 100%; }
-#rail { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 14px 0 12px; background: var(--panel); border-right: 1px solid var(--line); backdrop-filter: blur(var(--blur)); min-height: 0; }
+#rail { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 14px 0 12px; background: var(--panel); border-right: 1px solid var(--line); min-height: 0; }
+html.has-glass #rail, html.has-glass .card, html.has-glass .lib-side, html.has-glass .chat-side, html.has-glass .chat-top, html.has-glass .drawer { backdrop-filter: blur(var(--blur)); }
 #rail .logo { width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center; color: var(--on-accent); background: linear-gradient(135deg, var(--accent), var(--accent2)); margin-bottom: 10px; transition: transform .4s var(--ease); flex: none; }
 #rail .logo:hover { transform: rotate(-14deg); }
 .rail-nav { display: flex; flex-direction: column; gap: 2px; flex: 1; overflow-y: auto; width: 100%; align-items: center; scrollbar-width: none; min-height: 0; }
@@ -100,7 +101,7 @@ select.inp option { background: var(--surface); color: var(--text); }
 .chip { padding: 5px 13px; border-radius: 999px; background: var(--surface); border: 1px solid var(--line); font-size: .87em; color: var(--dim); transition: .2s; white-space: nowrap; }
 button.chip:hover { color: var(--text); background: var(--surface2); }
 .chip.on { background: var(--soft); color: var(--accent-ink); border-color: color-mix(in srgb, var(--accent) 35%, transparent); font-weight: 600; }
-.card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); padding: 22px; backdrop-filter: blur(var(--blur)); box-shadow: var(--shadow-sm); }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); padding: 22px; box-shadow: var(--shadow-sm); }
 .empty { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; color: var(--dim); text-align: center; padding: 60px 20px; height: 100%; }
 .empty .ic { color: var(--accent-ink); }
 .avatar { width: 42px; height: 42px; border-radius: 50%; flex: none; background: var(--surface3) center 18% / cover; display: grid; place-items: center; font-weight: 700; color: #fff; border: 2px solid var(--surface); box-shadow: var(--shadow-sm); }
@@ -178,6 +179,9 @@ button.chip:hover { color: var(--text); background: var(--surface2); }
 .pagebox { max-width: 900px; margin: 0 auto; padding: 28px 30px 90px; display: flex; flex-direction: column; gap: 18px; }
 /* 기능 화면: 미리 그리는 탭은 보이지 않게 실제 폭으로 잠깐 둔다 (그 뒤 숨김) */
 .st-page { position: relative; } .st-warm { position: absolute; inset: 0; overflow: hidden; padding-inline: inherit; visibility: hidden; pointer-events: none; contain: layout style paint; }
+.st-pane { display: flex; flex-direction: column; gap: 18px; min-width: 0; contain: style; }
+.st-pane[hidden], .page-keep[hidden] { display: none !important; }
+.page-keep { min-height: 100%; }
 .pagebox > h1, .lib-head h1 { font-size: 1.25em; display: flex; align-items: center; gap: 9px; } .pagebox > h1 .ic, .lib-head h1 .ic { color: var(--accent-ink); }
 
 /* 홈 */
@@ -211,7 +215,7 @@ button.chip:hover { color: var(--text); background: var(--surface2); }
 
 /* 라이브러리 (목록 + 편집기) */
 .lib { display: grid; grid-template-columns: 290px 1fr; height: 100%; }
-.lib-side { border-right: 1px solid var(--line); background: var(--panel); backdrop-filter: blur(var(--blur)); display: flex; flex-direction: column; min-height: 0; }
+.lib-side { border-right: 1px solid var(--line); background: var(--panel); display: flex; flex-direction: column; min-height: 0; }
 .lib-head { display: flex; align-items: center; justify-content: space-between; padding: 20px 14px 14px 22px; gap: 8px; }
 .lib-list { overflow: auto; padding: 0 10px 14px; display: flex; flex-direction: column; gap: 3px; }
 .lib-item { text-align: left; padding: 11px 14px; border-radius: var(--r-sm); display: flex; flex-direction: column; flex: none; } .lib-item:hover { background: var(--surface2); } .lib-item.on { background: var(--soft); }
@@ -270,7 +274,7 @@ button.chip:hover { color: var(--text); background: var(--surface2); }
 #page.page-chat { overflow: hidden; }
 .chat-layout { display: grid; grid-template-columns: 300px 1fr 0; height: 100%; position: relative; }
 .chat-layout.with-drawer { grid-template-columns: 300px 1fr 340px; }
-.chat-side { border-right: 1px solid var(--line); background: var(--panel); backdrop-filter: blur(var(--blur)); display: flex; flex-direction: column; min-height: 0; }
+.chat-side { border-right: 1px solid var(--line); background: var(--panel); display: flex; flex-direction: column; min-height: 0; }
 .side-head { display: flex; gap: 6px; padding: 16px 12px 12px; align-items: center; }
 .chat-list { overflow: auto; padding: 0 8px 12px; display: flex; flex-direction: column; gap: 2px; }
 .chat-item { display: flex; align-items: center; gap: 11px; padding: 10px; border-radius: var(--r-sm); text-align: left; min-width: 0; flex: none; }
@@ -279,7 +283,7 @@ button.chip:hover { color: var(--text); background: var(--surface2); }
 .chat-item-text small { color: var(--dim); font-size: .85em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .chat-item time { color: var(--faint); font-size: .76em; white-space: nowrap; align-self: flex-start; padding-top: 3px; }
 .chat-main { display: flex; flex-direction: column; min-width: 0; min-height: 0; position: relative; }
 .chat-main.has-bg::before { content: ""; position: absolute; inset: 0; background: var(--chat-bg) center / cover; opacity: .55; z-index: -1; }
-.chat-top { display: flex; align-items: center; gap: 8px; padding: 10px 16px; border-bottom: 1px solid var(--line); background: var(--panel); backdrop-filter: blur(var(--blur)); min-height: 60px; }
+.chat-top { display: flex; align-items: center; gap: 8px; padding: 10px 16px; border-bottom: 1px solid var(--line); background: var(--panel); min-height: 60px; }
 .top-title { display: flex; flex-direction: column; min-width: 0; flex: 1; line-height: 1.35; padding-left: 4px; } .top-title b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .top-title small { color: var(--dim); font-size: .8em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .status { font-size: .82em; color: var(--accent-ink); opacity: 0; transition: .3s; white-space: nowrap; } .status.on { opacity: 1; }
 .gauge { position: relative; height: 28px; min-width: 112px; flex: none; border-radius: 999px; background: var(--surface2); overflow: hidden; font-size: .76em; color: var(--dim); padding: 0 12px; display: grid; place-items: center; font-variant-numeric: tabular-nums; }
@@ -345,7 +349,7 @@ q { quotes: none; }
 .send { width: 42px; height: 42px; border-radius: 50%; flex: none; display: grid; place-items: center; color: var(--on-accent); background: var(--accent); transition: transform .2s, background .2s; }
 .send:hover { transform: scale(1.06); } .send.busy { background: var(--text); color: var(--bg); }
 /* 장면 패널 */
-.drawer { border-left: 1px solid var(--line); background: var(--panel); backdrop-filter: blur(var(--blur)); overflow: hidden; display: flex; flex-direction: column; min-width: 0; }
+.drawer { border-left: 1px solid var(--line); background: var(--panel); overflow: hidden; display: flex; flex-direction: column; min-width: 0; }
 .chat-layout:not(.with-drawer) .drawer { border-left: 0; }
 .drawer-head { display: flex; justify-content: space-between; align-items: center; padding: 14px 12px 8px 20px; min-width: 300px; }
 .drawer-body { overflow: auto; padding: 4px 12px 24px; display: flex; flex-direction: column; gap: 8px; min-width: 300px; }

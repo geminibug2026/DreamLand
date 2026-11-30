@@ -58,7 +58,15 @@ export function installTipify(): () => void {
       s.before(b);
     }
   };
-  const mo = new MutationObserver(recs => { for (const m of recs) for (const n of m.addedNodes) if (n instanceof Element) tipify(n.parentElement || n); });
+  const mo = new MutationObserver(recs => {
+    const roots = new Set<Element>();
+    for (const m of recs) for (const n of m.addedNodes) {
+      if (!(n instanceof Element) || n.classList.contains('tip')) continue;
+      if (n.tagName === 'SMALL' && n.parentElement?.matches('label.check')) roots.add(n.parentElement);
+      else if (n.matches('label.check') || n.childElementCount > 0) roots.add(n);
+    }
+    for (const r of roots) tipify(r);
+  });
   mo.observe(document.documentElement, { childList: true, subtree: true });
   return () => mo.disconnect();
 }

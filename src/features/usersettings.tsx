@@ -104,7 +104,7 @@ export const feature = {
     st.ux = ux();   // 없는 키를 채워 화면의 폼이 바로 고칠 수 있게 한다
     document.head.append(Object.assign(document.createElement('style'), { id: 'ux-style', textContent: CSS }));
     applyUx();
-    on('settings', applyUx);
+    on('settings', p => { if (!p || typeof p !== 'object' || 'ux' in p || Object.keys(p).length === 0) applyUx(); });
 
     // 시작할 때 마지막 대화를 열지 않기: 첫 화면을 고르기 전에 불리므로 여기서 홈으로 돌려 둔다
     if (!ux().autoLoadChat && S.settings.lastPage === 'chat') S.settings.lastPage = 'home';

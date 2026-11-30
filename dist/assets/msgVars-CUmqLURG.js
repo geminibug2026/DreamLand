@@ -1,0 +1,1 @@
+export{Og as displaySwipesVars,kg as displayVarsOf,Ag as migrateVars,jg as setVarsOf,Mg as swipesVars,Ng as varsOf}from"./boot-BlIrOnR2.js";

@@ -138,6 +138,7 @@ export function watchChat() {
   // 단추 칸(.msg-tools) · 입력창 틀이 새로 생겼을 때만 (답변이 흘러나오며 본문 글이 바뀔 때마다 문서 전체를 뒤지지 않게)
   const has = (n: Node): n is Element => n.nodeType === 1 && ((n as Element).matches('article.msg, .msg-tools, .composer-box, .send') || !!(n as Element).querySelector('.msg-tools, .composer-box'));
   new MutationObserver(recs => {
+    if (!document.getElementById('page')?.classList.contains('page-chat')) return;
     let hit = false;
     for (const r of recs) for (const n of r.addedNodes) if (has(n)) { fresh.add(n); hit = true; }
     // 그 자리에서 바로 붙인다 (다음 그림 때 붙이면 단추가 없는 모습이 한 번 그려져, 이름 줄이 한 줄 → 두 줄로 바뀌며 본문이 들썩였다)

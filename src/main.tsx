@@ -28,11 +28,50 @@ const names = new Set([...eager.map(p => p.name), ...Object.keys(lazyPages).map(
 export interface FeatureDef { name: string; setup: () => void | Promise<void>; /** setup 이 기다릴 저장소 읽기를 미리 시작한다 (기능마다 차례로 기다리지 않고 한꺼번에 읽게) */ prefetch?: () => unknown }
 const feats = Object.values(import.meta.glob<{ feature?: FeatureDef }>('./features/*.tsx', { eager: true })).map(m => m.feature).filter((f): f is FeatureDef => !!f);
 
-// 화면은 바꿀 때마다 새로 올리고, 떠날 때 내린다
-let cur: Root | null = null, opening = 0;
+// 자주 오가는 홈 · 기능 화면은 떠날 때 내리지 않고 숨겨 두어 다시 올 때 즉시 보인다 (나머지 화면은 떠날 때 내린다)
+const KEEP_PAGES = new Set(['home', 'studio']);
+const kept = new Map<string, { box: HTMLElement; root: Root; scrollTop: number }>();
+let cur: Root | null = null, opening = 0, activeKept = '';
 const drop = () => { cur?.unmount(); cur = null; };
-function mount(root: HTMLElement, arg: unknown, Component: ComponentType<{ arg?: unknown }>) {
-  drop(); opening++;
+const hideKept = (root: HTMLElement | null) => {
+  if (!activeKept) return;
+  const k = kept.get(activeKept);
+  if (k) { if (root) k.scrollTop = root.scrollTop; k.box.hidden = true; k.box.inert = true; k.box.setAttribute('aria-hidden', 'true'); }
+  activeKept = '';
+};
+const dropKept = (name?: string) => {
+  if (name) {
+    const k = kept.get(name);
+    if (k) { k.root.unmount(); k.box.remove(); kept.delete(name); }
+    if (activeKept === name) activeKept = '';
+    return;
+  }
+  for (const [, k] of kept) { k.root.unmount(); k.box.remove(); }
+  kept.clear(); activeKept = '';
+};
+function mount(root: HTMLElement, arg: unknown, Component: ComponentType<{ arg?: unknown }>, name = '') {
+  opening++;
+  if (name && KEEP_PAGES.has(name)) {
+    const same = activeKept === name;
+    drop();
+    if (same) dropKept(name);
+    else hideKept(root);
+    const hit = kept.get(name);
+    if (hit && hit.box.parentElement === root) {
+      hit.box.hidden = false; hit.box.inert = false; hit.box.removeAttribute('aria-hidden');
+      activeKept = name;
+      root.scrollTop = hit.scrollTop;
+      return;
+    }
+    if (hit) dropKept(name);
+    const box = document.createElement('div'); box.className = 'page-keep'; box.dataset.keepPage = name; root.append(box);
+    const r = createRoot(box);
+    flushSync(() => r.render(<Boundary label="화면" fallback={(err, retry) => <PageCrash err={err} retry={retry} />}><Component arg={arg} /></Boundary>));
+    kept.set(name, { box, root: r, scrollTop: 0 }); activeKept = name;
+    root.scrollTop = 0;
+    return;
+  }
+  drop(); hideKept(root);
   const box = document.createElement('div'); box.style.display = 'contents'; root.append(box);
   cur = createRoot(box); flushSync(() => cur!.render(<Boundary label="화면" fallback={(err, retry) => <PageCrash err={err} retry={retry} />}><Component arg={arg} /></Boundary>));
 }
@@ -41,7 +80,9 @@ function PageCrash({ err, retry }: { err: Error; retry: () => void }) {
   return <div className="page-crash" role="alert"><b>{t('shell.pageCrash')}</b><small>{err.message}</small>
     <div className="row"><button type="button" className="btn" onClick={retry}>{t('shell.retry')}</button><button type="button" className="btn ghost" onClick={() => go('home')}>{t('shell.goHome')}</button></div></div>;
 }
-on('route', page => { if (!names.has(String(page))) drop(); });
+on('route', page => { if (!names.has(String(page))) { drop(); hideKept(document.getElementById('page')); } });
+on('data:imported', () => dropKept());
+on('lang', () => dropKept());
 
 // 새 판으로 바뀐 뒤 열려 있던 창: 처음 여는 화면 · 기능의 코드 파일이 서버에서 사라져 받지 못한다 → 답을 받는 중이 아니면 새 판으로 다시 연다 (1분에 한 번까지)
 addEventListener('vite:preloadError', ev => {
@@ -69,7 +110,7 @@ await start({
   pages: async () => {
     for (const f of feats) try { void Promise.resolve(f.prefetch?.()).catch(() => { }); } catch { /* setup 에서 다시 읽는다 */ }
     for (const f of feats) try { const t0 = performance.now(); await f.setup(); const ms = performance.now() - t0; if (ms > 2) performance.measure('dl:f:' + f.name, { start: t0, duration: ms }); } catch (e) { console.error('[기능]', f.name, e); toast(t('shell.featureFail', { name: f.name }), 'err'); }
-    for (const { name, Component } of eager) registerPage(name, (root, arg) => mount(root, arg, Component));
+    for (const { name, Component } of eager) registerPage(name, (root, arg) => mount(root, arg, Component, name));
     registerPreload('studio', () => preloadStudioTab());
     const fetchPage = new Map<string, () => Promise<unknown>>();   // 미리 받기도 같은 길로: 받아 둔 화면은 열 때 기다리지 않고 바로 그린다
     for (const [file, load0] of Object.entries(lazyPages)) {
@@ -78,14 +119,14 @@ await start({
       fetchPage.set(file, load);
       registerPreload(name, () => { if (!got) return load().catch(() => { }); });
       registerPage(name, (root, arg) => {
-        if (got) return mount(root, arg, got);
-        drop(); const ticket = ++opening;
+        if (got) return mount(root, arg, got, name);
+        drop(); hideKept(root); const ticket = ++opening;
         const wait = document.createElement('p'); wait.className = 'page-wait dim'; root.append(wait);
         setTimeout(() => { if (wait.isConnected) wait.textContent = t('shell.pageLoading'); }, 300);   // 금방 뜨면 아무것도 보이지 않게
         load().then(m => {
           if (!m.page) throw new Error('no page in ' + file);
-          got = m.page.Component; if (m.page.name !== name) registerPage(m.page.name, (r, a) => mount(r, a, got!));
-          if (ticket === opening && route.page === name && root.isConnected) { root.replaceChildren(); mount(root, route.arg, got); }   // 그사이 다른 화면으로 갔으면 그리지 않는다
+          got = m.page.Component; if (m.page.name !== name) registerPage(m.page.name, (r, a) => mount(r, a, got!, m.page!.name));
+          if (ticket === opening && route.page === name && root.isConnected) { wait.remove(); for (const ch of Array.from(root.children)) { if (!(ch as HTMLElement).dataset.keepPage) ch.remove(); } mount(root, route.arg, got, name); }   // 그사이 다른 화면으로 갔으면 그리지 않는다
         }).catch(e => { console.error('[화면]', name, e); if (ticket === opening) toast(t('shell.pageLoadFail'), 'err'); });
       });
     }

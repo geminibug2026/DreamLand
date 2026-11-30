@@ -77,7 +77,7 @@ function setup() {
 
   // 객석 창: 문서에 한 번 올려 두고, 보일지는 창이 스스로 정한다
   const host = document.createElement('div'); host.id = 'cr-host'; document.body.append(host); createRoot(host).render(<SeatsHost />);
-  new MutationObserver(list => { for (const r of list) for (const n of r.addedNodes) if (n instanceof Element && (n.classList.contains('msg') || n.querySelector('article.msg'))) return queue(); }).observe(document.body, { childList: true, subtree: true });
+  new MutationObserver(list => { if (!document.getElementById('page')?.classList.contains('page-chat')) return; for (const r of list) for (const n of r.addedNodes) if (n instanceof Element && (n.classList.contains('msg') || n.querySelector('article.msg'))) return queue(); }).observe(document.body, { childList: true, subtree: true });
   on('crew:changed', queue);
 }
 export const feature: FeatureDef = { name: 'crew', setup };

@@ -140,10 +140,12 @@ export function sync() {
 export function watchStage() {
   bus.sync = sync; bus.schedule = schedule;
   // 대화 화면이 다시 그려지면(메시지 · 초상 영역 · 본문 틀) 표정을 다시 얹는다. 글자가 흘러나오는 동안의 본문 변화는 건너뛴다
+  const page = document.getElementById('page');
   const watcher = new MutationObserver(recs => {
+    if (!page?.classList.contains('page-chat')) return;
     for (const r of recs) { const t = r.target as Element, cl = t.classList; if (t.id === 'page' || t.parentElement?.id === 'page' || (cl && (cl.contains('msgs') || cl.contains('dossier') || cl.contains('chat-main')))) return sync(); }
   });
-  const page = document.getElementById('page'); if (page) watcher.observe(page, { childList: true, subtree: true });
+  if (page) watcher.observe(page, { childList: true, subtree: true });
   on('settings', p => { if (p && typeof p === 'object' && 'expressions' in p) schedule(); });
   // 초상 영역의 표정 그림을 누르면 그 그림을 크게 (카드 초상 대신)
   document.addEventListener('click', e => {

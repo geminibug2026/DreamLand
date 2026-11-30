@@ -1,6 +1,8 @@
 // 책상: 홈의 한 단. 등록된 위젯을 저장된 순서 · 크기로 늘어놓고, "꾸미기"에서 끌어 옮기고 크기를 바꾸고 서랍에 넣었다 뺀다
-import { Component, useRef, type PointerEvent as RPointerEvent, type ReactNode } from 'react';
-import { Btn, IconBtn, useEvents } from '../kit';
+import { Component, useEffect, useReducer, useRef, type PointerEvent as RPointerEvent, type ReactNode } from 'react';
+import { Btn, IconBtn } from '../kit';
+import { on as onEv } from '../lib/core';
+import { route } from '../lib/router';
 import { t } from '../i18n';
 import { DeskEmpty, Glyph } from './art';
 import { p2 } from './data';
@@ -18,7 +20,14 @@ const inside = (r: DOMRect, x: number, y: number) => x >= r.left && x <= r.right
 
 /** upto: 앞에서 몇 개만 그린다 (홈이 처음 그릴 때 나눠 붙인다 — 없으면 전부). 꾸미는 중에는 늘 전부 */
 export function Desk({ upto }: { upto?: number } = {}) {
-  const redraw = useEvents('desk:changed', 'chars', 'chats'), grid = useRef<HTMLDivElement | null>(null);
+  const [, bump] = useReducer((x: number) => x + 1, 0), dirty = useRef(false), grid = useRef<HTMLDivElement | null>(null);
+  const redraw = bump;
+  useEffect(() => {
+    const mark = () => { if (route.page === 'home') bump(); else dirty.current = true; };
+    const onRoute = (p?: unknown) => { if (p === 'home' && dirty.current) { dirty.current = false; bump(); } };
+    const offs = [onEv('desk:changed', mark), onEv('chars', mark), onEv('chats', mark), onEv('route', onRoute)];
+    return () => offs.forEach(f => f());
+  }, []);
   touchVisit();
   const c = cfg(), all = layout(), on = all.filter(p => !p.off), off = all.filter(p => p.off);
   const setEdit = (v: boolean) => { editing = v; redraw(); };

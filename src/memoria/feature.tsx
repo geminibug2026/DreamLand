@@ -234,7 +234,7 @@ export function setupMemoria() {
   document.addEventListener('input', e => { const el = e.target; if (el instanceof HTMLTextAreaElement && el.classList.contains('composer-input')) M.noteTyping?.(!!el.value.trim()); }, true);
 
   // ── 연속성 배지: 대화 화면은 메시지를 통째로 다시 그린다 — 메시지 요소가 새로 붙을 때마다 배지를 다시 단다 ──
-  new MutationObserver(list => { for (const r of list) for (const n of r.addedNodes) if (n instanceof Element && (n.classList.contains('msg') || n.querySelector('article.msg'))) return queueDecorate(); }).observe(document.body, { childList: true, subtree: true });
+  new MutationObserver(list => { if (!document.getElementById('page')?.classList.contains('page-chat')) return; for (const r of list) for (const n of r.addedNodes) if (n instanceof Element && (n.classList.contains('msg') || n.querySelector('article.msg'))) return queueDecorate(); }).observe(document.body, { childList: true, subtree: true });
 
   // ── 명령어 · 매크로 ──
   const need = (api: CmdApi) => { const c = api.current().chat; if (!c) throw new Error(t('memoria.feat.cmd.needChat')); return c; };

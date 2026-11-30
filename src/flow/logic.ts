@@ -253,6 +253,7 @@ export function wire() {
 
   const page = document.getElementById('page');
   if (page) new MutationObserver(recs => {
+    if (!page.classList.contains('page-chat')) return;
     let m = false, c = false;
     for (const r of recs) {
       const t = r.target as HTMLElement, cl = t.classList; if (!cl) continue;

@@ -33,10 +33,17 @@ export function Text({ obj, k, label, ph = '', onInput, cls = '' }: { obj: objec
   return <Fld label={label} cls={cls}><input className="inp" value={String(o[k] ?? '')} placeholder={ph} spellCheck={false} autoComplete="off" onChange={e => { o[k] = e.target.value; onInput?.(); bump(); }} /></Fld>;
 }
 export const openGroups = new Set(['image', 'format']);
-/** 접었다 펴는 묶음. 펴 둔 것은 화면을 다시 그려도 기억한다 (id 를 주면 제목 대신 그것으로 기억한다 — 제목은 언어마다 다르다) */
+/** 접었다 펴는 묶음. 펴 둔 것은 화면을 다시 그려도 기억한다. 닫혀 있는 묶음은 열릴 때까지 안쪽 폼/액자 미리보기를 그리지 않아 초기 진입을 가볍게 한다 */
 export function Group({ title, id, children }: { title: string; id?: string; children: ReactNode }) {
-  const key = id ?? title, [open] = useState(() => openGroups.has(key));
-  return <details className="sb-group" data-g={id} open={open} onToggle={e => { if (e.currentTarget.open) openGroups.add(key); else openGroups.delete(key); }}><summary>{title}</summary><div className="sb-group-body">{children}</div></details>;
+  const key = id ?? title;
+  const [open, setOpen] = useState(() => openGroups.has(key));
+  const [mounted, setMounted] = useState(open);
+  return <details className="sb-group" data-g={id} open={open} onToggle={e => {
+    const isOpen = e.currentTarget.open;
+    if (isOpen) { openGroups.add(key); if (!mounted) setMounted(true); }
+    else openGroups.delete(key);
+    setOpen(isOpen);
+  }}><summary>{title}</summary>{mounted ? <div className="sb-group-body">{children}</div> : null}</details>;
 }
 export const Empty = ({ children }: { children: ReactNode }) => <p className="sb-empty">{children}</p>;
 

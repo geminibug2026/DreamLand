@@ -1,0 +1,1 @@
+import{Ab as e,Lx as t,Nb as n}from"./boot-BlIrOnR2.js";var r=e=>e instanceof Error?e.message:String(e),i=()=>{n.page===`home`?t(`chars`,null):e()};export{i as n,r as t};

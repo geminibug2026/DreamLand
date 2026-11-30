@@ -567,30 +567,36 @@ const tabs = (): [TabId, string, string][] => [['gen', t('scenebook.studio.tab.g
 type Shown = { id: TabId; n: number; refs?: Card[]; all?: Card[]; err?: string };
 /** 기능 › 삽화 화면의 안쪽 (바깥 상자 div.sb-studio 는 부르는 쪽이 만든다) */
 export function Studio() {
-  const bump = useBump(), [tab, setTab] = useState<TabId>(studioTab), [shown, setShown] = useState<Shown | null>(null), [hv, setHv] = useState(0), [note, setNote] = useState('');
+  const bump = useBump(), [tab, setTab] = useState<TabId>(studioTab);
+  // 동기 탭(생성 · 인물 · 작업)은 첫 프레임부터 바로 그려 빈 화면 → useEffect 2단 렌더를 없앤다
+  const [shown, setShown] = useState<Shown | null>(() => studioTab === 'refs' || studioTab === 'gallery' ? null : { id: studioTab, n: 0 });
+  const [hv, setHv] = useState(0), [note, setNote] = useState('');
   const ticket = useRef(0), alive = useRef(true), head = useRef<HTMLDivElement>(null);
   const open = async (id: TabId) => {
     studioTab = id; const n = ++ticket.current, next: Shown = { id, n }; if (alive.current) setTab(id);
+    if (id !== 'refs' && id !== 'gallery') {
+      if (alive.current) { setNote(''); setShown(next); }
+      return;
+    }
     try {
-      if (id === 'refs' || id === 'gallery') {
-        // 처음 한 번(또는 새 그림이 많이 생긴 뒤)만 줄마다 읽는다. 오래 걸리면 얼마나 읽었는지 알려 준다
-        const pics = (l: Card[]) => l.filter(a => a.kind === 'illust').sort((a, b) => b.ts - a.ts);
-        let early = 0;
-        const list = await shelf((done, total, part) => {
-          if (total <= 12 || n !== ticket.current || !alive.current) return;
-          setNote(t('scenebook.studio.gal.indexing', { done, total }));
-          // 읽은 데까지 먼저 보여 준다 — 첫 화면이 찰 때까지만. 그 뒤로 계속 바꿔 끼우면 보이던 칸이 자꾸 바뀌어 작은 그림을 만들다 버리기를 되풀이한다
-          if (id === 'gallery' && done < total && early < PAGE) { const p = pics(part); early = p.length; setShown({ id, n, all: p }); }
-        });
-        if (id === 'refs') next.refs = list.filter(r => r.kind === 'illust-ref').sort((a, b) => a.ts - b.ts);
-        else next.all = pics(list);
-      }
+      // 처음 한 번(또는 새 그림이 많이 생긴 뒤)만 줄마다 읽는다. 오래 걸리면 얼마나 읽었는지 알려 준다
+      const pics = (l: Card[]) => l.filter(a => a.kind === 'illust').sort((a, b) => b.ts - a.ts);
+      let early = 0;
+      const list = await shelf((done, total, part) => {
+        if (total <= 12 || n !== ticket.current || !alive.current) return;
+        setNote(t('scenebook.studio.gal.indexing', { done, total }));
+        // 읽은 데까지 먼저 보여 준다 — 첫 화면이 찰 때까지만. 그 뒤로 계속 바꿔 끼우면 보이던 칸이 자꾸 바뀌어 작은 그림을 만들다 버리기를 되풀이한다
+        if (id === 'gallery' && done < total && early < PAGE) { const p = pics(part); early = p.length; setShown({ id, n, all: p }); }
+      });
+      if (id === 'refs') next.refs = list.filter(r => r.kind === 'illust-ref').sort((a, b) => a.ts - b.ts);
+      else next.all = pics(list);
     } catch (e) { console.error(e); next.err = errText(e); }
     if (n === ticket.current && alive.current) setNote('');
     if (n === ticket.current && alive.current) setShown(next);
   };
   useEffect(() => {
-    alive.current = true; void open(studioTab);
+    alive.current = true;
+    if (studioTab === 'refs' || studioTab === 'gallery') void open(studioTab);
     const offJobs = C.on('illust:jobs', () => { bump(); if (studioTab === 'queue') void open('queue'); });
     const offSet = C.on('settings', p => { if ((p as { illust?: unknown } | undefined)?.illust && !head.current?.contains(document.activeElement)) setHv(v => v + 1); });
     return () => { alive.current = false; offJobs(); offSet(); };

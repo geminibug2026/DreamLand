@@ -5,7 +5,7 @@ import { flushSync } from 'react-dom';
 import { Btn, Icon } from '../kit';
 import { orderHooks } from '../chat/order';
 import { bump, cur, runs, ui, useCh } from '../chat/store';
-import { onChatScroll, releaseView, running, armAuto, assetOwners, catchUp, charsOf, drawDrawer, drawMain, drawSide, fillLate, modeOf, truncation } from '../chat/actions';
+import { onChatScroll, releaseView, running, armAuto, assetOwners, catchUp, charsOf, drawDrawer, drawMain, drawMsgs, drawSide, fillLate, modeOf, pinBottom, truncation } from '../chat/actions';
 import { Side, sideRef } from '../chat/Side';
 import { Dossier, Top } from '../chat/Top';
 import { Hud } from '../chat/Hud';
@@ -22,13 +22,21 @@ import { warmThumbsFor } from '../lib/blobUrl';
 import { Memory } from '../lib/memlite';
 import { t } from '../i18n';
 
-// 다른 화면에서 대화로 올 때: 그 방의 메시지와 초상을 먼저 읽어 둔다 — 다 읽혀 있으면 대화 화면은 바뀌는 그 프레임 안에 다 그려진다 (빈 대화 칸이 한 번 보이지 않게)
+// 다른 화면에서 대화로 올 때: 메시지가 아직 메모리에 없을 때만 짧게 읽어 둔다 — 이미 캐시돼 있으면 삽화/초상 워밍은 뒤에서 돌리고 화면은 즉시 연다
 beforeGo.fn = (page, arg) => {
   if (page !== 'chat' || route.page === 'chat') return null;
   const chat = S.get('chats', (typeof arg === 'string' && arg) || S.settings.lastChat); if (!chat) return null;
   const have = runs.get(chat.id)?.msgs || S.msgsCached(chat.id);
-  if (have && chat.charIds.every(id => !S.get('chars', id) || !String(S.get('chars', id)!.avatar || '').startsWith('dlav:')) && Illust.tailIds(have).every(id => Illust.shown(id) || Illust.missing(id))) return null;
-  return Promise.all([S.msgsFast(chat.id).then(list => Illust.warm(Illust.tailIds(list))), S.holdAvatars(chat.charIds), warmThumbsFor(chat.charIds.map(id => S.get('chars', id)?.avatar))]);   // 끝쪽 삽화 · 머리 초상도 먼저 꺼내 풀어 둔다
+  const warmBg = (list: typeof have) => {
+    if (list) void Illust.warm(Illust.tailIds(list));
+    void S.holdAvatars(chat.charIds).catch(() => { });
+    void warmThumbsFor(chat.charIds.map(id => S.get('chars', id)?.avatar));
+  };
+  if (have) { warmBg(have); return null; }
+  return Promise.race([
+    S.msgsFast(chat.id).then(list => { warmBg(list); }),
+    new Promise(r => setTimeout(r, 250)),
+  ]);
 };
 
 // 오른쪽 서랍은 처음 열 때 코드를 받는다 (켤 때 싣지 않게). 한 번 열면 그 뒤로는 늘 그려 둔다 (닫혀도 안의 상태가 남게)
@@ -53,38 +61,66 @@ function Main() {
 }
 
 function ChatPage({ arg }: { arg?: unknown }) {
-  useState(() => { cur.sideOpen = false; orderHooks(); });   // 방을 열 때마다 목록은 닫힌 채로 시작한다 · 다른 기능이 꽂은 칸의 차례를 맞춘다
+  // 메시지가 이미 메모리에 있으면 첫 프레임부터 바로 'ready' 로 그린다 (빈 화면 → useEffect → flushSync 3단 렌더 제거)
+  const [init] = useState(() => {
+    cur.sideOpen = false; orderHooks();
+    const id = (typeof arg === 'string' && arg) || S.settings.lastChat;
+    const chat = S.get('chats', id) || [...S.chats].sort((a, b) => b.updatedAt - a.updatedAt)[0] || null;
+    if (!chat) return { chat: null, list: null as ReturnType<typeof S.msgsCached> | null, sync: true };
+    const cached = runs.get(chat.id)?.msgs ?? S.msgsCached(chat.id) ?? null;
+    if (cached) {
+      cur.chat = chat; cur.msgs = cached; cur.shown = truncation(); cur.lastPrompt = null; cur.openedAt = Date.now(); cur.chimeRun = 0;
+      const total = cached.length, from = Math.max(0, total - cur.shown), FIRST = 12;
+      let first = 0; for (let i = total - 1, n = 0; i >= from && first < FIRST; i--) { first++; n += (cached[i].swipes[cached[i].sw]?.text || '').length; if (first >= 3 && n > 1500) break; }
+      cur.epoch++; cur.from = from; cur.cut = 0; cur.head = total - from > FIRST + 8 ? total - first : from;
+      cur.revs.clear(); cur.fresh.clear();
+      return { chat, list: cached, sync: true };
+    }
+    return { chat, list: null, sync: false };
+  });
   useCh('layout');
-  const [st, setSt] = useState<'wait' | 'none' | 'ready'>('wait');
-  const layout = useRef<HTMLElement>(null);
+  const [st, setSt] = useState<'wait' | 'none' | 'ready'>(() => !init.chat ? 'none' : init.sync ? 'ready' : 'wait');
+  const layout = useRef<HTMLElement>(null), didBottom = useRef(false);
   // 화면 틀의 class 를 React 가 다시 적으면 초상 색 표시가 지워지므로 그릴 때마다 다시 물들인다
-  useLayoutEffect(() => { ui.layout = layout.current; if (st === 'ready' && cur.chat && layout.current) tint(layout.current, charsOf(cur.chat)[0] ?? null); });
+  useLayoutEffect(() => {
+    ui.layout = layout.current;
+    if (st === 'ready' && cur.chat && layout.current) tint(layout.current, charsOf(cur.chat)[0] ?? null);
+    if (st === 'ready' && !didBottom.current && ui.scroll) { didBottom.current = true; ui.scroll.scrollTop = ui.scroll.scrollHeight; }
+  });
   useEffect(() => {
     let live = true;
     void (async () => {
-      await Promise.resolve();
-      const id = (typeof arg === 'string' && arg) || S.settings.lastChat;
-      const chat = S.get('chats', id) || [...S.chats].sort((a, b) => b.updatedAt - a.updatedAt)[0];
-      if (!live) return;
-      if (!chat) { setSt('none'); return; }
-      // 등장인물의 초상은 통째로 올려 둔다 (상태창 · 확장처럼 그림 글자를 바로 쓰는 곳이 있다). 메시지와 나란히 읽는다
-      const [list] = await Promise.all([runs.get(chat.id)?.msgs ?? S.msgsFast(chat.id),   // 이 방이 답을 받는 중이면 받는 목록 그대로
-         S.holdAvatars(chat.charIds).catch(e => console.warn(e))]);
-      if (!live) return;   // 읽는 사이 다른 화면으로 넘어갔다
-      cur.chat = chat; cur.msgs = list; cur.shown = truncation(); cur.lastPrompt = null; cur.openedAt = Date.now(); cur.chimeRun = 0;
-      cur.head = list.length; cur.from = 0; cur.revs.clear(); cur.fresh.clear();
+      const chat = init.chat;
+      if (!chat) return;
+      let list = init.list;
+      if (!list) {
+        const [got] = await Promise.all([runs.get(chat.id)?.msgs ?? S.msgsFast(chat.id),
+          S.holdAvatars(chat.charIds).catch(e => console.warn(e))]);
+        if (!live) return;
+        list = got;
+        cur.chat = chat; cur.msgs = list; cur.shown = truncation(); cur.lastPrompt = null; cur.openedAt = Date.now(); cur.chimeRun = 0;
+        cur.head = list.length; cur.from = 0; cur.revs.clear(); cur.fresh.clear();
+      } else {
+        // 캐시 적중: 초상은 뒤에서 올리고(이미 썸네일이 보임), 다 올라오면 머리만 조용히 갱신
+        void S.holdAvatars(chat.charIds).then(() => { if (live && cur.chat === chat) bump('top', 'dossier'); }).catch(e => console.warn(e));
+      }
       bump('busy');   // 입력창의 보내기/멈추기를 이 방 기준으로
       if (!S.get('personas', chat.personaId)) {   // 정해 둔 페르소나가 없으면 이 방에서 마지막으로 쓴 이름, 그것도 없으면 지금 기본 페르소나로
         const last = [...list].reverse().find(m => m.role === 'user' && m.name), p = (last && S.personas.find(x => x.name === last.name)) || S.persona(chat);
         if (p) { chat.personaId = p.id; chat.personaAuto = true; S.save('chats', chat, true).catch(e => console.warn(e)); }
       }
-      route.arg = chat.id; S.set({ lastChat: chat.id });
-      // 에셋 · 기억 · 삽화를 기다리지 않고 먼저 그린다. 처음 여는 방이라 아직 읽지 못한 것은 읽는 대로 채워 넣는다
-      // 삽화는 방 전체를 읽지 않는다: 그림 칸이 저마다 제 그림만 읽어 온다 (lib/illust 의 url)
+      route.arg = chat.id;
+      if (S.settings.lastChat !== chat.id) { S.settings.lastChat = chat.id; S.saveSettings(); }
       const owners = assetOwners(), had = { assets: Assets.ready(owners), mem: !!Memory.get(chat.id), illust: true };
       const loading = Promise.all([Assets.load(owners), Memory.load(chat.id)]).catch(e => console.warn(e));
-      flushSync(() => setSt('ready'));
-      drawMain({ lazy: true }); drawSide(); if (cur.drawer) drawDrawer();
+      if (!init.sync) {
+        flushSync(() => setSt('ready'));
+        drawMain({ lazy: true });
+      } else {
+        if (cur.head > cur.from) requestAnimationFrame(() => { if (live && cur.chat === chat) drawMsgs({ lazy: true, keep: true }); });
+        pinBottom();
+      }
+      drawSide(); if (cur.drawer) drawDrawer();
       await loading;
       if (!live || cur.chat !== chat) return;
       if (!had.assets || !had.mem || !had.illust) fillLate(had, owners);

@@ -50,20 +50,25 @@ export function compileUiCss(rules: UiRule[]): string {
     .join('\n\n');
 }
 
+let lastCss: string | null = null;
 export function applyUiStyles() {
   if (typeof document === 'undefined') return;
   const st = getUiStyleStore();
   let tag = document.getElementById(STYLE_ID) as HTMLStyleElement | null;
   if (st.enabled === false || !st.rules.length) {
+    lastCss = null;
     tag?.remove();
     return;
   }
+  const css = compileUiCss(st.rules);
+  if (tag && lastCss === css) return;
   if (!tag) {
     tag = document.createElement('style');
     tag.id = STYLE_ID;
     document.head.append(tag);
   }
-  tag.textContent = compileUiCss(st.rules);
+  lastCss = css;
+  tag.textContent = css;
 }
 
 let wired = false;
@@ -71,5 +76,5 @@ export function initUiStyles() {
   applyUiStyles();
   if (wired) return;
   wired = true;
-  on('settings', applyUiStyles);
+  on('settings', p => { if (!p || typeof p !== 'object' || 'uiStyle' in p || Object.keys(p).length === 0) applyUiStyles(); });
 }
