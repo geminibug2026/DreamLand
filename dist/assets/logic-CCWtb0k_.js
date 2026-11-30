@@ -1,0 +1,1 @@
+export{xt as cfg,Ot as translate}from"./boot-WyBkgezr.js";

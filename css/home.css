@@ -110,7 +110,7 @@
   .hm-lb { margin-top: 0; padding-top: 0; } .hm-name { font-size: 36px; margin-top: 4px; } .hm-tg { justify-content: center; }
   /* 글자가 길면(영어 등) 버튼 밖으로 삐져나오지 않고 다음 줄로 넘어간다 */
   .hm-acts { width: 100%; margin-top: 22px; } .hm .hm-acts .btn { flex: 1 1 auto; justify-content: center; padding: 0 12px; } .hm .hm-acts .btn.hm-p { flex: 1.5 1 auto; }
-  .hm-sh { margin: 36px 0 16px; gap: 8px; } .hm .btn.hm-wide { display: none; } .hm-sh h2 i { display: none; } .hm .hm-sh .btn.hm-fill { padding: 0 12px; }
+  .hm-sh { margin: 36px 0 16px; gap: 8px; flex-wrap: wrap; row-gap: 2px; }   /* 영어처럼 말이 길면 정렬 탭이 다음 줄로 (화면 밖으로 밀지 않게) */ .hm .btn.hm-wide { display: none; } .hm-sh h2 i { display: none; } .hm .hm-sh .btn.hm-fill { padding: 0 12px; }
   .hm .hm-acts .btn { font-size: 14px; gap: 6px; white-space: nowrap; } .hm .hm-acts .btn.hm-o .ic, .hm .hm-acts .btn.hm-g .ic { display: none; }
   .hm-tl { gap: 12px; margin-right: -16px; padding-right: 16px; } .hm .hm-th { flex: 0 0 288px; padding: 14px; }
   .hm-bar { gap: 10px; } .hm-find { flex: 0 0 100%; height: 44px; } .hm-seg { flex: 1; height: 42px; } .hm .hm-seg button { flex: 1; padding: 0; text-align: center; } .hm .hm-bar .btn.hm-line { height: 42px; padding: 0 12px; } .hm .hm-bar .btn.hm-line span { display: none; }

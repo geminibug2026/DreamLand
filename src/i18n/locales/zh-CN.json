@@ -12467,12 +12467,12 @@
   "uiEditor.ruleCount": "{n} 条规则",
   "uiEditor.presetApplied": "已应用 UI 预设“{name}”",
   "uiEditor.presetsEmpty": "暂无已保存的 UI 预设",
-  "cardExtras.secTitle": "高级角色卡扩展（公开印象 · 备选设定 · 开场问卷）",
-  "cardExtras.pfTitle": "公开印象（Public Face）",
-  "cardExtras.pfHint": "他人在不熟悉时看到的表面印象，可用于群聊或初遇（{{public_face}}）。",
+  "cardExtras.secTitle": "高级角色卡扩展",
+  "cardExtras.pfTitle": "公开印象",
+  "cardExtras.pfHint": "在群聊中，其他角色看到的是这段文字而不是这个角色的描述：不了解内情的人看到的外表与第一印象。留空则使用描述。",
   "cardExtras.pfPersonaHint": "填写角色初见 {{user}} 时仅凭外表能得知的信息。",
   "cardExtras.pfPh": "例：利落的黑色大衣，神情沉稳，指尖有细微薄茧…",
-  "cardExtras.altTitle": "备选设定（Field Alts）",
+  "cardExtras.altTitle": "备选设定",
   "cardExtras.altHint": "保存同一角色的不同时期、装扮或 AU 设定，对话中一键切换。",
   "cardExtras.altAdd": "添加备选设定",
   "cardExtras.altDefaultName": "备选设定 {n}",
@@ -12486,7 +12486,7 @@
   "cardExtras.noAlts": "该角色尚未添加备选设定",
   "cardExtras.altSwitched": "已切换角色备选设定",
   "cardExtras.qTitle": "新对话开场问卷",
-  "cardExtras.qHint": "开启新对话时向用户提问（如关系、季节），回答将自动替换 {{q.key}} 宏。",
+  "cardExtras.qHint": "开启新对话时要询问的设定（称呼、关系、季节等）。回答会保存在该对话的变量中。",
   "cardExtras.qAdd": "添加问题",
   "cardExtras.qKeyPh": "键名（例：relation）",
   "cardExtras.qLabelPh": "问题内容",
@@ -12584,5 +12584,6 @@
   "scenebook.studio.preset.overwriteOk": "覆盖",
   "scenebook.studio.preset.overwritten": "已用当前设置替换“{name}”预设",
   "scenebook.preset.line.style": "主提示词",
-  "scenebook.preset.line.quality": "质量标签"
+  "scenebook.preset.line.quality": "质量标签",
+  "cardExtras.qUse": "在角色卡或预设中用 {m} 取用"
 }

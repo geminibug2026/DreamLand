@@ -20,7 +20,9 @@ export const page = { name: 'studio', Component: Studio };
 /** 기능 화면을 열기 직전: 지금 열릴 탭의 코드를 미리 받는다 */
 export function preloadStudioTab(name = tab): Promise<unknown> | void {
   const ext = libHooks.X.studio.find(x => x.title === name);
-  if (ext?.preload) return ext.preload();
+  if (ext) return ext.preload?.();
+  // 기본 탭도 (도구 · 기능 모듈이 아직 없을 때의 번역 · 삽화 · 에셋) — 처음 누를 때 코드를 받느라 빈 칸으로 기다리지 않게
+  return name === '도구' ? PlaygroundHub.preload() : ['번역', '삽화', '에셋'].includes(name) ? FallbackStudioTab.preload() : undefined;
 }
 
 /** 탭 제목은 식별자(한국어, 확장이 같은 제목으로 기본 탭을 대신함). 화면에는 아는 제목이면 번역해서 */
@@ -81,7 +83,7 @@ function Studio() {
     // 탭 코드만 한가할 때 받아 둔다 (네트워크 · 해석만). 숨은 탭을 미리 그려 두지는 않는다 — 탭은 누를 때 그린다
     let alive = true;
     void Promise.resolve(preloadStudioTab(tab)).catch(() => { });
-    idle(() => { if (alive) for (const x of libHooks.X.studio) void x.preload?.(); });
+    idle(() => { if (!alive) return; for (const x of libHooks.X.studio) void x.preload?.(); void PlaygroundHub.preload(); });   // 기본 탭(도구)도
     return () => { alive = false; off(); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);

@@ -36,7 +36,7 @@ small.hint.bad { color: var(--bad-ink); }
 
 /* 키 보호 표시 */
 .key-state { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 8px 12px; border: 1px solid var(--ink); background: var(--surface); font-size: .9em; } .key-state .ic { flex: none; } .key-state b { font: 700 .86em var(--display); letter-spacing: .06em; }
-.key-state code { font-family: ui-monospace, Consolas, monospace; font-size: .9em; color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 1; } .key-where { font: 600 .68em var(--display); letter-spacing: .1em; padding: 2px 7px 1px; background: var(--ink); color: var(--bg); white-space: nowrap; }
+.key-state code { font-family: ui-monospace, Consolas, monospace; font-size: .9em; color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 1; } .key-where { font: 600 .68em var(--display); letter-spacing: .1em; padding: 2px 7px 1px; background: var(--ink); color: var(--bg); white-space: nowrap; max-width: 100%; } .key-where:not(:empty) { white-space: normal; overflow-wrap: anywhere; }   /* 꼬리표는 한 줄, 긴 안내 문장(영어 등)은 줄을 바꿔 화면 밖으로 밀지 않게 */
 .key-state .btn { margin-left: auto; padding: 4px 10px; } .key-state.wide { margin-bottom: 8px; } .key-field { gap: 6px; }
 
 /* 저장 상태 표시 */

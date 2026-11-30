@@ -1,0 +1,1 @@
+import{Fx as e,Ob as t,jb as n}from"./boot-WyBkgezr.js";var r=e=>e instanceof Error?e.message:String(e),i=()=>{n.page===`home`?e(`chars`,null):t()};export{i as n,r as t};

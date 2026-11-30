@@ -52,7 +52,7 @@ export function askCardQuestions(charName: string, questions: CardQuestion[], ch
       return <div className="col" style={{ gap: 12 }}>
         <p className="hint">{t('cardExtras.qModalHint', { name: charName })}</p>
         {questions.map(q => <label key={q.key} className="field">
-          <span className="field-label">{q.label || q.key} <code style={{ fontSize: '.8em' }}>{`{{${q.key}}}`}</code></span>
+          <span className="field-label">{q.label || q.key}</span>
           {q.options?.length ? <select className="inp" value={vals[q.key] || ''} onChange={e => setVals(v => ({ ...v, [q.key]: e.target.value }))}>
             {q.options.map(opt => <option key={opt} value={opt}>{opt}</option>)}
           </select> : <input className="inp" value={vals[q.key] || ''} placeholder={q.placeholder || ''} onChange={e => setVals(v => ({ ...v, [q.key]: e.target.value }))} />}
@@ -93,10 +93,8 @@ export function CardExtrasSection({ c, save }: { c: CharWithExtras; save: () => 
     </div>
 
     <div className="ce-sec">
-      <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
-        <div><h4 className="form-sec">{t('cardExtras.altTitle')}</h4><p className="hint">{t('cardExtras.altHint')}</p></div>
-        <Btn label={t('cardExtras.altAdd')} ic="plus" cls="ghost" onClick={addAlt} />
-      </div>
+      <h4 className="form-sec">{t('cardExtras.altTitle')}</h4>
+      <p className="hint">{t('cardExtras.altHint')}</p>
       {alts.map((a, i) => <details key={a.id} className="ce-card" open={i === alts.length - 1}>
         <summary>
           <b>{a.name || `#${i + 1}`}</b>
@@ -109,13 +107,12 @@ export function CardExtrasSection({ c, save }: { c: CharWithExtras; save: () => 
           <textarea className="inp" rows={2} defaultValue={a.scenario || ''} placeholder={t('cardExtras.altScenPh')} onChange={e => { a.scenario = e.target.value; save(); }} />
         </div>
       </details>)}
+      <div className="ce-add"><Btn label={t('cardExtras.altAdd')} ic="plus" cls="ghost" onClick={addAlt} /></div>
     </div>
 
     <div className="ce-sec">
-      <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
-        <div><h4 className="form-sec">{t('cardExtras.qTitle')}</h4><p className="hint">{t('cardExtras.qHint')}</p></div>
-        <Btn label={t('cardExtras.qAdd')} ic="plus" cls="ghost" onClick={addQ} />
-      </div>
+      <h4 className="form-sec">{t('cardExtras.qTitle')}</h4>
+      <p className="hint">{t('cardExtras.qHint')}</p>
       {qs.map((q, i) => <div key={i} className="ce-qrow">
         <div className="row wrap" style={{ gap: 6 }}>
           <input className="inp" style={{ flex: '1 1 110px' }} defaultValue={q.key} placeholder={t('cardExtras.qKeyPh')} onChange={e => { q.key = e.target.value.replace(/[^\w가-힣-]/g, ''); save(); }} />
@@ -123,7 +120,9 @@ export function CardExtrasSection({ c, save }: { c: CharWithExtras; save: () => 
           <IconBtn ic="trash" cls="tiny" title={t('common.delete')} onClick={() => { qs.splice(i, 1); save(); redraw(); }} />
         </div>
         <input className="inp" defaultValue={(q.options || []).join(', ')} placeholder={t('cardExtras.qOptsPh')} onChange={e => { q.options = e.target.value.split(',').map(s => s.trim()).filter(Boolean); save(); }} />
+        {q.key ? <small className="hint">{t('cardExtras.qUse', { m: `{{getvar::${q.key}}}` })}</small> : null}
       </div>)}
+      <div className="ce-add"><Btn label={t('cardExtras.qAdd')} ic="plus" cls="ghost" onClick={addQ} /></div>
     </div>
   </div>;
 }
