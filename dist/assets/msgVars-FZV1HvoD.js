@@ -1,1 +1,0 @@
-export{kg as displaySwipesVars,Ag as displayVarsOf,jg as migrateVars,Mg as setVarsOf,Ng as swipesVars,Pg as varsOf}from"./boot-dUFkyP9N.js";

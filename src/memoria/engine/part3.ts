@@ -86,6 +86,17 @@ export type LatestStatus = { msgId: string; mesId: number } & StatusBar;
 export interface MemoryLineOpts { ages?: Map<number, number> | null; T?: number; banned?: string[] | null; notes?: Map<string, string> | null; /** 기억 id → 지금 장면에 있지만 이 비밀을 모르는 사람들 */ unaware?: Map<string, string[]> | null; /** 기억 id → 지금 장면에 있지만 그 일이 있을 때 자리에 없던 사람들 */ absent?: Map<string, string[]> | null }
 /** 인물 한 줄 — brief: 장면 밖 인물 · sceneNow: 지금 장면에 있다 */
 export type CastLine = CastCard & { brief?: boolean; sceneNow?: boolean };
+/**
+ * 겉모습 칸에서 "어떤 때만 그런 것"을 걷어 낸다 — "집에서는 안경을 쓴다", "가끔 머리를 묶는다" 같은 버릇은 늘 그런 생김새가 아니다.
+ * 이런 것이 인물 줄에 답마다 실리면, 모델이 그 소품을 지문마다 되풀이한다. 다 걷히면 빈 글을 돌려준다.
+ */
+const SOMETIMES_LOOK_RX = /집에서|집에선|집\s*안에서|집에\s*있을\s*때|밖에서는?|외출할?\s*때|잘\s*때|잠잘\s*때|일할\s*때|할\s*때(?:만|는|면)|때만|가끔|때때로|종종|이따금|\bat home\b|\bsometimes\b|\boccasionally\b|\bonly when\b|\bwhen (?:at|out|home|working|reading|sleeping)\b|家では|外では|時々|ときどき|たまに|在家|有时|偶尔/i;
+export function steadyLooks(text: unknown): string {
+  const parts = String(text ?? '').split(/(?<=[,;，、·])|(?<=[.。])\s+|\s+\/\s+/).map(x => x.trim()).filter(Boolean);
+  return parts.filter(p => !SOMETIMES_LOOK_RX.test(p)).join(' ').replace(/[,;，、·]\s*$/, '').trim();
+}
+/** 인물 줄 · 장면 겉모습 줄에 실을 겉모습: 손으로 적거나 고정한 카드는 그대로, 사서가 적은 것은 늘 그런 것만 */
+export const looksOf = (c: CastCard): string => c.appearance ? (c.locked || c.manual ? c.appearance : steadyLooks(c.appearance)) : '';
 
 /** 옛 본문이 쓰지 않는 매개변수 · 변수 — 이름을 바꿀 수 없어 typeof 로 한 번 가리킨다 (결과는 R 그대로) */
 type Keep<T, R> = [T] extends [never] ? R : R;
@@ -1623,7 +1634,7 @@ export const part3: Part3 & ThisType<MemoryApi> = {
       return `- ${c.name}${akaBrief}${head ? ` (${head})` : ''}${gist ? ` — ${gist}` : ''}`;
     }
     const bits = [];
-    if (c.appearance) bits.push(c.appearance);   // 장면에 누가 있는지는 모델이 가린다 — 외형도 늘 싣는다
+    const looks = looksOf(c); if (looks) bits.push(looks);   // 장면에 누가 있는지는 모델이 가린다 — 외형도 늘 싣는다 (어떤 때만 그런 차림 · 버릇은 뺀다)
     // 바탕은 변하지 않는 기준, 달라진 점은 그 위에 천천히 얹히는 것 — 둘을 따로 적어야 모델이 장면 하나의 기분을 성격으로 굳히지 않는다
     // 바탕은 이야기를 시작할 때의 기질이다. 이야기가 그 사람을 바꿔 놓았으면(달라진 점) 그쪽이 지금이다 —
     // 바탕을 "바뀌지 않는다"고만 적으면, 이야기가 뒤집은 처음의 태도(혐오 · 확신)를 모델이 지금 것으로 읽고 그 시절로 되돌아간다

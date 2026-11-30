@@ -3,6 +3,7 @@ import { S, now, emit, msgText } from '../../lib/core';
 import { tokens } from '../../lib/engine';
 import type { MemoryApi } from './api';
 import type { DossierExcerpt, HistoryMsg, LatestStatus, RecallOpts, RecallTrace, SceneSnapshot } from './part3';
+import { looksOf } from './part3';
 import type { Bond, CanonRow, CastCard, ChatM, Item, Mem, MemItem, Milestone, Msg, Plan, Pledge, StatusRow, Summary } from '../types';
 import { G, NARRATOR, VOLATILE, MEMORY_DEFAULTS, list, low, getStringHash, canonSlot, ekey, cleanStr, cleanMultiline, visibleProse, overlap, ago, packetSections, normLockKind, overrides, audits, lasts, freezes, preps, recallRuns, repliesOf, PACKET_HEADER, PACKET_FOOTER, NOW_HEADER, NOW_FOOTER, STABLE_OPT_KEYS } from './base';
 import * as MP from '../prompts';
@@ -556,7 +557,7 @@ export const part4: Part4 & ThisType<MemoryApi> = {
       // 시간이 흐른 이야기: 옛 메시지의 "사흘 전" 같은 말은 그때 기준이다 — 지금 기준으로 다시 세게 한다
       if ((P.storyTotalDays || 0) >= 1) lines.push('(Time has moved on: the "~N ago in-story" marks in this archive are counted back from NOW. Phrases like "yesterday" or "three days ago" in older chat messages were true when written — when you mention those events, say how long ago they are now, and let people, outfits and situations reflect the time that has passed.)');
     }
-    if (stableMode) { const looks = chars.filter(c => c.sceneNow && c.appearance && !c.provisional); if (looks.length) lines.push(`(Looks of those in the scene — ${looks.map(c => `${c.name}: ${c.appearance}`).join(' | ')})`); }   // 안정 구간에서 뺀 "지금 장면에 있는 인물의 외형"
+    if (stableMode) { const looks = chars.filter(c => c.sceneNow && c.appearance && !c.provisional).map(c => ({ name: c.name, text: looksOf(c) })).filter(x => x.text); if (looks.length) lines.push(`(Looks of those in the scene — ${looks.map(c => `${c.name}: ${c.text}`).join(' | ')})`); }   // 안정 구간에서 뺀 "지금 장면에 있는 인물의 외형"
     if (P.returning?.length && stateLimit > 0) {
       // 오랜만에 돌아온 사람 — 첫 만남이 아니고, 부르는 말은 적힌 그대로이며, 그때의 일은 서약에 남아 있지 않으면 끝난 일이다
       lines.push('## Back After a Long Absence (named or called again in the latest messages after a long gap; the visible chat says whether they are here in person or only talked about. NOT a first meeting — the people listed with them know them and stand with them as written here. Address them only in the forms written here: a form of address from an earlier phase of the story is no longer current. Whatever was going on around them back then is over unless Pledges still lists it — do not bring an old matter back up unless the user does)');
