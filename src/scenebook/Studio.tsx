@@ -4,6 +4,7 @@ import { Icon } from '../kit';
 import { Form, type FieldDef, choiceBox, confirmBox, menu, promptBox, toast } from '../ui';
 import { Area, Btn, Chk, Empty, Fld, Group, IBtn, Sel, Seg, Text, openGroups, openModal, useBump } from './parts';
 import { CUT_LAYOUTS, PAGE_FORMATS, PANEL_COUNTS, SCENE_COUNTS, pagesAllowed } from './comic';
+import { BUBBLE_FONTS } from './lettering';
 import { FormatGlyph } from './glyph';
 import { Frames, frameChoices, frameLayout, validFrame } from './frames';
 import { FrameArt } from './frameArt';
@@ -30,10 +31,10 @@ import { fmtDate, locale, t, tn } from '../i18n';
 
 type TabId = 'gen' | 'cast' | 'refs' | 'gallery' | 'queue';
 let studioTab: TabId = 'gen', castScope: string | null = null;
-const GEN_EXTRA = ['naiKey', 'maxScenes', 'every', 'contextMessages', 'analysisMode', 'placement', 'displayWidth', 'compact', 'captions', 'autoSize', 'look', 'leanPrompt', 'frame', 'frameWide', 'frameInk', 'analysisTokens', 'pageFormat', 'panelCount', 'speechBubbles', 'cutLayout', 'imageTools'];
+const GEN_EXTRA = ['naiKey', 'maxScenes', 'every', 'contextMessages', 'analysisMode', 'placement', 'displayWidth', 'compact', 'captions', 'autoSize', 'look', 'leanPrompt', 'frame', 'frameWide', 'frameInk', 'analysisTokens', 'pageFormat', 'panelCount', 'speechBubbles', 'bubbleLettering', 'bubbleFont', 'bubbleFontName', 'cutLayout', 'imageTools'];
 const TIERS = ['Paper', 'Tablet', 'Scroll', 'Opus'];
 const tierName = (t?: number | null) => t != null ? (TIERS[t] || t) : null;
-const queueText = () => { const I = Illust, w = I.queue().filter(x => x.state === 'waiting').length; return I.queueRunning() && I.queue().some(x => x.state === 'running') ? t('scenebook.studio.q.drawing') + (w ? t('scenebook.studio.q.waitSuffix', { n: w }) : '') : I.queuePaused() ? t('scenebook.studio.q.paused') + (w ? t('scenebook.studio.q.waitSuffix', { n: w }) : '') : w ? t('scenebook.studio.q.wait', { n: w }) : ''; };
+const queueText = () => { const I = Illust, w = I.queue().filter(x => x.state === 'waiting').length, r = I.queue().find(x => x.state === 'running'); return I.queueRunning() && r ? t(r.phase === 'lettering' ? 'scenebook.bubble.writing' : 'scenebook.studio.q.drawing') + (w ? t('scenebook.studio.q.waitSuffix', { n: w }) : '') : I.queuePaused() ? t('scenebook.studio.q.paused') + (w ? t('scenebook.studio.q.waitSuffix', { n: w }) : '') : w ? t('scenebook.studio.q.wait', { n: w }) : ''; };
 const statusText = () => queueText() || flow.note || t('scenebook.studio.autoSaveNote');
 const active = (x: Job) => x.state === 'waiting' || x.state === 'running';
 
@@ -130,6 +131,18 @@ function GenPage({ reopen }: { reopen: () => void }) {
     {cuts ? <><div className="sb-shape"><span className="field-label">{t('scenebook.page.layout')}</span><Seg label={t('scenebook.page.layout')} choices={CUT_LAYOUTS.map(id => [id, t('scenebook.page.layout.' + id)])} value={d.cutLayout === 'stack' ? 'stack' : 'story'} onChange={v => { d.cutLayout = v; save(); }} /></div>
       <small className="hint">{t('scenebook.page.layoutHint.' + (d.cutLayout === 'stack' ? 'stack' : 'story'))}</small></> : null}
     {page || cuts ? <><Chk label={t('scenebook.page.bubbles')} checked={!!d.speechBubbles} onChange={v => { d.speechBubbles = v; save(); }} /><small className="hint">{t('scenebook.page.bubblesHint')}</small></> : null}
+    {(page || cuts) && d.speechBubbles ? <>
+      <Chk label={t('scenebook.bubble.enable')} checked={d.bubbleLettering !== false} onChange={v => { d.bubbleLettering = v; save(); }} />
+      <small className="hint">{t('scenebook.bubble.enableHint')}</small>
+      {d.bubbleLettering !== false ? <>
+        <Fld label={t('scenebook.bubble.font')} hint={t('scenebook.bubble.fontHint')}>
+          <Sel opts={BUBBLE_FONTS.map(([id, key]): [string, string] => [id, t(key)])} value={BUBBLE_FONTS.some(([id]) => id === d.bubbleFont) ? String(d.bubbleFont) : 'plex'} onChange={v => { d.bubbleFont = v; save(); }} />
+        </Fld>
+        {d.bubbleFont === 'custom' ? <Fld label={t('scenebook.bubble.fontName')} hint={t('scenebook.bubble.fontNameHint')}>
+          <input className="inp" maxLength={100} placeholder={t('scenebook.bubble.fontNamePh')} defaultValue={d.bubbleFontName || ''} onChange={e => { d.bubbleFontName = e.target.value.slice(0, 100); save(); }} />
+        </Fld> : null}
+      </> : null}
+    </> : null}
   </>;
   const customFrames = Frames.list(), presetName = useRef<HTMLInputElement>(null);
   const addFrame = guard(async () => { const [file] = await C.pickFiles({ accept: 'image/png,image/webp' }); if (!file) return; const rec = await Frames.add(file); Illust.saveCfg({ frame: `image:${rec.id}` }); toast(t('scenebook.studio.frame.added'), 'ok'); reopen(); });
@@ -400,27 +413,29 @@ const removeHow = (n: number, size: string) => choiceBox(n === 1 ? t('scenebook.
   <div className="col sb-remove-how"><p><b>{t('scenebook.studio.gal.hideOnly')}</b> — {t('scenebook.studio.gal.hideOnlyNote')}</p><p><b>{t('scenebook.studio.gal.purge')}</b> — {t('scenebook.studio.gal.purgeNote')}</p></div>,
   [{ key: 'hide', label: t('scenebook.studio.gal.hideOnly') }, { key: 'purge', label: t('scenebook.studio.gal.purge'), cls: 'danger' }]) as Promise<'hide' | 'purge' | null>;
 async function purgeAsset(rec: Asset) {
-  const S = C.S, I = Illust;
+  const S = C.S, I = Illust, extra: string[] = [];
   await I.remove(rec.id);
   const chatId = String(rec.owner || '').replace(/^chat:/, ''), live = cur().chat?.id === chatId, chat = S.get('chats', chatId), list: Msg[] = live ? (cur().msgs || []) : chat ? await S.msgs(chatId) : []; let hit = false;
   for (const m of list) for (const sw of m.swipes || []) {
     if (!sw.illust?.some(it => it.id === rec.id || it.versions?.some(v => v.id === rec.id))) continue; hit = true;
-    sw.illust = sw.illust.filter(it => { I.slot(it); it.versions = it.versions.filter(v => v.id !== rec.id); if (!it.versions.length) return false; I.select(it, Math.min(it.sel, it.versions.length - 1)); return true; });
+    sw.illust = sw.illust.filter(it => { I.slot(it); for (const v of it.versions) if (v.id === rec.id && v.lettered) extra.push(v.lettered); it.versions = it.versions.filter(v => v.id !== rec.id); if (!it.versions.length) return false; I.select(it, Math.min(it.sel, it.versions.length - 1)); return true; });
   }
   if (hit) { if (live) { await chatApi.save(); chatApi.redraw(); } else if (chat) await S.saveMsgs(chat, list); }
+  for (const lid of extra) await I.remove(lid).catch(() => { });
 }
 /** 여러 장을 한꺼번에 지운다: 대화마다 메시지를 한 번 읽고 한 번 저장한다 (먼저 대화에서 빼고, 그다음 그림을 지운다 — 중간에 멈춰도 대화에 빈 칸이 남지 않게) */
 async function purgeMany(cards: { id: string; owner: string }[]) {
   const S = C.S, I = Illust, byChat = new Map<string, Set<string>>();
   for (const c of cards) { const k = String(c.owner || '').replace(/^chat:/, ''); if (!byChat.has(k)) byChat.set(k, new Set()); byChat.get(k)!.add(c.id); }
   for (const [chatId, ids] of byChat) {
-    const live = cur().chat?.id === chatId, chat = S.get('chats', chatId), list: Msg[] = live ? (cur().msgs || []) : chat ? await S.msgs(chatId) : []; let hit = false;
+    const live = cur().chat?.id === chatId, chat = S.get('chats', chatId), list: Msg[] = live ? (cur().msgs || []) : chat ? await S.msgs(chatId) : [], extra: string[] = []; let hit = false;
     for (const m of list) for (const sw of m.swipes || []) {
       if (!sw.illust?.some(it => ids.has(it.id) || it.versions?.some(v => ids.has(v.id)))) continue; hit = true;
-      sw.illust = sw.illust.filter(it => { I.slot(it); it.versions = it.versions.filter(v => !ids.has(v.id)); if (!it.versions.length) return false; I.select(it, Math.min(it.sel, it.versions.length - 1)); return true; });
+      sw.illust = sw.illust.filter(it => { I.slot(it); for (const v of it.versions) if (ids.has(v.id) && v.lettered) extra.push(v.lettered); it.versions = it.versions.filter(v => !ids.has(v.id)); if (!it.versions.length) return false; I.select(it, Math.min(it.sel, it.versions.length - 1)); return true; });
     }
     if (hit) { if (live) { await chatApi.save(); chatApi.redraw(); } else if (chat) await S.saveMsgs(chat, list); }
     for (const id of ids) await I.remove(id);
+    for (const lid of extra) await I.remove(lid).catch(() => { });
   }
 }
 const jobOff = (): Record<string, string> => ({ failed: t('scenebook.studio.job.failed'), uncertain: t('scenebook.studio.job.uncertain'), running: t('scenebook.job.running'), waiting: t('scenebook.studio.job.waiting') });

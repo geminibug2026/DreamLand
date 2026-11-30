@@ -1,6 +1,6 @@
 // 삽화(씬북)가 쓰는 자료 꼴. 저장 꼴은 옛 것 그대로다
 import type { Char, Chat, IllustPerson as Person, IllustScene as Scene, IllustGenConfig as GenConfig, IllustVersion as Version, IllustItem as Slot, IllustReview as Review, Msg, Swipe } from '../lib/types';
-export type { IllustPerson as Person, IllustScene as Scene, IllustRefUse as RefUse, IllustGenConfig as GenConfig, IllustReview as Review, IllustVersion as Version, IllustItem as Slot, IllustPlanRecord as PlanRecord, Msg, Swipe } from '../lib/types';
+export type { IllustBox as Box, IllustEffect as Effect, IllustLetters as Letters, IllustPerson as Person, IllustScene as Scene, IllustRefUse as RefUse, IllustGenConfig as GenConfig, IllustReview as Review, IllustVersion as Version, IllustItem as Slot, IllustPlanRecord as PlanRecord, Msg, Swipe } from '../lib/types';
 
 export interface Preset { name: string; config: GenConfig }
 export interface HistoryEntry { time: number; reason: string; settings: IllustCfg }
@@ -14,6 +14,7 @@ export interface IllustCfg extends GenConfig {
   analysisPrompt?: string; planPrompt?: string; presets: Preset[]; history: HistoryEntry[]; characterVisuals: Record<string, Visual>;
   /** 갤러리에서만 뺀 그림 id */ galleryHide?: string[]; /** 장면 쓰기(분석) 답 길이: 0 = 자동 */ analysisTokens?: number;
   /** 그림 형식: single · cuts · manga · comic · webtoon */ pageFormat?: string; /** 페이지 칸 수 (0 = 자동) */ panelCount?: number; speechBubbles?: boolean;
+  /** 말풍선 대사를 씬북이 직접 써넣기 (기본 true) */ bubbleLettering?: boolean; /** 말풍선 글꼴 id */ bubbleFont?: string; /** 직접 입력한 말풍선 글꼴 이름 */ bubbleFontName?: string;
   /** 웹툰 컷 놓는 자리: story · stack */ cutLayout?: string; /** 터치 화면의 그림 위 도구: tap · always */ imageTools?: string;
   /** 그림에 대사 자막 (화면에만) */ captions?: boolean; /** 갤러리 즐겨찾기 (그림 id) */ galleryFav?: string[];
 }
@@ -21,7 +22,7 @@ export interface IllustCfg extends GenConfig {
 export interface Edit { mode: 'img2img' | 'infill'; source: string; image: string; mask?: string; strength: number; noise: number }
 export interface Job {
   id: string; chat: Chat; msg: Msg; sw: Swipe; scene: Scene; slot: string | null; config: GenConfig; automatic: boolean;
-  label: string; state: 'waiting' | 'running' | 'done' | 'failed' | 'uncertain' | 'cancelled'; error?: string; seen?: boolean; ts: number; preset?: string;
+  label: string; state: 'waiting' | 'running' | 'done' | 'failed' | 'uncertain' | 'cancelled'; phase?: string; error?: string; seen?: boolean; ts: number; preset?: string;
   /** 그림 손보기 */ edit?: Edit; /** 그림이 도착했지만 대화 화면에는 아직 안 그려졌다 */ landed?: boolean;
 }
 /** 보관함(assets)의 그림 기록 */
@@ -55,6 +56,8 @@ export interface IllustApi {
   /** 그림이 읽히면 부른다 → 끊는 함수 */
   onPic(f: () => void): () => void;
   dataOf(id: string): Promise<string>;
+  remember(rec: { id: string; data: string }): void;
+  markFresh(id: string): void;
   load(chatId: string): Promise<void>;
   validate<T extends GenConfig>(c: T): T;
   genConfig(over?: Partial<GenConfig> | null): GenConfig;

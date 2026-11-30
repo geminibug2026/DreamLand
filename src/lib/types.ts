@@ -10,9 +10,12 @@ export interface IllustWho { name?: string; outfit?: string; action?: string }
 export interface IllustPerson { name?: string; prompt?: string; negative?: string; x?: number; y?: number; id?: string }
 /** 편집 · 생성에 쓰는 장면 */
 export interface IllustScene { title?: string; prompt?: string; camera?: string; negative?: string; anchor?: string; /** 둘 문단 번호 (원문 기준, 1부터) */ at?: number; finalPrompt?: boolean; characters: IllustPerson[]; size?: string;
-  /** 만화 페이지 · 세로 웹툰의 칸 */ page?: IllustPage; /** manga · comic · webtoon */ pageFormat?: string; /** 말풍선에 대사 */ bubbles?: boolean; /** 웹툰 컷 · 놓는 자리 (auto · end) */ cut?: boolean; place?: string }
+  /** 만화 페이지 · 세로 웹툰의 칸 */ page?: IllustPage; /** manga · comic · webtoon */ pageFormat?: string; /** 말풍선에 대사 */ bubbles?: boolean; /** 말풍선 대사를 씬북이 직접 써넣기 */ letter?: boolean; /** 웹툰 컷 · 놓는 자리 (auto · end) */ cut?: boolean; place?: string }
 /** 만화 페이지: 격자 id · 손으로 적은 칸 배치 · 칸들 (local: 인물 좌표가 칸 안의 좌표) */
 export interface IllustPage { grid?: string; layout?: string; local?: boolean; panels: { text: string; height?: string; characters: IllustPerson[] }[] }
+export interface IllustBox { x0: number; y0: number; x1: number; y1: number }
+export interface IllustEffect { text?: string; erase?: boolean; face?: string; named?: string }
+export interface IllustLetters { boxes: IllustBox[]; texts: string[]; spare?: string[]; marks?: IllustBox[]; effects?: IllustEffect[] }
 export interface IllustRefUse { id: string; kind: string; mode?: string; strength?: number; fidelity?: number; information?: number; /** 참조 그림의 옷차림도 따라 그린다 (V5 의 인물 참조) */ sameOutfit?: boolean }
 /** 그림 한 장에 얼려 두는 생성 설정 */
 export interface IllustGenConfig {
@@ -23,7 +26,7 @@ export interface IllustGenConfig {
   [k: string]: unknown;
 }
 export interface IllustReview { summary?: string; issues?: string[]; created?: number }
-export interface IllustVersion { id: string; seed?: number | null; ts?: number; scene?: IllustScene; config?: IllustGenConfig | null; review?: IllustReview; /** 그릴 때 쓴 그림체 프리셋 이름 */ preset?: string }
+export interface IllustVersion { id: string; seed?: number | null; ts?: number; scene?: IllustScene; config?: IllustGenConfig | null; review?: IllustReview; /** 그릴 때 쓴 그림체 프리셋 이름 */ preset?: string; /** 말풍선 · 효과음을 써넣은 채팅용 사본 에셋 id (갤러리에는 원본만 남는다) */ lettered?: string; /** 말풍선 · 효과음 자리와 적은 글 */ letters?: IllustLetters }
 /** 답변에 붙은 삽화 한 자리 (버전 여러 장) */
 export interface IllustSlot { id: string; slotId: string; title?: string; anchor?: string; at?: number; hidden?: boolean; sel: number; versions: IllustVersion[]; /** 웹툰 컷 (액자 없이 이어 보인다) · 그릴 때의 놓는 자리 */ cut?: boolean; place?: string; /** 대사 자막: 직접 쓴 것 ('' = 자막 없이, 없으면 답변에서 고른다) */ caption?: string }
 export interface IllustPlanRecord { status?: string; raw?: string; error?: string; repairs?: string[]; warnings?: string[]; seen?: boolean; ts?: number }

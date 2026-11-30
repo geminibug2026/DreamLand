@@ -70,7 +70,7 @@ const MIME = {
   '.json': 'application/json; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg',
   '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.gif': 'image/gif', '.ico': 'image/x-icon', '.woff2': 'font/woff2',
   '.ogg': 'audio/ogg', '.mp3': 'audio/mpeg', '.wav': 'audio/wav',
-  '.mjs': 'text/javascript; charset=utf-8', '.woff': 'font/woff', '.ttf': 'font/ttf', '.txt': 'text/plain; charset=utf-8', '.md': 'text/plain; charset=utf-8', '.mp4': 'video/mp4', '.webm': 'video/webm',
+  '.mjs': 'text/javascript; charset=utf-8', '.wasm': 'application/wasm', '.onnx': 'application/octet-stream', '.woff': 'font/woff', '.ttf': 'font/ttf', '.txt': 'text/plain; charset=utf-8', '.md': 'text/plain; charset=utf-8', '.mp4': 'video/mp4', '.webm': 'video/webm',
 };
 
 // 접속 보호: 허용한 호스트 이름만 받고(DNS 리바인딩 차단), LAN 모드에서는 접속 키를 요구한다
@@ -88,7 +88,7 @@ const forwarded = req => FWD.some(h => req.headers[h] !== undefined);
 const isLocal = req => ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress) && !forwarded(req);
 const SEC_HEADERS = {
   'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY', 'Referrer-Policy': 'no-referrer', 'Cross-Origin-Opener-Policy': 'same-origin',
-  'Content-Security-Policy': "default-src 'self'; script-src 'self' blob:; style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://fonts.googleapis.com; font-src 'self' data: https://cdn.jsdelivr.net https://fonts.gstatic.com; img-src 'self' data: blob: https: http:; media-src 'self' data: blob: https:; connect-src *; object-src 'none'; base-uri 'self'; frame-ancestors 'none'",
+  'Content-Security-Policy': "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' blob:; worker-src 'self' blob:; style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://fonts.googleapis.com; font-src 'self' data: https://cdn.jsdelivr.net https://fonts.gstatic.com; img-src 'self' data: blob: https: http:; media-src 'self' data: blob: https:; connect-src *; object-src 'none'; base-uri 'self'; frame-ancestors 'none'",
 };
 
 // ── 비밀 값 보관함: API 키는 이 파일에만 두고, 브라우저에는 "@@dl:연결:칸@@" 꼬리표만 돌려준다 ──
@@ -1059,7 +1059,7 @@ async function sendIndex(req, res, file) {
 }
 async function sendStatic(req, res, file, ver) {
   const st = await fsp.stat(file), type = MIME[path.extname(file).toLowerCase()] || 'application/octet-stream';
-  const rel = path.relative(ROOT, file).split(path.sep).join('/'), fixed = rel.startsWith('dist/assets/') || rel.startsWith('vendor/fonts/');   // vendor/fonts: 글꼴 파일은 바뀌지 않는다 (바꿀 때는 이름을 바꾼다)
+  const rel = path.relative(ROOT, file).split(path.sep).join('/'), fixed = rel.startsWith('dist/assets/') || rel.startsWith('vendor/fonts/') || rel.startsWith('vendor/bubbles/');   // vendor/fonts · vendor/bubbles: 글꼴 · 말풍선 모델 파일은 바뀌지 않는다
   const etag = `W/"${st.size.toString(36)}-${Math.floor(st.mtimeMs).toString(36)}"`;
   // 막 바뀐 파일은 오래 들고 있게 하지 않는다: 업데이트(git pull)가 파일을 쓰는 도중에 앱을 열면 반만 쓰인 파일이 나갈 수 있고,
   // 그것을 브라우저가 1년 동안 들고 있으면 켤 때마다 빈 화면으로 멈춘다. 잠시 뒤 다시 물을 때(ETag) 온전한 파일로 바뀐다

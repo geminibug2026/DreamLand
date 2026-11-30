@@ -14,7 +14,7 @@ import { leadingKind, sceneHint, withoutTitle, writingRule } from '../scenebook/
 import { t } from '../i18n';
 import { dataToBlob } from './blobUrl';
 import { Server } from './server';
-import type { IllustDraft, IllustDraftChar, IllustGenConfig, IllustItem, IllustScene, IllustVersion, Swipe } from './types';
+import type { IllustDraft, IllustDraftChar, IllustGenConfig, IllustItem, IllustLetters, IllustScene, IllustVersion, Swipe } from './types';
 
 type Bag = Record<string, unknown>;
 export interface Conn { id?: string; provider?: string; baseUrl?: string; apiKey?: string; proxy?: boolean; [k: string]: unknown }
@@ -64,6 +64,7 @@ export interface IllustCfg {
   world?: string; direction?: string; playerMode?: string; library?: LibPerson[];
   /** 갤러리에서만 뺀 그림 id */ galleryHide?: string[]; /** 장면 쓰기(분석) 답 길이: 0 = 자동 */ analysisTokens?: number; presets?: { name: string; config: Bag }[];
   /** 그림 형식: single(삽화) · cuts(웹툰 컷) · manga · comic · webtoon */ pageFormat?: string; /** 페이지 칸 수 (0 = 자동) */ panelCount?: number; speechBubbles?: boolean;
+  /** 말풍선 대사를 씬북이 직접 써넣기 (기본 true) */ bubbleLettering?: boolean; /** 말풍선 글꼴 id */ bubbleFont?: string; /** 직접 입력한 말풍선 글꼴 이름 */ bubbleFontName?: string;
   /** 웹툰 컷 놓는 자리: story(문단마다) · stack(답변 아래 이어서) */ cutLayout?: string; /** 터치 화면에서 그림 위 도구: tap(한 번 누르면) · always */ imageTools?: string; [k: string]: unknown;
 }
 export type GenCfg = Partial<IllustCfg> & Bag;
@@ -72,7 +73,7 @@ export interface Composed { base: string; full: string; looks: { name: string; c
 export interface Plan { found: boolean; scenes: Bag[]; raw: string; error?: string; repairs?: string[]; warnings?: string[] }
 /** 그림 손보기: img2img(그림 전체를 그 그림에서 다시) · infill(마스크의 흰 곳만, NovelAI 인페인트 모델). image · mask 는 그림 크기의 PNG (base64), mask 는 8 × 8 칸 흑백 */
 export interface Edit { mode: 'img2img' | 'infill'; source: string; image: string; mask?: string; strength: number; noise: number }
-export interface Job { id: string; chat: IChat; msg: IMsg; sw: ISwipe; scene: Compiled; slot: string | null; config: GenCfg; automatic: boolean; label: string; state: string; onDone?: (e: Error | null, rec?: AssetRec) => unknown; ts: number; assetId?: string; error?: string; /** 그릴 때 적용 중이던 그림체 프리셋 */ preset?: string; /** 그림 손보기 */ edit?: Edit; /** 그림이 도착했지만 대화 화면에는 아직 안 그려졌다 (그리는 중 자리를 그림이 들어올 때까지 둔다) */ landed?: boolean }
+export interface Job { id: string; chat: IChat; msg: IMsg; sw: ISwipe; scene: Compiled; slot: string | null; config: GenCfg; automatic: boolean; label: string; state: string; phase?: string; onDone?: (e: Error | null, rec?: AssetRec) => unknown; ts: number; assetId?: string; error?: string; /** 그릴 때 적용 중이던 그림체 프리셋 */ preset?: string; /** 그림 손보기 */ edit?: Edit; /** 그림이 도착했지만 대화 화면에는 아직 안 그려졌다 (그리는 중 자리를 그림이 들어올 때까지 둔다) */ landed?: boolean }
 type CodedError = Error & { code?: string; uncertain?: boolean };
 
 // ════════ 번역 ════════
@@ -151,7 +152,7 @@ export const BACKENDS: Record<string, string> = { nai: 'NovelAI', get openai() {
 export const ILLUST_EXTRA: Bag = { automatic: null, seed: -1, scheduler: 'karras', cfgRescale: 0, useCoords: true, useOrder: true, budgetGuard: true, transparent: false, analysisMode: 'quick',
   presets: [], references: [], library: [], characterVisuals: {}, history: [], placement: 'end', displayWidth: 400, compact: false, sdSampler: 'Euler a',
   leanPrompt: false, autoSize: true, look: '', frame: 'none', frameWide: '', frameInk: '', galleryHide: [], analysisTokens: 0,
-  pageFormat: 'single', panelCount: 0, speechBubbles: false, cutLayout: 'story', imageTools: 'tap', captions: false, galleryFav: [] };
+  pageFormat: 'single', panelCount: 0, speechBubbles: false, bubbleLettering: true, bubbleFont: 'plex', bubbleFontName: '', cutLayout: 'story', imageTools: 'tap', captions: false, galleryFav: [] };
 /** 그림 한 장에 얼려 두는 생성 설정 (키 · 이야기 · 인물 서재는 넣지 않는다) */
 export const RENDER_KEYS = ['backend', 'model', 'width', 'height', 'steps', 'scale', 'seed', 'sampler', 'scheduler', 'cfgRescale', 'style', 'negative', 'quality', 'budgetGuard', 'transparent', 'references', 'useCoords', 'useOrder', 'imgModel', 'connId', 'a1111', 'sdSampler'];
 export const VISUAL_KEYS = ['world', 'direction', 'playerMode', 'library'];
@@ -456,7 +457,7 @@ export const Illust = {
     return next;
   },
   /** 이 대화의 삽화를 읽어 둔다. 한 번 읽은 방은 다시 읽지 않는다 (새로 그린 것은 remember 로 들어온다) */
-  async load(chatId: string) { if (loaded.has(chatId)) return; for (const a of await db().byOwner('chat:' + chatId, { wait: false })) if (a.kind === 'illust') cache.set(a.id, a.data); loaded.add(chatId); },
+  async load(chatId: string) { if (loaded.has(chatId)) return; for (const a of await db().byOwner('chat:' + chatId, { wait: false })) if (a.kind === 'illust' || a.kind === 'illust-lettered') cache.set(a.id, a.data); loaded.add(chatId); },
   ready: (chatId: string) => loaded.has(chatId),
   data: (id: string) => cache.get(id) || '',
   /** 화면에 그릴 주소. 아직 안 읽은 그림이면 그 한 장만 읽으러 가고 '' (다 읽으면 onPic 으로 알린다) */
@@ -468,10 +469,11 @@ export const Illust = {
   },
   /** 막 그려 도착한 그림인가 (20초 안) */
   fresh: (id: string) => now() - (fresh.get(id) ?? -1e15) < 20000,
+  markFresh(id: string) { fresh.set(id, now()); for (const [k, at] of fresh) if (now() - at > 60000) fresh.delete(k); },
   /** 이미 꺼내 둔 그림인가 (꺼내러 가지 않는다) */
   shown: (id: string) => urls.has(id),
   /** 이 대화 끝쪽(보이는 자리) 메시지들의 삽화 그림 id */
-  tailIds(list: { sw: number; swipes: { illust?: unknown[] }[] }[], n = 4): string[] { const ids: string[] = []; for (const m of list.slice(-n)) for (const it of (m.swipes?.[m.sw]?.illust || []) as { id: string; sel?: number; versions?: { id: string }[] }[]) { const id = it.versions?.[it.sel ?? 0]?.id || it.id; if (id) ids.push(id); } return ids; },
+  tailIds(list: { sw: number; swipes: { illust?: unknown[] }[] }[], n = 4): string[] { const ids: string[] = []; for (const m of list.slice(-n)) for (const it of (m.swipes?.[m.sw]?.illust || []) as { id: string; sel?: number; versions?: { id: string; lettered?: string }[] }[]) { const v = it.versions?.[it.sel ?? 0], id = v?.lettered || v?.id || it.id; if (id) ids.push(id); } return ids; },
   /** 이 그림들을 먼저 꺼내 풀어 둔다 (대화방을 열기 전 · 켤 때 — 그림 칸이 빈 채로 그려졌다가 그림이 뒤늦게 들어오지 않게) */
   async warm(ids: string[]): Promise<void> {
     const need = [...new Set(ids.filter(id => id && !urls.has(id) && !gone.has(id)))]; if (!need.length) return;
@@ -844,8 +846,19 @@ export const Illust = {
           if (job.slot && !job.sw.illust?.some(it => it.slotId === job!.slot)) throw coded(t('illust.q.slotGone'), 'CANCELLED');
           sessionRequests++;
           const rec = await this.render(job.chat, job.scene, job.config, job.preset, job.edit);
+          // 만화 · 웹툰 페이지에 말풍선 대사 써넣기가 켜져 있으면, 뭉개진 글자를 지우고 또렷한 글자로 다시 써넣은 사본을 만든다 (원본은 갤러리에 그대로)
+          let lettered: { id: string; letters: IllustLetters } | null = null;
+          const sc = rec.scene as Compiled | undefined;
+          if (!job.edit && sc?.page?.panels?.length && sc.bubbles && this.cfg().bubbleLettering !== false) {
+            job.phase = 'lettering'; this.changed();
+            try {
+              const L = await import('../scenebook/letteringUi');
+              lettered = await L.letterNew(job.chat.id, rec, sc as unknown as IllustScene);
+            } catch (e) { console.warn('[삽화] 말풍선 식자 실패', e); }
+            delete job.phase;
+          }
           // 그림이 도착했다: 대화 화면이 그 그림을 그릴 때까지 그리는 중 자리를 그대로 두고(landed), 그 화면 갱신에서 자리를 빼고 그림을 넣는다
-          job.assetId = rec.id; fresh.set(rec.id, now()); for (const [k, at] of fresh) if (now() - at > 60000) fresh.delete(k); this.attach(job, rec); job.landed = true; job.state = 'done'; delete job.edit;   // 손본 원본 · 마스크는 들고 있지 않는다
+          job.assetId = rec.id; this.markFresh(lettered?.id || rec.id); this.attach(job, rec, lettered); job.landed = true; job.state = 'done'; delete job.edit;   // 손본 원본 · 마스크는 들고 있지 않는다
           try { await job.onDone?.(null, rec); } catch (e) { console.error(e); }
         } catch (e0) {
           const e = e0 as CodedError;
@@ -865,13 +878,13 @@ export const Illust = {
     } finally { Q.running = false; if (Q.items.length > 100) Q.items.splice(0, Q.items.length - 100); this.changed(); }
   },
   /** 완성된 그림을 답변에 붙인다 (같은 자리면 새 버전으로) */
-  attach(job: { sw: ISwipe; slot?: string | null }, rec: AssetRec) {
+  attach(job: { sw: ISwipe; slot?: string | null }, rec: AssetRec, lettered?: { id: string; letters: IllustLetters } | null) {
     const list = (job.sw.illust ||= []);
     let it: Slot | undefined = (job.slot && list.find(x => x.slotId === job.slot)) || undefined;
     if (!it) { it = { slotId: job.slot || uid(), versions: [] } as unknown as Slot; list.push(it); }
     // 웹툰 컷: 액자 없이 이어 보이고, 놓는 자리는 그릴 때의 컷 놓는 자리를 따른다 (설정의 그림 위치를 바꿔도 이 컷은 그대로)
     const sc = rec.scene as Compiled | undefined; if (sc?.cut) Object.assign(it, { cut: true, ...(sc.place ? { place: sc.place } : {}) });
-    this.slot(it).versions.push({ id: rec.id, seed: rec.seed as number, ts: rec.ts as number, scene: rec.scene as unknown as IllustScene, config: rec.config as IllustGenConfig, ...(rec.preset ? { preset: String(rec.preset) } : {}) });
+    this.slot(it).versions.push({ id: rec.id, seed: rec.seed as number, ts: rec.ts as number, scene: rec.scene as unknown as IllustScene, config: rec.config as IllustGenConfig, ...(rec.preset ? { preset: String(rec.preset) } : {}), ...(lettered ? { lettered: lettered.id, letters: lettered.letters } : {}) });
     it.hidden = false; this.select(it, it.versions!.length - 1);
     if (job.sw.illustPlan?.status === 'queued') job.sw.illustPlan.status = 'done';
     return it;

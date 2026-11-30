@@ -9,6 +9,7 @@ import { PAGE_FORMATS, pagesAllowed } from './comic';
 import { FormatGlyph } from './glyph';
 import { POSES, defaultLead, posePlaces, swapTags, type Pose } from './romance';
 import { captionFor } from './captions';
+import { shownId } from './lettering';
 import { analyzeInto, compose, draw, regen } from './work';
 import type { Chat, GenConfig, Msg, Review, Scene, Slot, Swipe, Version } from './types';
 import { viewer, type ViewItem } from './viewer';
@@ -31,8 +32,8 @@ export function inspect(v: { scene?: Scene; config?: GenConfig | null; seed?: nu
     () => <><p className="hint">{[v.seed != null ? `Seed ${v.seed}` : '', configLine(v.config), when(v.ts)].filter(Boolean).join(' · ')}</p><pre className="regex-out sb-code">{JSON.stringify(data, null, 2)}</pre></>);
 }
 function ComparePane({ label, vs, start }: { label: string; vs: Version[]; start: number }) {
-  const [i, setI] = useState(start), v = vs[i];
-  return <section><Fld label={label}><Sel opts={vs.map((x, n) => [n, `${n + 1}${x.seed != null ? ` · Seed ${x.seed}` : ''}`])} value={start} onChange={n => setI(+n)} /></Fld><img src={Illust.url(v.id) || Illust.data(v.id)} alt={v.scene?.title || ''} /><p className="hint">{configLine(v.config)}</p></section>;
+  const [i, setI] = useState(start), v = vs[i], pid = shownId(v);
+  return <section><Fld label={label}><Sel opts={vs.map((x, n) => [n, `${n + 1}${x.seed != null ? ` · Seed ${x.seed}` : ''}`])} value={start} onChange={n => setI(+n)} /></Fld><img src={Illust.url(pid) || Illust.data(pid)} alt={v.scene?.title || ''} /><p className="hint">{configLine(v.config)}</p></section>;
 }
 export function compare(it: Slot) {
   openModal({ title: t('scenebook.slot.compare'), wide: true, cls: 'sb-compare' }, () => <><ComparePane label={t('scenebook.slot.before')} vs={it.versions} start={it.sel === 0 ? 1 : it.sel - 1} /><ComparePane label={t('scenebook.slot.current')} vs={it.versions} start={it.sel} /></>);
@@ -81,14 +82,15 @@ async function deleteSlot(sw: Swipe, it: Slot): Promise<'one' | 'all' | false> {
   if (one) { it.versions = it.versions.filter(v => v !== gone[0]); Illust.select(it, Math.min(at, it.versions.length - 1)); }   // 나머지는 그대로, 그다음 버전을 보인다
   else { sw.illust.splice(sw.illust.indexOf(it), 1); Illust.cancelWaiting(j => j.slot === it.slotId); }
   await chatApi.save(); chatApi.redraw();
-  // 파일은 대화에서 뺀 뒤에 지운다 (중간에 멈춰도 대화에 빈 칸이 남지 않게). 못 지운 파일은 갤러리에 남는다
+  // 글자를 넣은 채팅용 사본은 갤러리에 없으므로 늘 함께 지운다. 원본 파일은 체크했을 때만
+  for (const v of gone) if (v.lettered) await Illust.remove(v.lettered).catch(() => { });
   let left = 0; if (hold.files) for (const v of gone) { try { await Illust.remove(v.id); } catch { left++; } }
   toast(left ? t('scenebook.slot.filesLeft', { n: left }) : hold.files ? t(one ? 'scenebook.slot.deletedOneFile' : 'scenebook.slot.deletedFiles') : t(one ? 'scenebook.slot.deletedOne' : 'scenebook.slot.deleted'), left ? 'err' : undefined);
   return one ? 'one' : 'all';
 }
 type Item = Exclude<MenuItem, '-' | null | false | undefined | '' | 0> & { label: string };
 export function slotMenu(m: Msg, sw: Swipe, it: Slot): MenuItem[] {
-  const v: Partial<Version> = it.versions[it.sel] || {}, seed = v.seed;
+  const v: Partial<Version> = it.versions[it.sel] || {}, seed = v.seed, pid = shownId(v) || it.id;
   return [
     { label: t('scenebook.slot.editFull'), ic: 'sliders', onclick: guard(() => editSlot(m, it)) },
     seed != null && { label: t('scenebook.slot.sameSeed'), ic: 'refresh', onclick: guard(() => regen(m, it, seed)) },
@@ -96,9 +98,10 @@ export function slotMenu(m: Msg, sw: Swipe, it: Slot): MenuItem[] {
     { label: t('scenebook.record'), ic: 'note', onclick: () => inspect(v) },
     v.id ? favItem(v.id) : null,
     Illust.cfg().captions && !it.cut && !it.photo && { label: t('scenebook.caption.title'), ic: 'textSize', onclick: () => editCaption(m, sw, it) },
+    !it.photo && v.id && (v.scene?.page?.panels?.length || v.letters) && { label: t('scenebook.bubble.title'), ic: 'chat', onclick: guard(async () => (await import('./letteringUi')).editBubbles(m, sw, it, v as Version)) },
     { label: t('scenebook.review.run'), ic: 'search', onclick: guard(() => review(v as Version, true)) }, v.review && { label: t('scenebook.review.last'), ic: 'eye', onclick: () => showReview(v.review as Review) },
     seed != null && { label: t('scenebook.slot.saveSeed'), ic: 'dice', hint: String(seed), onclick: () => { Illust.saveCfg({ seed }); toast(t('scenebook.slot.seedSaved', { seed })); } },
-    { label: t('scenebook.slot.saveImage'), ic: 'import', onclick: guard(async () => saveImage(await Illust.dataOf(it.id), it.title || 'illust')) },
+    { label: t('scenebook.slot.saveImage'), ic: 'import', onclick: guard(async () => saveImage(await Illust.dataOf(pid), it.title || 'illust')) },
     { label: t('scenebook.slot.hide'), ic: 'eyeoff', onclick: async () => { it.hidden = true; await chatApi.save(); chatApi.redraw(); } },
     '-',
     { label: t('scenebook.slot.delete'), ic: 'trash', danger: true, onclick: guard(() => deleteSlot(sw, it)) },
@@ -106,19 +109,22 @@ export function slotMenu(m: Msg, sw: Swipe, it: Slot): MenuItem[] {
 }
 export function slotViewer(m: Msg, sw: Swipe, it: Slot) {
   const S0 = Illust.slot(it);
-  const item = (src: string): ViewItem => { const v: Partial<Version> = it.versions[it.sel] || {};
+  const item = (src: string): ViewItem => { const v: Partial<Version> = it.versions[it.sel] || {}, pid = shownId(v) || it.id;
     return { title: withPreset(sceneLabel(it), v.preset),   // 제목은 직접 붙였을 때만 (자리표시 「삽화」 · 「장면 1」은 안 보인다)
-      src, original: () => Illust.dataOf(it.id), sub: [S0.versions.length > 1 ? t('scenebook.view.version', { n: it.sel + 1, total: S0.versions.length }) : '', configLine(v.config), v.seed != null ? `Seed ${v.seed}` : ''].filter(Boolean).join(' · '),
+      src, original: () => Illust.dataOf(pid), sub: [S0.versions.length > 1 ? t('scenebook.view.version', { n: it.sel + 1, total: S0.versions.length }) : '', configLine(v.config), v.seed != null ? `Seed ${v.seed}` : ''].filter(Boolean).join(' · '),
       actions: [{ label: t('scenebook.slot.edit'), ic: 'edit', run: () => quickEdit(m, it) }, { label: t('scenebook.regen'), ic: 'refresh', run: () => regen(m, it, -1) },
         // 손보기: 칠한 곳만 다시 그리기 · 그림 전체 다듬기 (NovelAI 로 그린 그림만)
         ...((v.config?.backend || 'nai') === 'nai' && v.config?.width ? [{ label: t('scenebook.retouch.short'), ic: 'feather', run: async () => (await import('./retouch')).retouch(m, sw, it) }] : [])],
       more: slotMenu(m, sw, it).filter((a): a is Item => !!a && a !== '-' && a.label !== t('scenebook.slot.saveImage'))   // 삭제는 더 보기 안에 둔다
-        .map(a => a.label === t('scenebook.slot.delete') ? { ...a, onclick: guard(async () => { if ((await deleteSlot(sw, it)) === 'one' && sw.illust?.includes(it)) slotViewer(m, sw, it); }) } : a) }; };   // 이 그림만 지웠으면 남은 버전으로 다시 연다
+        .map(a => a.label === t('scenebook.slot.delete') ? { ...a, onclick: guard(async () => { if ((await deleteSlot(sw, it)) === 'one' && sw.illust?.includes(it)) slotViewer(m, sw, it); }) }
+          : a.label === t('scenebook.bubble.title') ? { ...a, onclick: guard(async () => { if (await (await import('./letteringUi')).editBubbles(m, sw, it, v as Version) && sw.illust?.includes(it)) slotViewer(m, sw, it); }) } : a) }; };   // 이 그림만 지웠거나 말풍선 · 효과음을 고쳤으면 바뀐 그림으로 다시 연다
   // 넘기면 같은 자리를 다시 그린 그림(버전)으로 바뀌고, 대화의 그림도 그 버전이 된다
-  viewer(item(Illust.url(it.id) || Illust.data(it.id)), { count: S0.versions.length, index: it.sel, load: async i => {
+  const pid0 = shownId(S0.versions[it.sel]) || it.id;
+  viewer(item(Illust.url(pid0) || Illust.data(pid0)), { count: S0.versions.length, index: it.sel, load: async i => {
     if (!sw.illust?.includes(it)) return null;
     Illust.select(it, i); refreshFig(it.slotId); saveSoon();
-    return item(Illust.url(it.id) || Illust.data(it.id) || await Illust.dataOf(it.id));
+    const pid = shownId(it.versions[it.sel]) || it.id;
+    return item(Illust.url(pid) || Illust.data(pid) || await Illust.dataOf(pid));
   } });
 }
 /** 큰 그림 제목: 삽화 이름 · 그릴 때 쓴 프리셋 */
@@ -197,7 +203,7 @@ export function quickEdit(m: Msg, it: Slot) {
   openModal({ title: t('scenebook.quick.title'), cls: 'col sb-quick', actions: [
     { label: t('scenebook.quick.detail'), ic: 'sliders', cls: 'ghost', onclick: () => { try { check(); const scene = hold.read(); compose(m, { initial: [scene], slot: it.slotId, config: { ...(v.config || {}), seed: v.seed ?? -1 } as GenConfig, preview: Illust.data(v.id) }).catch(e => toast(errText(e), 'err')); } catch (e) { toast(errText(e), 'err'); return false; } } },
     { label: t('scenebook.regen'), ic: 'refresh', cls: 'primary', onclick: () => { try { check(); const base = v.config || Illust.genConfig(); const p = hold.preset ? (Illust.cfg().presets || []).find(x => x.name === hold.preset) : null, cfg = { ...base, seed: hold.seed === 'same' && v.seed != null ? v.seed : -1, ...(hold.size ? sizeFor(base, hold.size) : {}) } as GenConfig; draw(m, [hold.read()], p ? Illust.withPreset(cfg, p) : cfg, it.slotId, true); } catch (e) { toast(errText(e), 'err'); return false; } } }] },
-    () => <QuickEdit m={m} chat={chat as Chat} start={start} hold={hold} check={check} used={v.preset} pic={Illust.url(v.id) || Illust.data(v.id)} seed={v.seed} />);
+    () => <QuickEdit m={m} chat={chat as Chat} start={start} hold={hold} check={check} used={v.preset} pic={Illust.url(shownId(v)) || Illust.data(shownId(v))} seed={v.seed} />);
 }
 
 /** 수동 생성: 고른 답변의 그림을 지금 만든다 (자동 삽화가 꺼져 있어도). 저장된 장면 · AI 가 장면 쓰기 · 직접 쓰기 가운데 고르고 화면 비율을 정한다 */

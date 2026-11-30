@@ -508,7 +508,9 @@ export function drawScene(m: Msg, scene: SceneSpec, at?: { chat: Room; msgs: Msg
 }
 export async function removeIllust(m: Msg, s: Swipe, id: string) {
   if (!(await confirmBox(t('chat.illust.confirmRemove'), t('chat.illust.remove'), true))) return;
-  const i = (s.illust || []).findIndex(x => x.id === id); if (i >= 0) s.illust!.splice(i, 1);
+  const i = (s.illust || []).findIndex(x => x.id === id);
+  const removed = i >= 0 ? s.illust!.splice(i, 1)[0] : null;
+  if (removed?.versions) for (const v of removed.versions) if (v.lettered) await Illust.remove(v.lettered).catch(() => { });
   await Illust.remove(id); await save(m); redraw(m);
 }
 /** 메시지를 읽어 준다: 화면 글(번역을 보이고 있으면 번역) 그대로, 목소리 연기를 켰으면 사람마다 제 목소리로 */

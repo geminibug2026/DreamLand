@@ -61,7 +61,7 @@ export function Figure({ fig, m, sw, it }: { fig: HTMLElement; m: Msg; sw: Swipe
   const cap = capt.includes(it) ? captionFor(it, Illust.blocks(sw.text || '').map(b => b.content), capt.indexOf(it), capt.length) : '';
   return <>
     <div className="sb-frame" style={lay.wrapStyle} onPointerDown={warm}>
-      <div className="sb-pic" style={lay.picStyle} onPointerDown={e => { ptr.current = e.pointerType; }}><IllustPic imgRef={img} id={it.id} w={v?.config?.width || 832} h={v?.config?.height || 1216} alt={sceneLabel(it) || t('scenebook.illust')} onClick={e => { e.stopPropagation(); e.preventDefault(); tap(); }} />{cap ? <span className="sb-capline">{cap}</span> : null}</div>
+      <div className="sb-pic" style={lay.picStyle} onPointerDown={e => { ptr.current = e.pointerType; }}><IllustPic imgRef={img} id={v?.lettered || it.id} w={v?.config?.width || 832} h={v?.config?.height || 1216} alt={sceneLabel(it) || t('scenebook.illust')} onClick={e => { e.stopPropagation(); e.preventDefault(); tap(); }} />{cap ? <span className="sb-capline">{cap}</span> : null}</div>
       <FrameArt lay={lay} />
       <div className="sb-fig-actions" aria-label={t('scenebook.fig.tools')}><IBtn ic="edit" title={t('scenebook.fig.editRegen')} cls="tiny" onClick={tool(async () => (await slot()).quickEdit(m, it))} /><IBtn ic="refresh" title={t('scenebook.fig.newSeed')} cls="tiny" onClick={tool(async () => (await work()).regen(m, it, -1))} /></div>
     </div>
@@ -76,12 +76,12 @@ const figMax = (c: { compact?: boolean; displayWidth?: number }) => c.compact ? 
 /** 그리는 중 · 기다리는 중 자리: 그릴 그림과 같은 크기. 기다리는 그림은 그 자리에서 취소한다 */
 function Pending({ j, cfg }: { j: Job; cfg: { compact?: boolean; displayWidth?: number } }) {
   const ahead = Illust.queue().filter(x => x.state === 'waiting' || x.state === 'running').indexOf(j), wait = j.state === 'waiting';
-  const line = !wait ? t('scenebook.job.running') : Illust.queuePaused() ? t('scenebook.fig.pausedTurn') : ahead > 0 ? t('scenebook.fig.waitingAhead', { n: ahead }) : t('scenebook.fig.waitingTurn');
+  const line = !wait ? t(j.phase === 'lettering' ? 'scenebook.bubble.writing' : 'scenebook.job.running') : Illust.queuePaused() ? t('scenebook.fig.pausedTurn') : ahead > 0 ? t('scenebook.fig.waitingAhead', { n: ahead }) : t('scenebook.fig.waitingTurn');
   return <div className={`sb-pending ${wait ? 'waiting' : 'running'}`} role="status" style={{ aspectRatio: `${j.config.width} / ${j.config.height}`, maxWidth: `min(100%, ${figMax(cfg)})` }}><Icon name="image" size={22} /><b>{line}</b>{j.label ? <span>{j.label}</span> : null}
     {wait ? <Btn label={t('common.cancel')} ic="x" cls="ghost" onClick={() => { Illust.cancelWaiting(x => x === j); }} /> : null}</div>;
 }
 /** 줄에서 몇째인지 · 일시정지인지 (자리 글이 바뀔 때 다시 그린다) */
-const pendSig = (j: Job) => `${j.id}:${j.landed ? 'running' : j.state}:${j.state === 'waiting' ? Illust.queue().filter(x => x.state === 'waiting' || x.state === 'running').indexOf(j) + (Illust.queuePaused() ? 'p' : '') : ''}`;
+const pendSig = (j: Job) => `${j.id}:${j.landed ? 'running' : j.state}:${j.phase || ''}:${j.state === 'waiting' ? Illust.queue().filter(x => x.state === 'waiting' || x.state === 'running').indexOf(j) + (Illust.queuePaused() ? 'p' : '') : ''}`;
 /** 답변 아래 덧붙이는 것: 그리는 중 · 실패 · 준비된 초안 · 숨긴 삽화 · 지시 없음 */
 function Extras({ m, sw, pending, failed, drafts, hidden, note, planning, inline }: { m: Msg; sw: Swipe; pending: Job[]; failed: Job[]; drafts: Scene[]; hidden: number; note: PlanRecord | null; planning: boolean; /** 문단 뒤에 따로 둔 그리는 중 자리가 있다 */ inline: boolean }) {
   const cfg = Illust.cfg();
@@ -149,7 +149,7 @@ function decorate() {
     if (caught) for (const j of jobs) if (j.landed && j.sw === sw) j.landed = false;
     // 다시 그리는 중: 옛 그림은 새 그림이 올 때까지 그대로, 위에 표시만 (그리는 중 · 차례를 기다리는 중)
     for (const fig of art.querySelectorAll<HTMLElement>('figure.illust[data-sb]')) {
-      const j = jobs.find(x => x.slot === fig.dataset.sb && x.sw === sw && (x.state === 'waiting' || x.state === 'running')), busy = j ? t(j.state === 'running' ? 'scenebook.fig.redrawing' : 'scenebook.fig.redrawWait') : '';
+      const j = jobs.find(x => x.slot === fig.dataset.sb && x.sw === sw && (x.state === 'waiting' || x.state === 'running')), busy = j ? t(j.state === 'running' ? (j.phase === 'lettering' ? 'scenebook.bubble.writing' : 'scenebook.fig.redrawing') : 'scenebook.fig.redrawWait') : '';
       fig.classList.toggle('sb-busy', !!j); if ((fig.dataset.busy || '') !== busy) { if (busy) fig.dataset.busy = busy; else delete fig.dataset.busy; }
     }
     extras(art, main, m, sw, jobs, c);

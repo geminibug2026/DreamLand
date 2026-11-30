@@ -368,3 +368,11 @@
 .sb-preset-lines dt { color: var(--dim); white-space: nowrap; }
 .sb-preset-lines dd { margin: 0; min-width: 0; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 @media (max-width: 480px) { .sb-preset-lines { grid-template-columns: minmax(0, 1fr); gap: 1px 0; } .sb-preset-lines dd { margin-bottom: 6px; } }
+/* 말풍선 · 효과음 편집 창 */
+.sb-bubble-list { display: grid; gap: 12px; }
+.sb-bubble-row { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 12px; align-items: start; }
+.sb-bubble-peek { width: 96px; max-height: 120px; object-fit: contain; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--surface2); }
+.sb-bubble-spare { margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--line); display: grid; gap: 8px; }
+.sb-bubble-spare p { margin: 2px 0; }
+.sb-bubble-effect { display: grid; gap: 8px; min-width: 0; }
+@media (max-width: 480px) { .sb-bubble-row { grid-template-columns: 76px minmax(0, 1fr); gap: 10px; } .sb-bubble-peek { width: 76px; max-height: 96px; } }

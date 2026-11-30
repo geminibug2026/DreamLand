@@ -19,7 +19,7 @@ export interface PagePerson { name?: string; prompt?: string; negative?: string;
 export interface PagePanel { text: string; height?: string; characters: PagePerson[] }
 /** 장면에 붙는 페이지: 격자 · (손으로 적은) 칸 배치 문장 · 칸들. local: 인물 좌표가 칸 안의 좌표 */
 export interface Page { grid?: string; layout?: string; local?: boolean; panels: PagePanel[] }
-interface Cfg { backend?: unknown; model?: unknown; pageFormat?: unknown; panelCount?: unknown; speechBubbles?: unknown; cutLayout?: unknown; maxScenes?: unknown; placement?: unknown; [k: string]: unknown }
+interface Cfg { backend?: unknown; model?: unknown; pageFormat?: unknown; panelCount?: unknown; speechBubbles?: unknown; bubbleLettering?: unknown; cutLayout?: unknown; maxScenes?: unknown; placement?: unknown; [k: string]: unknown }
 
 const KINDS = ['manga', 'comic', 'webtoon'];
 const WORDS = ['', 'one', 'two', 'three', 'four', 'five', 'six'], ORDER = ['First', 'Second', 'Third', 'Fourth', 'Fifth', 'Sixth'];
@@ -76,14 +76,24 @@ export function pageRules(c: Cfg, format: 'text' | 'json' | 'analysis' | 'lean' 
   const cuts = cutMode(c), webtoon = kind === 'webtoon', fixed = fixedPanels(c), count = fixed ? `exactly ${fixed}` : '2 to 4', max = sceneLimit(c);
   const label = { manga: 'black-and-white manga page', comic: 'full-color comic page', webtoon: 'vertical webtoon strip' }[kind];
   const grids = (fixed ? [fixed] : [2, 3, 4]).flatMap(n => PAGE_GRIDS[n].map(g => `${g[0]} (${g[1]})`)).join('; ');
+  // 말풍선 대사: 씬북이 직접 써넣기를 켜면 말하는 사람이 있는 칸마다 대사를 넣고(30자 안팎, 한 칸 둘까지), 끄면 전처럼 짧은 한 줄
+  const bubbles = !c.speechBubbles
+    ? 'No speech bubbles, captions, sound effects, numbers or other text anywhere.'
+    : c.bubbleLettering === false
+      ? 'A speaker\'s bubble may carry one short line from the reply in its original language: end that character\'s action for that panel with "speech bubble, Text: <line>" (NovelAI reads text that comes last). Never add other text.'
+      : 'Dialogue: a panel in which someone speaks carries that person\'s bubble. One bubble a panel is the rule; a second person in the same panel may answer in a few words. Take the words from the reply in its original language: the line that carries the beat, one or two short sentences of about 30 characters; shorten a long line instead of dropping it, and never invent one. In a stretch full of talk most panels carry a bubble; leave a panel silent when a look, a touch or an action says more, and a quiet stretch may have none. End that character\'s action for that panel with "speech bubble, Text: <line>" (NovelAI reads text that comes last). Never add other text.';
+  // 세로 웹툰 · 웹툰 컷: 두 사람을 같은 거리로 되풀이해 잡지 않고 다양한 컷을 섞어 연재 웹툰처럼 구성한다
+  const craft = webtoon
+    ? '\nWebtoon craft: tell the stretch the way a serialized webtoon does, not as the same two people framed three times. Open on the place or on the people together when a new place or a new beat begins, then move in; a strip that continues the one before starts where that one stopped. Use at most one medium shot of two people per strip and make the other panels different kinds: a face close-up or an extreme close-up of the eyes or the mouth for a held feeling; an insert with no face (a hand closing on a sleeve, fingers on a letter, feet stopping at a door); a tall full-body panel for an entrance, a pose or a height difference; a back view or over-the-shoulder shot for distance between people; a reaction panel on a plain or mood background (soft gradient, sparkles, drifting petals, dark aura, focus lines) when the feeling matters more than the room. Give the strongest panel the tall height and keep pauses short. End the strip on the beat that makes the reader scroll on: a look, a line, a hand that stops.\nAn insert of hands, feet or a thing lists no people: say in the panel text whose hand it is by role or build and what it does. A panel that shows only the place lists no people either. A panel of eyes only or a back view does list the person, and their action begins with that.'
+    : '';
   const lines = [
     cuts ? `EPISODE MODE: draw this reply as 1 to ${max} vertical webtoon strips read top to bottom; each scene is one strip of ${count} panels. Give a strip only to a stretch with something new to see (arrival, decisive action, strong reaction, turn); skip talk, thought and repetition. A quiet reply gets one strip; never pad. Strips and panels follow story order and never draw an instant twice. This replaces any other scene-count advice.`
       : `PAGE MODE: every scene is one ${label} of ${count} panels telling this moment as a short sequence (approach, contact, reaction; or cause, action, result). Plan the beats, then the panels.`,
     webtoon ? 'Panels stack in one column. Give each a height: short (pause, glance, small reaction), medium, tall (decisive beat, full-body action, wide view of the place). Vary the heights.'
       : `Pick the grid whose biggest panel holds the decisive beat: ${grids}.`,
-    `Camera per panel, in the same order as for a single image: who must be seen, where they are and their posture, a physically possible viewpoint that blocks no one, then shot size. Neighbouring panels change shot distance or angle (repeat only on purpose). Each person keeps the same side of the frame, outfit, light and place stay continuous${cuts ? ' across strips' : ''}, and heads, hands and the key detail stay inside the border.`,
-    'Panel text stands alone (never "again" or "same pose"): viewpoint and shot, who is visible and where, exact action and expression, the background seen, one key detail. Refer to people by role, build or side (the taller man, the woman on the left), never by name and never by hair, eye or clothing colour: the panel text is shared by the whole page, so a colour there spreads to everyone; say which hand touches what. Under a panel list only the people visible in it; their action starts with girl, boy or other, then how much of them the shot shows (face close-up, upper body, cowboy shot, full body); pos is x, y inside that panel.',
-    c.speechBubbles ? 'A speaker may get one short line from the reply, in its original language: end that person\'s action for that panel with "speech bubble, Text: <line>" (NovelAI reads text that comes last). No other text.' : 'No speech bubbles, captions, sound effects or other text.',
+    `Camera per panel, in the same order as for a single image: who must be seen, where they are and their posture, a physically possible viewpoint that blocks no one, then shot size. Neighbouring panels change shot distance or angle (repeat only on purpose). Each person keeps the same side of the frame, outfit, light and place stay continuous${cuts ? ' across strips' : ''}, and heads, hands and the key detail stay inside the border, except in a deliberate close-up or insert.`,
+    `Panel text stands alone (never "again" or "same pose"): viewpoint and shot, who is visible and where, exact action and expression, the background seen, one key detail. Refer to people by role, build or side (the taller man, the woman on the left), never by name and never by hair, eye or clothing colour: the panel text is shared by the whole page, so a colour there spreads to everyone; say which hand touches what. Under a panel list only the people visible in it; their action starts with girl, boy or other, then how much of them the shot shows (face close-up, upper body, cowboy shot, full body); pos is x, y inside that panel.${craft}`,
+    bubbles,
     format === 'text' || format === 'lean'
       ? `Page layout: prompt (what every panel shares: place, time, light, weather)${webtoon ? '' : ', grid'}, then for each panel in reading order a panel line${webtoon ? ', a height line' : ''} and the char, action, pos lines of the people in it. No camera or size line.\nscene\nprompt: shared place, time, light\n${webtoon ? '' : 'grid: grid id\n'}panel: viewpoint, shot, who is where, action, background, key detail\n${webtoon ? 'height: tall\n' : ''}char: exact character name\naction: girl, upper body, pose, expression, gaze\npos: 0.4, 0.5`
       : `Each scene adds${webtoon ? '' : ' "grid" and'} "panels": [{"text":"viewpoint, shot, who is where, action, background, key detail",${webtoon ? '"height":"short|medium|tall",' : ''}"characters":[{"name":"exact library name","action":"girl, upper body, pose, expression, gaze","x":0.5,"y":0.5}]}] in reading order. "prompt" holds what every panel shares; leave "camera" and the scene-level "characters" empty.`,
@@ -111,6 +121,18 @@ export function readPage(raw: { panels?: unknown; grid?: unknown; layout?: unkno
   const grid = typeof raw?.grid === 'string' ? raw.grid.trim().toLowerCase() : '';
   // 격자가 칸 배치를 정한다. 계획이 따로 적은 배치 문장은 격자와 어긋날 수 있어 버린다 (장면 편집에서 손으로 적은 것은 쓴다)
   return { layout: '', ...(grid ? { grid } : {}), local: true, panels };
+}
+
+// 계획이 인물 동작 끝에 적은 말풍선 대사
+const SPOKEN = /,?\s*speech bubble,?\s*Text:\s*([\s\S]*?)\s*$/i;
+export interface PageLine { panel: number; name: string; x: number; y: number; text: string }
+/** 페이지의 대사를 읽는 순서대로 (어느 칸 · 어느 인물이 말했는지 함께) */
+export function pageLines(page: Page | null | undefined): PageLine[] {
+  return (page?.panels ?? []).flatMap((panel, index) => (panel.characters ?? []).map(c => ({
+    panel: index, name: c.name ?? '',
+    x: Number.isFinite(c.x) ? c.x! : .5, y: Number.isFinite(c.y) ? c.y! : .5,
+    text: (String(c.prompt ?? '').match(SPOKEN)?.[1] ?? '').replace(/^["“”'‘’]+|["“”'‘’]+$/g, '').trim(),
+  })).filter(line => line.text));
 }
 
 const header = (format: string, n: number) => {
