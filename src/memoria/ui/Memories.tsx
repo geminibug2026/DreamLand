@@ -2,7 +2,7 @@
 import { Btn } from '../../kit';
 import type { FormDefs } from '../../ui';
 import type { MemItem } from '../types';
-import { Chip, Del, Ib, Ico, KindBadge, Meter, None, Revive, Sec, VIS_IC, editBox, pct, safe, showSource, turnTag, useBump, type StOpen } from './parts';
+import { Chip, Del, Ib, Ico, KindBadge, Meter, None, Revive, Sec, VIS_IC, editBox, kindLabel, pct, safe, showSource, turnTag, useBump, type StOpen } from './parts';
 import { parsePhraseList } from '../craft';
 import { MANUAL_MAX, Mx, cut, noMap, onJump } from './viewsShared';
 import { toast } from '../../ui';
@@ -10,11 +10,12 @@ import { t } from '../../i18n';
 import { Tr } from './ReaderView';
 import * as memMod from '../../lib/memory';
 import { useWindow } from './parts';
+import { openPassageDialog } from './Passage';
 
 const memDefs = (owners: string[]): FormDefs => {
   const { KINDS, VIS } = memMod;
   return [
-    { k: 'summary', label: t('memoria.memories.f.summary'), type: 'area', rows: 3 }, { k: 'kind', label: t('memoria.memories.f.kind'), type: 'select', opts: Object.entries(KINDS), third: true }, { k: 'visibility', label: t('memoria.memories.f.visibility'), type: 'select', opts: Object.entries(VIS), third: true }, { k: 'owner', label: t('memoria.memories.f.owner'), third: true, ph: owners.join(', ') },
+    { k: 'summary', label: t('memoria.memories.f.summary'), type: 'area', rows: 3 }, { k: 'kind', label: t('memoria.memories.f.kind'), type: 'select', opts: Object.keys(KINDS).map((k): [string, string] => [k, kindLabel(k)]), third: true }, { k: 'visibility', label: t('memoria.memories.f.visibility'), type: 'select', opts: Object.entries(VIS), third: true }, { k: 'owner', label: t('memoria.memories.f.owner'), third: true, ph: owners.join(', ') },
     { k: 'knowers', label: t('memoria.memories.f.knowers'), type: 'tags', hint: t('memoria.memories.f.knowersHint') },
     { k: 'guessers', label: t('memoria.memories.f.guessers'), type: 'tags', hint: t('memoria.memories.f.guessersHint') },
     { k: 'unaware', label: t('memoria.memories.f.unaware'), type: 'tags', half: true, hint: t('memoria.memories.f.unawareHint') }, { k: 'keepFrom', label: t('memoria.memories.f.keepFrom'), type: 'tags', half: true, hint: t('memoria.memories.f.keepFromHint') },
@@ -81,13 +82,13 @@ export function Memories({ st }: { st: StOpen }) {
   const people = [...new Set([...owners, ...mem.memories.flatMap(m => m.knowers || [])])];
   // 휴대폰에서는 거르는 칸들을 「필터」 단추 뒤로 접는다 (검색칸 · 종류 칩만 늘 보인다). 켜 둔 조건 수를 단추에 적는다
   const activeFilters = [st.kind, st.vis, st.owner, st.only].filter(Boolean).length + (st.sort && st.sort !== 'new' ? 1 : 0) + ((mem.recallMute || []).length ? 1 : 0);
-  return <div className="mm-view" onClick={onJump(st)}><Sec title={t('memoria.memories.title')} desc={t('memoria.memories.desc')} tools={<Btn label={t('common.add')} ic="plus" title={t('memoria.memories.addBtnTitle')} onClick={() => void editMem(st)} />}>
+  return <div className="mm-view" onClick={onJump(st)}><Sec title={t('memoria.memories.title')} desc={t('memoria.memories.desc')} tools={<><Btn label={t('memoria.passage.btn')} ic="mark" title={t('memoria.passage.btnTitle')} onClick={() => openPassageDialog({ chat: st.chat, mem, msgs: st.msgs, onDone: () => st.draw() })} /><Btn label={t('common.add')} ic="plus" title={t('memoria.memories.addBtnTitle')} onClick={() => void editMem(st)} /></>}>
     <div className="mm-toolbar mm-findrow"><input className="inp" type="search" placeholder={t('memoria.memories.searchPh')} aria-label={t('memoria.memories.searchPh')} defaultValue={st.q || ''} onChange={e => { st.q = e.target.value; drawList(); }} />
       <button type="button" className={`btn ghost mm-filtbtn${st.memFilt ? ' on' : ''}`} aria-expanded={String(!!st.memFilt) as 'true' | 'false'} onClick={() => { st.memFilt = !st.memFilt; st.draw(); }}><Ico name="sliders" size={15} /><span>{activeFilters ? t('memoria.memories.filtersOn', { n: activeFilters }) : t('memoria.memories.filters')}</span></button></div>
-    <div className={`mm-filters${st.memFilt ? ' open' : ''}`}><div className="mm-toolbar">{sel('kind', [['', t('memoria.memories.all')], ...Object.entries(KINDS)], t('memoria.memories.f.kind'), true)}{sel('vis', [['', t('memoria.memories.allVis')], ...Object.entries(VIS)], t('memoria.memories.vis'))}{people.length ? sel('owner', [['', t('memoria.memories.allKnowers')], ...people.map(o => [o, o] as const)], t('memoria.memories.ownerOrKnower')) : null}
+    <div className={`mm-filters${st.memFilt ? ' open' : ''}`}><div className="mm-toolbar">{sel('kind', [['', t('memoria.memories.all')], ...Object.keys(KINDS).map((k): [string, string] => [k, kindLabel(k)])], t('memoria.memories.f.kind'), true)}{sel('vis', [['', t('memoria.memories.allVis')], ...Object.entries(VIS)], t('memoria.memories.vis'))}{people.length ? sel('owner', [['', t('memoria.memories.allKnowers')], ...people.map(o => [o, o] as const)], t('memoria.memories.ownerOrKnower')) : null}
       {sel('sort', [['new', t('memoria.memories.sort.new')], ['imp', t('memoria.memories.sort.imp')], ['echo', t('memoria.memories.sort.echo')]], t('memoria.memories.sort'))}{sel('only', [['', t('memoria.memories.all')], ['pin', t('memoria.memories.only.pin')], ['manual', t('memoria.memories.only.manual')], ['off', t('memoria.memories.only.off')], ['retired', t('memoria.memories.only.retired')], ['noep', t('memoria.memories.only.noep')], ['ep', t('memoria.memories.only.ep')]], t('memoria.memories.only'))}</div>
     <div className="mm-toolbar" title={t('memoria.memories.muteTitle')}><input className="inp" type="text" autoComplete="off" placeholder={t('memoria.memories.mutePh')} aria-label={t('memoria.memories.mutePh')} defaultValue={(mem.recallMute || []).join(', ')} onBlur={e => void setMute(e.currentTarget)} onKeyDown={e => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) { e.preventDefault(); e.currentTarget.blur(); } }} /></div></div>
-    {kinds.length ? <div className="mm-kindbar">{kinds.map(([k, n]) => <button key={k} type="button" className={`mm-kindchip k-${safe(k)}${st.kind === k ? ' on' : ''}`} onClick={() => { st.kind = st.kind === k ? '' : k; st.draw(); }}>{KINDS[k]}<small>{String(n)}</small></button>)}</div> : null}
+    {kinds.length ? <div className="mm-kindbar">{kinds.map(([k, n]) => <button key={k} type="button" className={`mm-kindchip k-${safe(k)}${st.kind === k ? ' on' : ''}`} onClick={() => { st.kind = st.kind === k ? '' : k; st.draw(); }}>{kindLabel(k)}<small>{String(n)}</small></button>)}</div> : null}
     <small className="hint">{t('memoria.memories.count', { total: mem.memories.length, shown: items.length }) + (items.length > 200 ? t('memoria.memories.first200') : '')}</small>
     <div className="mm-list mm-st-results">{items.slice(0, shown).map(card)}{more}{items.length ? null : <None text={mem.memories.length ? t('memoria.memories.emptyFiltered') : t('memoria.memories.empty')} />}</div>
   </Sec></div>;

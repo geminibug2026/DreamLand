@@ -508,6 +508,10 @@ export function mergeTraits(base: readonly string[] | null | undefined, add: rea
   }
   return out.slice(0, max);
 }
+/** 특성 칸이 넘치면 처음 적힌 셋(바탕)과 가장 최근 것들을 남긴다 — 앞에서부터 자르면 초반 특성만 남아, 이야기가 드러낸 새 면이 들어올 자리가 없다 */
+export function capTraits(list: string[], max = 10): string[] {
+  return list.length <= max ? list : [...list.slice(0, 3), ...list.slice(-(max - 3))];
+}
 /* 사서가 인물 칸을 밀려 적을 때가 있다 (다른 이름 칸에 "특성: …", 나이 칸에 "직업: …", 달라진 점에 "남긴 말: …") — 그런 값은 받지 않는다 */
 export const startsWithFieldLabel = (v: unknown) => /^\s*[^\s:：]{1,6}(?:\s[^\s:：]{1,4})?\s*[:：]/.test(String(v ?? ''));
 export const looksLikeAlias = (v: unknown) => { const t = String(v ?? '').trim(); return !!t && t.length <= 30 && !/[:：]/.test(t); };

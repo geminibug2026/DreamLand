@@ -115,7 +115,7 @@ function Head({ st }: { st: St }) {
     <div className="mm-head-bar">
       {chats.length ? <RoomPick chats={chats} st={st} /> : <span />}
       <div className="mm-head-acts">
-        {st.chat ? <Btn label={t('memoria.archive.record.label')} ic="feather" cls="primary" title={t('memoria.archive.record.title')} onClick={async () => { await recordNow(st.chat!); void st.reload(); }} /> : null}
+        {st.chat ? <Btn label={t('memoria.archive.record.label')} ic="feather" cls="ghost" title={t('memoria.archive.record.title')} onClick={async () => { await recordNow(st.chat!); void st.reload(); }} /> : null}
         {st.chat ? <Btn label={t('memoria.archive.refresh.label')} ic="refresh" cls="ghost" title={t('memoria.archive.refresh.title')} onClick={refresh} /> : null}
         <ReaderToggle st={st} />
       </div>

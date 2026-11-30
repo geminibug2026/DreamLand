@@ -241,7 +241,7 @@ export const part5: Part5 & ThisType<MemoryApi> = {
   shownFor(mem, msg) { return !mem || !msg ? null : (Array.isArray(mem.shownLog) ? mem.shownLog : []).find(e => e && e.k === `${msg.id}:${msg.sw ?? 0}`) || null; },
   auditRecallEcho(chat, msg, msgs) { return this.received(chat, msg, msgs); },
   /** 최근 답변들에 실린 회상 이력에 한 줄 (at = 그 답변의 메시지 자리, 0부터) */
-  noteRecallHistory(chatId, at, ids) { recallRuns.set(chatId, pushRecallHistory(recallRuns.get(chatId), at, ids)); },
+  noteRecallHistory(chatId, at, ids) { recallRuns.set(chatId, pushRecallHistory(recallRuns.get(chatId), at, ids, 8)); },   // 여덟 번까지 둔다 — 쉬어가기가 그 앞의 답들도 본다
   /**
    * AI 에게 보내는 최근 대화에서도 삼갈 표현을 뺀다 (설정 banInChat — 저장된 대화는 그대로). 모델은 자기 최근 답변을 보고 같은 말을 또 쓴다 — 장부에서만 빼서는 그 고리가 끊기지 않는다.
    * 이어쓰기일 때 이어 쓰는 마지막 답변은 건드리지 않는다 (글이 끊긴다). messages: 보낼 메시지 목록 (그 자리에서 고친다)
@@ -547,7 +547,7 @@ export const part5: Part5 & ThisType<MemoryApi> = {
     for (const s of [...list(src.arcs), ...list(src.chunks)]) { if (!s?.text) continue; mem.arcs.push({ id: 'a' + uid(), from: 0, to: 0, text: cleanMultiline(s.text, 1600), carried: true, carriedFrom: label || '이전 대화' }); n.summaries++; }
     for (const m of list(src.memories)) {   // 고정/수동 기억만 인계
       if (!m?.summary || !(m.pinned || m.manual)) continue;
-      const { av, acv, avm, msgId, retired, ...rest } = m;
+      const { av, acv, avm, msgId, retired, span, ...rest } = m;   // 대목 자리(span)는 이 대화의 메시지를 가리키지 않는다
       mem.memories.push({ ...rest, ...(retired ? { retired: { turn: -1, now: String(retired.now || ''), manual: true } } : {}), id: uid(), turn: T, manual: true, kind: normKind(m.kind), visibility: normVisibility(m.visibility), tags: [...new Set([...(m.tags || []), 'carried'])] }); n.memories++;
     }
     for (const r of list(src.canon)) { if (!r?.key || !r?.value) continue; this.upsertWorldRule(mem, { scope: r.scope || 'session', scopeName: r.scopeName || '', key: r.key, value: r.value }, T); n.canon++; }

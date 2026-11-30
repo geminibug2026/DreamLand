@@ -5,7 +5,7 @@ import { S, uid, now, msgText } from '../../lib/core';
 import { t as tr, getLang } from '../../i18n';
 import type { ChatM, Mem, MemItem, Msg } from '../types';
 import { Memory } from './memory';
-import { cleanStr, low, normKind, parseLoose, visibleProse } from './base';
+import { cleanStr, low, normKind, overlap, parseLoose, visibleProse } from './base';
 import { excerptsFor, turnRanges } from './auditCore';
 import { track } from './audit';
 import { hostNoteOf } from './ties';
@@ -35,9 +35,9 @@ Reply to each question from the records and that question's own notes only. When
 Reply in ${sayIn()}, in one or two short sentences each.
 Reply with one JSON object and nothing else: {"replies":[{"id":"A1","said":"..."}]}`;
 const JUDGE_PROMPT = `Each item has a FACT from a story and what the story's memory SAID when asked about it. Decide how well the memory holds the fact:
-- "kept": it states the same fact (other wording, or correct extra detail, is fine)
-- "blurred": it is close but vague, incomplete, or claims more or less than the fact
-- "wrong": it contradicts the fact, or has the wrong person, thing, place or time
+- "kept": it holds the same event — the same people doing the same thing. Different wording, a synonym, a shorter or longer telling, a missing minor detail, or a stronger or weaker verb for the same act ("demanded" / "forced", "asked" / "told") all count as kept. When in doubt between kept and anything else, choose kept.
+- "blurred": the core of the fact itself is missing — it gets the general area right but leaves out the very thing the fact is about
+- "wrong": it states something that cannot be true if the fact is true — a different person, a different thing, place or time, or the opposite outcome. A difference of wording or emphasis is never "wrong".
 - "blank": it says it does not know
 Reply with one JSON object and nothing else: {"judgments":[{"id":"A1","held":"kept"}]}`;
 
@@ -134,7 +134,9 @@ export const Forgot = {
         const user = ask.map((r, k) => `[A${k + 1}]\nFACT: ${r.f.fact}\nSAID: ${r.said}`).join('\n\n');
         const got = readJudgments(parseLoose(await Memory.call(chat, JUDGE_PROMPT, user, 600, signal, 'check')), ask.length);
         if (stale(chat, mem)) return null;
-        ask.forEach((r, k) => { r.held = got.get(k) || 'wrong'; });
+        ask.forEach((r, k) => { r.held = got.get(k) || 'kept'; });   // 판정을 못 읽었으면 잊었다고 올리지 않는다 (없는 문제를 만들지 않게)
+        // 말만 조금 다르고 같은 낱말로 같은 일을 말하면 흐릿한 것이 아니다 (어긋난다는 판정은 그대로 둔다 — 낱말이 겹쳐도 왼손 · 오른손처럼 틀릴 수 있다)
+        for (const r of ask) if (r.held === 'blurred' && overlap(r.f.fact, r.said) >= 0.4) r.held = 'kept';
       }
       const alive = new Set(mem.memories.filter(m => !m.disabled).map(m => m.id)), holes: ForgotHole[] = [];
       let kept = 0, mended = 0;

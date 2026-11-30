@@ -181,6 +181,15 @@ export interface Part3 {
   formatCharacterLine(c: CastLine): string;
 }
 
+/** 입력 없이 이어 받을 때 찾을 말 — 마지막 답의 끝 몇 문장 (600자 안에서 문장 머리에 맞춘다) */
+export function sceneTail(text: unknown, max = 600): string {
+  const t = String(text ?? '').trim();
+  if (t.length <= max) return t;
+  const cut = t.slice(-max);
+  const at = cut.search(/(?<=[.!?。…"”」』\n])\s*\S/u);
+  return (at > 0 && at < max * 0.5 ? cut.slice(at) : cut).trim();
+}
+
 export const part3: Part3 & ThisType<MemoryApi> = {
   /** 요약 호출에 붙이는 앞선 요약들 — 이름 · 시간 · 장소 · 관계가 이어지게 (사건을 되풀이하라는 뜻이 아니다). beforeTurn 을 주면 그보다 앞선 요약만 시간순으로 붙인다 */
   previousSummariesForContext(mem, beforeTurn) {
@@ -939,7 +948,8 @@ export const part3: Part3 & ThisType<MemoryApi> = {
     // 사용자 입력은 마지막 답변보다 뒤에 쓴 것일 때만 질의가 된다. 입력 없이 이어 받거나(이어 쓰기 · 풀사칭) 다시 받을 때 "마지막 사용자 입력"은
     // 수십 턴 전 것일 수 있고, 그걸로 찾으면 그때의 옛 장면이 끌려온다 — 그때는 마지막 장면의 끝으로 찾는다
     const fresh = lastRole === 'user';
-    const query = narrator ? (fresh ? lastText : lastText.slice(-2400)) : fresh ? (users[0] || '') : (scene.slice(-2400) || lastAny || '');
+    // 이어 받을 때 찾을 말은 마지막 답의 끝 몇 문장만 — 답 전체를 넣으면 이름 · "처음" · "그때" 같은 말이 한꺼번에 걸려 엉뚱한 기억이 딸려 온다
+    const query = narrator ? (fresh ? lastText : sceneTail(lastText)) : fresh ? (users[0] || '') : (sceneTail(scene) || lastAny || '');
     return { query, aux: narrator || !fresh ? [] : users.slice(1), scene, recentText: low(last4.join('\n')) };
   },
   /**
@@ -1237,7 +1247,7 @@ export const part3: Part3 & ThisType<MemoryApi> = {
       const bonus = (entityHit ? 0.08 + Math.min(0.1, (hitEnts.length - 1) * 0.05) : 0) + (indirectEntityHit ? 0.04 : 0) + (hintSure ? (ownCue ? (entityHit ? 0.2 : 0.13) : 0.07) : 0) + (presenceHit ? 0.05 : 0) + lastingBonus + rareBoost;
       const score = (W.c * Math.max(0, c) + W.lex * lex + W.imp * (m.importance || 0) + W.rec * rec + bonus + quoteBonus + temporalBias) * cool * era * settled * retiredMult;
       // 상황이 담긴 말("이안, 크림 수프 먹어 봐")에서 불린 사람에게 늘 따라붙는 것 — 점수가 낮아도 후보에 남긴다 (아래에서 자리를 따로 준다)
-      const situationalLasting = !!(m.lasting && !m.retired && entityHit && !casual && !shortQ && !pastQ && !earlyQ && substance >= 2);
+      const situationalLasting = !!(m.lasting && !m.retired && entityHit && !selfOnly && !casual && !shortQ && !pastQ && !earlyQ && substance >= 2);
       if (score < cfg.minScore && !situationalLasting) continue;
       cands.push({ m, score, v: v.sum, nameOnlyRisk: entityHit && hasTopic && !topicHit, topicHit, situationalLasting, whoKeys: hitEnts.map(keyOf) });
       const ctxLoc = m.turn != null ? turnLocationMap(mem)?.get(m.turn) || '' : '';

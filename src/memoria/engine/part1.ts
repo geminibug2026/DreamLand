@@ -371,6 +371,11 @@ export const part1: Part1 & ThisType<MemoryApi> = {
       syncDaysToDates(mem.turns); mem.clockDays = mem.turns.reduce((a, t) => a + (t.days || 0), 0);
       changed = true;
     }
+    // 끝 메시지가 사라진 대목(분기 · 되감기 · 삭제로 잘림) — 직접 적은 기억이지만 그 일이 없던 일이 됐다
+    if (byId.size && mem.memories.some(m => m.span)) {
+      const before = mem.memories.length; mem.memories = mem.memories.filter(m => !(m.span && !byId.has(m.span.to)));
+      if (mem.memories.length !== before) { changed = true; this.logActivity('update', t('memoria.passage.logDropped', { n: before - mem.memories.length })); }
+    }
     // 지워진 답을 읽어 둔 사서의 답은 다시 쓸 일이 없다 (분기 · 되감기 · 삭제로 잘린 뒤)
     if (Array.isArray(mem.recCache) && mem.recCache.length) {
       const kept = mem.recCache.filter(c => c && byId.has(String(c.k).split(':')[0]));
@@ -553,6 +558,7 @@ export const part1: Part1 & ThisType<MemoryApi> = {
     // 관계선: 이 턴에 적힌 단계만 걷어낸다 — 그 앞 단계가 다시 현재가 되고, 남는 단계가 없으면 줄 자체가 사라진다.
     // 이 턴이 같은 계단을 고쳐 쓴 것이었으면 고치기 전 글로, 새 계단을 놓은 것이었으면 그 계단을 걷어낸다
     for (const b of mem.bonds || []) b.log = (b.log || []).flatMap(e => (e.manual || !e.msgId || e.msgId !== msgId ? [e] : e.was ? [e.was] : []));
+    if (msgId) for (const b of mem.bonds || []) if (b.said?.length) { b.said = b.said.filter(x => x.msgId !== msgId); if (!b.said.length) delete b.said; }   // 이 답변에서 센 말씨 표본
     mem.bonds = (mem.bonds || []).filter(b => b.log.length);
     dropTies(mem, msgId);   // 이 답변이 붙인 인연 읽기 · 전환점
     mem.items = mem.items.filter(x => x.msgId !== msgId || x.manual || (x.updated ?? x.first ?? x.turn) !== (x.first ?? x.turn));   /* 이 턴에 처음 적힌 물건만 지운다 — 뒤 턴이 고친 물건은 남긴다 (맞추기가 생성 · 갱신 턴이 모두 사라졌는지 본다) */ mem.milestones = mem.milestones.filter(x => x.msgId !== msgId || x.manual);
@@ -570,6 +576,7 @@ export const part1: Part1 & ThisType<MemoryApi> = {
     mem.items.forEach(x => mv(x, 'turn', 'first', 'updated', 'dormant'));
     for (const c of mem.cast) { mv(c, 'first', 'updated', 'prevTurn', 'coreTurn'); for (const l of c.lines || []) if (l.msgId) mv(l, 'turn'); for (const g of c.growth || []) if (g.msgId) mv(g, 'turn'); }   // 직접 적은 줄(턴 0)은 턴 번호가 아니다
     for (const b of mem.bonds || []) for (const e of b.log || []) { mv(e, 'turn'); if (e.was) mv(e.was, 'turn'); }
+    for (const b of mem.bonds || []) for (const x of b.said || []) mv(x, 'turn');
     moveTies(mem, sh);
     const span: (c: { from: number; to: number }) => void = c => { if (d < 0) { if (c.from > at) c.from--; if (c.to >= at) c.to--; } else { if (c.from >= at) c.from++; if (c.to >= at) c.to++; } };
     for (const c of [...mem.chunks, ...mem.arcs]) { if (c.carried) continue; span(c); for (const sc of Array.isArray(c.src) ? c.src : []) span(sc); }   // 이어받은 요약의 범위는 이 대화의 축이 아니다

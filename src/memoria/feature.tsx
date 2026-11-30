@@ -12,6 +12,7 @@ import { installConfigEvents } from '../memoria/ui/Config';
 import { Ib, Ico, KindBadge, Meter, None, SceneLine, Sec, cur, ensureCfg, isCur, msgsOf, saveCfg, turnTag } from '../memoria/ui/parts';
 import { secName } from '../memoria/ui/Overview';
 import { backfill, recordNow } from '../memoria/ui/Tools';
+import { openPassageDialog } from '../memoria/ui/Passage';
 import { Memory, Auditor } from '../lib/memory';
 import { X } from '../lib/hooks';
 import { chatApi } from '../chat/actions';
@@ -221,6 +222,19 @@ export function setupMemoria() {
     const mem = await M.load(chat!.id), turn = M.turnOfMsg?.(mem, msg.id), no = cur().msgs.indexOf(msg) + 1;
     if (!turn) return toast(t('memoria.feat.act.memsNoTurn', { n: no }));
     openModal({ title: t('memoria.feat.act.memsTitle', { n: no }), wide: true, body: <MsgMemories mem={mem} turnMsgId={turn.msgId} />, actions: [{ label: t('common.close') }, { label: t('memoria.feat.archive'), ic: 'book', onclick: () => openArchive(chat!, 'memories') }] });
+  } });
+
+  /** 대목 적기 — 한 메시지에서 누르면 한쪽 끝을 잡고, 다른 메시지에서 한 번 더 누르면 그 사이를 적는 창이 열린다 (같은 메시지를 다시 누르면 그만둔다) */
+  let passageMark: { chatId: string; msgId: string } | null = null;
+  x.actions.push({ owner: OWNER, id: 'memoria-passage', get label() { return t('memoria.passage.act'); }, icon: 'mark', run: async (msg, chat) => {
+    if (!chat) return;
+    const msgs = cur().msgs, at = msgs.indexOf(msg), other = passageMark && passageMark.chatId === chat.id ? msgs.findIndex(m => m.id === passageMark!.msgId) : -1;
+    if (at < 0) return;
+    if (other < 0) { passageMark = { chatId: chat.id, msgId: msg.id }; return toast(t('memoria.passage.marked', { n: at + 1 })); }
+    passageMark = null;
+    if (other === at) return toast(t('memoria.passage.unmarked'));
+    const mem = await M.load(chat.id);
+    openPassageDialog({ chat, mem, msgs, from: Math.min(at, other), to: Math.max(at, other), onDone: () => { for (const st of alive()) st.draw(); } });
   } });
 
   /** 이 답(지금 보이는 스와이프)을 만들 때 실린 기억과 아깝게 빠진 기억 — 왜 실렸는지 보고, 그 자리에서 고정할 수 있다 (모델 호출 없음) */

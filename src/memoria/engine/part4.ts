@@ -11,7 +11,7 @@ import { statusOneLine } from '../scene';
 import { hasPhrase, stripPhrases, diffStableEntries, shouldRefreeze, pickPledges, pledgeHeldBack, stripOpenLines, isEndedValue, threadTouched, keptMilestones, wordsOf, isStopWord, cjkStop, bookendOrder } from '../craft';
 import { addressTermsIn, tallyAddress, pickDeadlines, storyDays, personNowLine, titleTargets, saysTitle } from '../stage';
 import type { AddressHit, AddressPerson, AddressRow } from '../stage';
-import { dayOnFile } from './part2';
+import { dayOnFile, dayLog, speechBetween } from './part2';
 import { pickBeats, beatLines } from '../calendar';
 import { VOICE_LINES, PACE_LINES, PLAN_HEAD } from '../directives';
 import { personaNameOf } from './part6';
@@ -154,6 +154,8 @@ const ADDRESS_SPAN = 80;
 const RETURN_AFTER = 12;
 /** "방금 다시 나왔다"를 가리는 범위(메시지 수) — 최근 RETURN_FRESH 개보다 앞선 RETURN_QUIET 개에 이름이 없어야 한다 */
 const RETURN_FRESH = 8, RETURN_QUIET = 24;
+/** 원문이 "확실히 보인다"고 칠 최근 대화의 상한(토큰) — 이보다 앞은 컨텍스트에 들어 있어도 요약 · 회상을 겹쳐 싣는다 */
+export const FIT_SURE_TOKENS = 24000;
 /** 메시지 → 그 메시지에서 찾은 부름말 (본문 · 화자 · 상대 · 인물 명단이 같을 때만 다시 쓴다) */
 const addressCache = new WeakMap<Msg, { key: string; hits: AddressHit[] }>();
 /** 소설 모드에서 글쓴이 자리에 두는 이름 — 어느 인물도 아니다 */
@@ -171,7 +173,8 @@ export const part4: Part4 & ThisType<MemoryApi> = {
     const recallCandidates = [...r.pinned, ...r.triggered, ...r.selected], publicRecall: MemItem[] = [], protectedRecall: MemItem[] = [];
     // 아직 원문으로 프롬프트에 실리는 구간의 기억은 회상으로 다시 싣지 않는다 — 몇 턴 전 일을 "기억"으로 또 끌어와 장면이 뒤로 돌아가게 만든다
     const shown = this.visibleTurns(chat, mem, opt.msgs);
-    for (const m of recallCandidates) { if (!m.pinned && !m.manual && (T - 1 - (m.turn ?? 0) <= 1 || shown.has(m.turn ?? -1))) continue; (m.visibility === 'public' ? publicRecall : protectedRecall).push(m); }
+    // 직접 적은 기억은 턴에 매이지 않아 늘 후보지만, 대목 적기로 적은 기억(span)은 그 대목의 원문이 아직 보이는 동안에는 겹쳐 싣지 않는다 (고정하면 싣는다)
+    for (const m of recallCandidates) { if (!m.pinned && (!m.manual || m.span) && (T - 1 - (m.turn ?? 0) <= 1 || shown.has(m.turn ?? -1))) continue; (m.visibility === 'public' ? publicRecall : protectedRecall).push(m); }
     // 장부의 장면 · 상태는 몇 답변 늦게 기록된다(묶어 기록 · 기록 지연). 얼마나 늦었는지 알려 "지금"으로 읽지 않게 한다
     const lag = this.recordLag(mem, opt.msgs);
     const notes = this.markOutdatedRecall([...publicRecall, ...protectedRecall], mem);
@@ -181,6 +184,21 @@ export const part4: Part4 & ThisType<MemoryApi> = {
     // 떡밥의 나이는 마지막으로 움직인 때(다시 적힘 · 언급 · "지금" 줄)부터 센다
     // 작가 계획은 서약 줄로 싣지 않는다 — 문구가 곧 답이라, 가린 줄만 따로 싣는다
     const locks = pickPledges(mem.pledges.filter(l => normLockKind(l.kind) !== 'author_plan').map(l => ({ ...l, kind: normLockKind(l.kind), turnIndex: threadTouched(l) + 1 })), { turnNow: T, sceneText: threadScene, overlap });
+    {
+      // 맺힌 마음은 풀리는 조건이 흐려 쌓이기 쉽고, 비슷한 말이 여러 줄 실리면 같은 속마음을 답마다 되풀이하게 된다 — 사람마다 최근 둘까지 (직접 적은 것 · 고정한 것은 그대로)
+      const seen = new Map<string, number>(), drop = new Set<string>();
+      for (const l of [...locks].sort((a, b) => (b.turn || 0) - (a.turn || 0))) {
+        if (normLockKind(l.kind) !== 'feeling' || l.manual || (l as Pledge).pinned) continue;
+        // 누구의 마음인가 — 적힌 주인이 없으면(사서는 대개 비워 둔다) 글에서 가장 먼저 나오는 인물로 본다
+        const sum = low(l.summary || '');
+        const named = l.owner ? null : mem.cast.map(c => ({ c, at: Math.min(...[c.name, ...(c.aka || [])].filter(n => n && String(n).length >= 2).map(n => { const i = sum.indexOf(low(n)); return i < 0 ? Infinity : i; }), Infinity) }))
+          .filter(x => x.at < Infinity).sort((x, y) => x.at - y.at)[0]?.c;
+        const k = ekey(l.owner || named?.name || '') || '_';
+        seen.set(k, (seen.get(k) || 0) + 1);
+        if (seen.get(k)! > 2) drop.add(l.id);
+      }
+      if (drop.size) for (let i = locks.length - 1; i >= 0; i--) if (drop.has(locks[i].id)) locks.splice(i, 1);
+    }
     const plans = mem.pledges.filter(l => normLockKind(l.kind) === 'author_plan' && l.status === 'active' && l.veil).slice(-4).map(l => ({ id: l.id, veil: String(l.veil) }));
     const rules = mem.canon.slice(-8), scene: PacketScene = this.scene(mem);
     // 가장 최근 상태창 — 옛 답변이 숨겨지거나 막간이 끼어도 시간 · 날짜 · 장소가 이어지게. 다시 생성하는 중이면 지금 다시 쓰는 답변의 상태창은 빼고 그 앞의 것을 알려준다
@@ -197,6 +215,13 @@ export const part4: Part4 & ThisType<MemoryApi> = {
       if (low(s.entity) === 'scene' && (slot === 'location' || slot === 'date')) sceneAnchorTurn = Math.max(sceneAnchorTurn, s.turn || 0);
       if ((slot === 'location' || slot === 'whereabouts') && s.claim !== 'belief') moveAnchor.set(low(s.entity), Math.max(moveAnchor.get(low(s.entity)) || 0, s.turn || 0));
     }
+    // 날이 바뀌면 장면도 바뀐 것이다 — 같은 집 안이라 장소가 다시 적히지 않아도, 어젯밤의 기분 · 몸 상태 · 하던 일이 다음 날까지 따라가지 않게
+    // (이야기 시계를 쓸 때만. 다친 곳처럼 오래가는 것은 휘발성 칸이 아니라 그대로 남는다). 날은 장면 줄의 "며칠째"와 같은 셈(dayLog)으로 센다
+    const dayAt = cfg.storyClock !== false ? dayLog(mem.turns) : null, today = dayAt?.length ? dayAt[dayAt.length - 1] : 1;
+    const filedEarlierDay = (s: StatusRow) => !!dayAt && (dayAt[s.turn ?? -1] ?? today) < today;
+    // 인물이 하던 일이 마지막으로 적힌 턴 — 그보다 먼저 적힌 "있는 자리"는 지난 자리다 ("소파에서 도면 검토"가 적혔는데 "안방 침대"가 남는 것)
+    const actAnchor = new Map<string, number>();
+    for (const s of mem.status) { if (canonSlot(s.slot) !== 'activity' || s.claim === 'belief') continue; actAnchor.set(low(s.entity), Math.max(actAnchor.get(low(s.entity)) || 0, s.turn || 0)); }
     // 장면 우선: 최근 메시지에 이름(다른 이름 포함)이 나온 인물을 먼저 — 인원이 많은 대화에서 "지금 장면에 있는" 인물이 상한(10명)에 잘리지 않게.
     // 사서가 적어 둔 "지금 장면에 있는 사람들"도 함께 본다 — 최근 몇 메시지에 이름이 안 불려도 자리에 있는 사람
     const sceneHay = `${inp.recentText || ''}\n${low(scene.present || '')}`;
@@ -216,8 +241,11 @@ export const part4: Part4 & ThisType<MemoryApi> = {
         if (isEndedValue(s.value) && !s.manual) return age <= 6;   // "다 나았다 · 빈손 · 없음"은 바뀐 직후에만 알려 주면 된다 — 계속 실으면 없는 것을 자꾸 떠올리게 한다
         if (VOLATILE.has(canonSlot(s.slot))) {   // 휘발성 줄(활동 · 복장 · 기분 등)은 장면이 지나거나 당사자가 자리를 옮기면 무효 — 싣지 않는다 (서고에는 남는다)
           if (s.turn < Math.max(sceneAnchorTurn, moveAnchor.get(low(s.entity)) || 0)) return false;
+          if (filedEarlierDay(s)) return false;
           return age <= 16;
         }
+        // 인물이 "있는 자리" — 장면의 장소가 바뀌었거나, 그 뒤에 하던 일이 새로 적혔거나, 날이 바뀌었으면 지난 자리다 (자리에 없는 사람의 행방 whereabouts 는 그대로 둔다 · 직접 적은 줄도 그대로)
+        if (canonSlot(s.slot) === 'location' && low(s.entity) !== 'scene' && s.manual !== true && (s.turn < sceneAnchorTurn || s.turn < (actAnchor.get(low(s.entity)) || 0) || filedEarlierDay(s))) return false;
         return age <= 40 || s.manual === true || stateInScene(s);   // 오래 그대로인 상태는 그 인물이 장면에 있을 때만 — 자리에 없는 사람의 옛 상태는 다시 등장할 때 돌아온다 (직접 적은 줄은 그대로 싣는다)
       })
       .map(s => ({ s, scene: stateInScene(s) ? 1 : 0 })).sort((a, b) => (b.scene - a.scene) || ((b.s.turn || 0) - (a.s.turn || 0))).slice(0, 12).map(x => x.s);
@@ -383,6 +411,7 @@ export const part4: Part4 & ThisType<MemoryApi> = {
     }
     // 지금 사이: 장면에 함께 있는 사람들끼리의 인연 읽기와 가장 늦은 전환점 몇 줄 — 얼려 둔 관계선보다 새것이라 매 턴 바뀌는 구간에 싣는다 (모델 호출 없음)
     const between = standRows(this, mem, new Set([...sceneNames, meKey].filter(Boolean)), Math.max(0, Math.min(6, Math.round(Number(cfg.feelingLines) || 0))));
+    for (const f of between) { const b = (mem.bonds || []).find(x => !x.disabled && ekey(x.from) === ekey(f.from) && ekey(x.to) === ekey(f.to)), sp = speechBetween(b?.said); if (sp) f.speech = sp.current; }   // 그 사이의 지금 말씨 (고정 장부에서는 관계선이 얼어 있어 여기에 함께 싣는다)
     return { between, absent, cards, minds, misbeliefs, plans, milestoneRoots: new Set(rootMiles.map(e => e.id)), trackerLine, returning, driftNotes: driftNoteLines(mem, opt.msgs, cfg.driftNote !== false), voice: String(cfg.recallVoice || 'natural'), pace: String(cfg.storyPace || 'normal'), bonds, voices, banned, styleGuard: cfg.styleGuard !== false, recallQuotes: cfg.recallQuotes !== false, banTell: cfg.banTell === true,
       lag, publicRecall: publicRecallDeduped, protectedRecall, hiddenProtected: r.hidden, locks, rules, scene, states, characters, milestones, items, summaries, supervisorPlan, narratorMode, turnNow: T, storyAges, storyTotalDays, storyDay, storyNow,
       sources: this.dossierPick(mem, query, recallContext), recallCandidates, trace: r.trace, recallIntent: r.intent || '', recallShort: !!r.shortQ, recallCentered: !!r.centered, notes, recent, unaware, deadlines, nowIds, address, transcript,
@@ -426,6 +455,7 @@ export const part4: Part4 & ThisType<MemoryApi> = {
     const chars = takeFirst(P.characters || [], charLimit);
     if (chars.length) {
       stable.push('## Cast (who they are — how they began, their voice, and what the story has changed; where the story has changed someone, that is how they are now)');
+      stable.push('(Traits and voice are the grain of a person, not a script: how warm, guarded or blunt they are in a given line follows where the bond stands now and what this moment holds — shifting by degrees, never a sudden swap of personality.)');
       // 누가 장면에 있는지는 글을 쓰는 모델이 지금 대화를 보고 가린다 — 이름으로 짐작해 카드를 한 줄로 줄이지 않는다 (짐작이 빗나가면 정작 장면에 들어온 사람이 한 줄로만 실렸다). 자리가 모자라면 예산 단계가 인물 수를 줄인다
       chars.forEach(c => entry('Cast', c.id || c.name, this.formatCharacterLine({ ...c, sceneNow: false, brief: false })));
     }
@@ -462,22 +492,31 @@ export const part4: Part4 & ThisType<MemoryApi> = {
     }
     if (P.locks.length) {
       // "지금 일어나는 일"이 아니라 "깔려 있는 압력"임을 밝힌다 — 모델이 서약 소재를 매 턴 억지로 무대에 올리거나 성급히 풀어 버리지 않게
-      stable.push('## Pledges (what the story must keep — a secret stays known only to the people its entry names, an open thread stays open. An entry may describe something from long ago; it is kept, not happening now: standing pressure in the background, not events happening right now; never rush to stage or resolve them. A [foreshadow] entry is a setup waiting for its payoff: let it surface when the story is ready, not before)');
+      stable.push('## Pledges (what the story keeps — a secret stays with the people its entry names, an open thread stays open. These are standing background, kept rather than happening now; they surface when the scene reaches them, at the pace of the story. A [foreshadow] entry waits for its payoff)');
       for (const l of P.locks) entry('Pledges', l.id || l.summary, `- [${normLockKind(l.kind)}] ${l.summary}${normLockKind(l.kind) === 'feeling' && (l.cause || l.needs) ? ` (${[l.cause ? `from: ${l.cause}` : '', l.needs ? `would ease if: ${l.needs}` : ''].filter(Boolean).join('; ')})` : ''}${l.latest?.text ? ` — now: ${l.latest.text}` : ''}`);
     }
     // 어긴 약속 · 새어 나간 비밀: 풀린 서약은 장부에서 빠지지만, 어긴 것은 그 일을 당한 사람의 마음에 남는다 — 다시 꺼내 무대에 올리라는 뜻이 아니라 대하는 태도에 배어 있게
-    if (P.broken?.length) { stable.push('## Broken (promises someone failed or went back on, secrets let out against their keeper — already over, but the people it was owed to have not forgotten: let it color how they treat the one who broke it, without restaging it)'); for (const l of P.broken) entry('Broken', l.id, `- [${normLockKind(l.kind)}] ${l.summary}${l.resolution ? ` — ${l.resolution}` : ''}`); }
+    if (P.broken?.length) { stable.push('## Broken (promises broken and secrets let out — already over, but remembered by the people it was owed to: it colors how they treat the one who broke it)'); for (const l of P.broken) entry('Broken', l.id, `- [${normLockKind(l.kind)}] ${l.summary}${l.resolution ? ` — ${l.resolution}` : ''}`); }
     if (P.plans?.length) { stable.push(PLAN_HEAD); for (const p of P.plans) entry('Plan', p.id, `- ${p.veil}`); }
     // ── 여기부터는 매 턴 달라지는 구역 (캐시가 다시 쓰이는 구간은 여기서 끝난다)
     const lines: string[] = [], quotesOn = withExcerpts && P.recallQuotes !== false, lineOpt = { ages: P.storyAges, T: P.turnNow, banned, notes: P.notes, unaware: P.unaware, absent: P.absent };
+    // 얼린 장부를 따로 실으면 서약이 먼 위쪽으로 올라가 힘이 빠진다 — 지금 지켜야 할 비밀만은 최근 대화 옆에도 짧게 남긴다 (고정한 것 · 최근 것부터 넷)
+    if (stableMode) {
+      const quiet = P.locks.filter(l => ['keep_secret', 'knowledge_gap'].includes(normLockKind(l.kind)))
+        .sort((a, b) => (Number(Boolean(b.pinned)) - Number(Boolean(a.pinned))) || ((b.turnIndex || 0) - (a.turnIndex || 0))).slice(0, 4);
+      if (quiet.length) {
+        lines.push('## Still Secret (each stays with the people its entry names)');
+        for (const l of quiet) lines.push(`- ${cleanStr(l.summary, 160)}${l.latest?.text ? ` — now: ${cleanStr(l.latest.text, 100)}` : ''}`);
+      }
+    }
     if (stableMode) { const recalled = P.summaries.find(s => s.recalled); if (recalled && summaryLimit > 0) lines.push(`## Recalled Chapter (a much earlier chapter — surfaced because it relates to now)\n-${summaryBody(recalled)}`); }
     if (P.recent?.length && recentLimit > 0) { lines.push('## Recent Turns (not yet folded into the story digest)'); for (const t of P.recent) lines.push('- ' + t); }
     const recall = takeFirst(P.publicRecall, recallLimit);
     if (recall.length) {
       // 먼 과거 회상: 이야기 속에서 오래된 기억이 실릴 때만 다루는 법을 일러 준다
       lines.push(P.storyAges && recall.some(m => (P.storyAges!.get(m.turn!) ?? 0) >= 30)
-        ? '## Recalled Moments (relevant to now — background only: most replies need none of these on the page, and a moment already brought up once is not brought up again. Entries marked "ago in-story" are the distant past, never the present scene)'
-        : '## Recalled Moments (relevant to now — background only: most replies need none of these on the page, and a moment already brought up once is not brought up again)');
+        ? '## Recalled Moments (background relevant to now — bring one onto the page only where the scene calls for it, and once is enough. Entries marked "ago in-story" are the distant past, not the present scene)'
+        : '## Recalled Moments (background relevant to now — bring one onto the page only where the scene calls for it, and once is enough)');
       // 인용은 위쪽 회상부터 채운다 — 예산이 빠듯할 때 전부 떼는 대신 가장 잘 맞는 몇 줄만 남긴다
       // 가운데 놓인 글은 모델이 잘 놓친다 — 가장 맞는 기억을 맨 앞과 맨 끝에, 나머지를 가운데에 둔다. 인용은 원래 순위대로 위쪽 기억부터 준다
       bookendOrder(recall.map((m, i) => ({ m, i }))).forEach(({ m, i }) => lines.push(this.formatMemoryLine(m, quotesOn && i < excerptLimit, lineOpt)));
@@ -499,7 +538,7 @@ export const part4: Part4 & ThisType<MemoryApi> = {
     }
     if (P.hiddenProtected > 0) lines.push(`(The archive holds ${P.hiddenProtected} more entries sealed from this scene. Do not guess what they contain.)`);
     const sources = takeFirst(P.sources || [], sourceLimit);
-    if (sources.length) { lines.push('## Source Excerpts (background reference from imported documents — everything above outranks these; never force them into the scene)'); for (const s of sources) lines.push(`- [${s.title}] ${cleanMultiline(s.text, 900)}`); }
+    if (sources.length) { lines.push('## Source Excerpts (background reference from imported documents — everything above outranks these; use only what fits the scene)'); for (const s of sources) lines.push(`- [${s.title}] ${cleanMultiline(s.text, 900)}`); }
     if (P.scene?.any || P.storyNow || (P.storyDay || 0) > 1) {   // 장면 정보가 없어도 "지금이 언제인지 · 며칠째"는 싣는다
       const bits: string[] = [], bar = P.scene?.status;
       // 대화 속 상태창은 장부의 시간 · 장소보다 새롭고 정확하다 — 있으면 그것을 기준으로 삼는다
@@ -544,11 +583,12 @@ export const part4: Part4 & ThisType<MemoryApi> = {
     }
     if (P.between?.length && stateLimit > 0) {
       // 지금 사이 — 장면에 함께 있는 사람들의 인연 읽기와 가장 늦은 전환점. 고정 장부의 관계선보다 새것이다
-      lines.push('## Between Them Now (people sharing this scene: how each tie reads and its latest pivot, newer than Bonds where the two differ — let it color manner and choices, and never announce it)');
+      lines.push('## Between Them Now (people sharing this scene: how each tie reads and its latest pivot, newer than Bonds where the two differ — it shows in manner and choices, not in statements)');
       for (const f of P.between) {
         const r = f.read, reads = [r.word ? `"${r.word}"` : '', typesText(r.types)].filter(Boolean).join(', ');
         const turned = f.now ? `latest pivot (${f.way}): ${f.was ? `${f.was} → ` : ''}${f.now}${f.why ? `, because ${f.why}` : ''}` : '';
-        lines.push(`- ${f.from} → ${f.to}: ${[reads, turned].filter(Boolean).join('; ')}`);
+        const speech = stableMode && f.speech ? `speaks to them: ${f.speech} speech` : '';
+        lines.push(`- ${f.from} → ${f.to}: ${[reads, turned, speech].filter(Boolean).join('; ')}`);
       }
     }
     if (P.deadlines?.length && stateLimit > 0) {
@@ -566,11 +606,11 @@ export const part4: Part4 & ThisType<MemoryApi> = {
       if (volatileStates.length) { if (persistent.length) lines.push('(scene-volatile — verify against the visible chat before relying on these:)'); for (const s of volatileStates) lines.push(fmtState(s)); }
     }
     if (P.minds?.length && protectedLimit > 0 && stateLimit > 0) {
-      lines.push('## On Their Minds (what each one privately carries — it may color how they act and what they leave unsaid; no one else knows it, and it is never spoken as written)');
+      lines.push('## On Their Minds (what each one privately carries — it colors how they act and what they leave unsaid; no one else knows it, and it stays unspoken)');
       for (const m of P.minds) lines.push(`- ${m.name}: ${m.lines.join(' / ')}`);
     }
     if (P.misbeliefs?.length && protectedLimit > 0 && stateLimit > 0) {
-      lines.push('## Quiet Misreadings (background lens only — NEVER voice, monologue, or drag this in unless the scene directly touches it. When relevant, let it color a brief hesitation, word choice, or boundary; most replies should ignore it completely. Drop it once the scene plainly disproves it.)');
+      lines.push('## Quiet Misreadings (a background lens — where the scene directly touches it, it colors a brief hesitation, a word choice, a boundary; otherwise it stays out of the reply. Drop it once the scene plainly disproves it.)');
       for (const mb of P.misbeliefs) lines.push(`- ${mb.name} still assumes: ${mb.summary} (does not know otherwise yet)`);
     }
     if (P.trackerLine && stateLimit > 0) lines.push(P.trackerLine);
@@ -581,7 +621,7 @@ export const part4: Part4 & ThisType<MemoryApi> = {
     }
     if (P.voices?.length && stateLimit > 0) {
       // 요약은 서술자 말투로 쓰이고 옛 원문은 숨겨진다 — 장면에 있는 인물이 실제로 했던 말을 몇 줄 보여 말투를 붙잡아 둔다. 견본일 뿐 대사가 아니다
-      lines.push('## Voices (lines these characters really said earlier — match how they sound; never repeat or paraphrase the lines themselves)');
+      lines.push('## Voices (lines these characters really said earlier — a sample of how they sound; write new lines in that voice)');
       for (const v of P.voices) lines.push(`- ${v.name}: ${v.lines.map(l => `"${l}"`).join(' / ')}`);
     }
     if (P.driftNotes?.length && stateLimit > 0) lines.push(...P.driftNotes);   // 검사가 찾은 어긋남 — 최근 대화 가까이에 둔다
@@ -764,7 +804,8 @@ export const part4: Part4 & ThisType<MemoryApi> = {
     const seen = new Set<string>(); if (!Array.isArray(msgs) || !msgs.length) return seen;
     // 대화 창에 원문으로 들어갈 범위를 넉넉하지 않게(작게) 어림한다 — 작게 잡으면 겹치는 회상이 조금 남을 뿐이지만, 크게 잡으면 실제로 잘려 나간 일을 잊게 된다
     const P = chat ? S.presetFor(chat) : null, cfg = this.cfg();
-    const room = Math.max(1500, ((Number(P?.contextSize) || 32000) - (Number(P?.maxTokens) || 2048)) * 0.5), cap = cfg.trim ? Math.max(1, Number(cfg.keepRecent) || 20) : Infinity;
+    // 한도가 아주 큰 모델(수십만 토큰)에서는 글이 들어가 있어도 먼 앞쪽은 흐리게 읽힌다 — 확실히 읽히는 만큼(FIT_SURE_TOKENS)만 센다. 그 앞은 원문이 실려 있어도 요약 · 회상이 함께 받친다
+    const room = Math.max(1500, Math.min(((Number(P?.contextSize) || 32000) - (Number(P?.maxTokens) || 2048)) * 0.5, FIT_SURE_TOKENS)), cap = cfg.trim ? Math.max(1, Number(cfg.keepRecent) || 20) : Infinity;
     let used = 0, n = 0;
     for (let i = msgs.length - 1; i >= 0; i--) {
       const m = msgs[i]; if (!m || m.hidden || (m.role !== 'user' && m.role !== 'assistant')) continue;

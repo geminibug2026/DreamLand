@@ -48,6 +48,8 @@ export interface MemItem {
   links?: string[];
   /** 회상 단서 판 (1 = 걸릴 만한 낱말 · 상태를 묻는 말까지 받은 기억). 없으면 옛 기억 — 단서 달기 대상 */
   cueRev?: number; /** 단서를 물었는데 답에서 빠진 횟수 (두 번이면 그만 묻는다) */ cueTry?: number;
+  /** 대목 적기로 적은 기억 — 그 대목의 처음 · 끝 메시지 id (같은 대목을 다시 적으면 이 기억을 고쳐 쓴다) · 대목의 짧은 이름 */
+  span?: { from: string; to: string }; label?: string;
   /** 인물의 오해 · 착각 (옵션 misbeliefTracking) — 일반 회상에서 빠지고 3중 관문으로 조용히 주입 */
   misbelief?: boolean;
   /** 오해와 어긋나는 실제 사실 (표시 · 해소 참고용) */
@@ -79,7 +81,11 @@ export interface CastCard {
   [k: string]: unknown;
 }
 export interface BondStep { stage: string; basis?: string; calls?: string; unsaid?: string; turn?: number; msgId?: string; manual?: boolean; /** 회상 · 전해 들은 이야기로 연 첫 계단 — 뒤의 지금 사이가 고쳐 쓰지 않는다 */ backstory?: boolean; /** 같은 계단을 고쳐 쓰기 전의 글 */ was?: BondStep; [k: string]: unknown }
+/** 사이마다의 말씨 표본 한 칸 — turn = 기록 턴, msgId = 그 턴의 답변 (그 답변이 지워지면 함께 걷는다) */
+export interface SaidMark { turn: number; reg: 'polite' | 'casual'; msgId?: string }
 export interface Bond{ id: string; from: string; to: string; log: BondStep[]; disabled?: boolean; manual?: boolean;
+  /** 이 사람이 상대에게 쓴 말씨의 표본 (존댓말 · 반말) — 기록한 답마다 대사에서 센 것, 최근 12개 (모델 호출 없음) */
+  said?: SaidMark[];
   /**
    * 인연 — 관계선 위에 얹는 지금의 읽기 ("from" 쪽에서 본 것 — 방향마다 따로). types = 갈래 세 개까지(첫 번째가 대표 · 무리와 정해 둔 갈래, 또는 직접 쓴 말), word = 인연 한마디.
    * tieTurn · tieMsgId = 그 읽기를 적은 턴과 답변, tieWas = 그 전 읽기 (답변이 지워지면 되돌린다), tieHand = 직접 고친 읽기 (사서가 덮어쓰지 않는다)

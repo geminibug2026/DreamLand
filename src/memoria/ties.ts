@@ -269,7 +269,7 @@ export function liftMem(mem: { bonds?: unknown[]; shifts?: unknown; pivots?: unk
 
 // ════════ 지금 사이 ════════
 /** 장면에 함께 있는 두 사람 사이의 지금 한 줄의 재료 */
-export interface StandRow { from: string; to: string; read: TieRead; way?: string; was?: string; now?: string; why?: string; turn: number }
+export interface StandRow { from: string; to: string; read: TieRead; way?: string; was?: string; now?: string; why?: string; turn: number; /** 그 사이의 지금 말씨 (표본이 모였을 때만) */ speech?: 'polite' | 'casual' }
 interface StandPivot { way: string; who: string; with?: string; was?: string; now: string; why?: string; turn?: number }
 interface StandBond { from: string; to: string; read: TieRead; turn?: number }
 /**

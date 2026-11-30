@@ -5,16 +5,16 @@ import type { Char as CharM } from '../../lib/types';
 import type { MemoryApi } from './api';
 import type { Part1 } from './part1';
 import type { Part3 } from './part3';
-import type { Turn, Mem, Msg, ChatM, CastCard, Bond, BondStep, MemItem, MemDim, Beat, Pledge, Relation, StatusRow } from '../types';
+import type { Turn, Mem, Msg, ChatM, CastCard, Bond, BondStep, MemItem, MemDim, Beat, Pledge, Relation, StatusRow, SaidMark } from '../types';
 import { ago, hash, SCOPES, NARRATOR, MEMORY_DEFAULTS, STANDING_KINDS, CHARACTER_LINES_MAX, CHARACTER_GROWTH_MAX, BOND_LOG_MAX, BOND_SETTLE_TURNS, cache, mesHashOf, list, low, cleanStr, clipStr, toSnake, num01, firstSentence, canonSlot, na, visibleProse, ekey, overlap, parseDurationDays, normKind, normLockKind, normVisibility, pledgeId, upsertRow } from './base';
 import { THREAD_KINDS, SECRET_KINDS, mentionsThread, ungroundedFigures, roughTokens, groundedIn, soundsHedged, noteThreadSightings, threadTouched, pickPledgesToCheck, crossScriptPairs, wordsOf } from '../craft';
 import { CJK_HONORIFIC_TAIL, MEMORY_ASPECTS, assignTurnCues, cueNameList, fillMacros, lockCues, nameIn, summaryScriptWithoutNames, syncSimpMode } from './lexicon';
 import { mainScript } from './base';
-import { attributeQuote, type AddressPerson } from '../stage';
+import { attributeQuote, speechRegistersIn, type AddressPerson } from '../stage';
 import { parseStoryDate, syncDaysToDates } from '../calendar';
 import * as MP from '../prompts';
 import { KNOW_DIRECTIVE, LEARN_DIRECTIVE, BEATS_DIRECTIVE, FEELING_DIRECTIVE, WHEN_DIRECTIVE, EVIDENCE_DIRECTIVE, MISBELIEF_DIRECTIVE } from '../directives';
-import { chunkTurnsOf, repliesOf, startsWithFieldLabel, looksLikeAlias, looksLikeAge, mergeTraits, sameTrait } from './base';
+import { chunkTurnsOf, repliesOf, startsWithFieldLabel, looksLikeAlias, looksLikeAge, mergeTraits, sameTrait, capTraits } from './base';
 import { snapUndo, diffUndo, trimUndo, mergeUndo, type Undo } from './undo';
 import { t as tr } from '../../i18n';
 import { hostOf, stripHost, readTies, applyTies, cutReply, needsFormatHelp, noteFormatSlip, TIE_MARK, type TiesRead } from './ties';
@@ -88,6 +88,23 @@ const clockDayOf = (v: unknown): number => { const n = Math.round(Number(String(
 /** 지금까지 적힌 며칠째: 마지막으로 사서가 적은 날에 그 뒤로 센 날을 더한다 (없으면 첫날부터 센 날) */
 export const dayOnFile = (turns: Turn[]): number => { let base = 1, add = 0; for (const t of turns) { if (t.day && t.day >= 1) { base = t.day; add = 0; } else add += t.days || 0; } return Math.max(1, Math.floor(base + add)); };
 
+/** 대사 하나의 말씨 — key: 그 대사가 든 답(묶어 기록해도 답마다 표본 하나), by · to: 서고의 이름으로 맞춘 것 */
+export interface SpeechRow { key: string; by: string; to: string; reg: 'polite' | 'casual' }
+/**
+ * 표본에서 지금 말씨를 읽는다 — 셋 이상이고 최근 셋이 한쪽일 때만. 그 앞이 반대쪽이었으면 바뀐 것이다.
+ * 반환: { current, shiftedFrom } | null
+ */
+export function speechBetween(said?: SaidMark[] | null): { current: 'polite' | 'casual'; shiftedFrom: '' | 'polite' | 'casual' } | null {
+  const rows = [...(said || [])].sort((a, b) => a.turn - b.turn);
+  if (rows.length < 3) return null;
+  const tail = rows.slice(-3);
+  if (!tail.every(x => x.reg === tail[0].reg)) return null;
+  const head = rows.slice(0, -3), other = head.filter(x => x.reg !== tail[0].reg).length;
+  return { current: tail[0].reg, shiftedFrom: head.length >= 2 && other / head.length >= 0.75 ? (tail[0].reg === 'polite' ? 'casual' : 'polite') : '' };
+}
+/** 턴마다 그 턴이 끝났을 때의 "며칠째" (dayOnFile 과 같은 셈 — 날이 바뀌었는지 가리는 데 쓴다) */
+export const dayLog = (turns: Turn[]): number[] => { const out: number[] = []; let base = 1, add = 0; for (const t of turns) { if (t.day && t.day >= 1) { base = t.day; add = 0; } else add += t.days || 0; out.push(Math.max(1, Math.floor(base + add))); } return out; };
+
 export interface CommitOpts { signal?: AbortSignal; force?: boolean; retry?: number; includeHidden?: boolean; deferGapFill?: boolean }
 /** 답 하나를 읽은 사서의 답 — 스와이프로 같은 답에 돌아오면 다시 쓴다 (k: 답 id + 읽은 글의 해시, tags: 꼬리표 → 기록 id) */
 interface RecKept { k: string; raw: string; tags: Record<string, string>; clock?: { day?: number; now?: string }; at: number }
@@ -135,6 +152,8 @@ export interface Part2 {
   sameBondStep(last: BondStep, next: BondStep): boolean;
   compactBondLog(row: Bond): boolean;
   formatBondLine(b: Bond, opts?: { path?: boolean }): string;
+  /** 사이마다의 말씨 표본을 관계선에 적는다 (turn · msgId: 이 기록의 턴과 답변) */
+  noteSpeechBetween(mem: Mem, rows: SpeechRow[], turn: number, msgId?: string): void;
   removeDerivedForTurn(mem: Mem, msgId: string): ReturnType<Part1['clearDerived']>;
   canonEntityName(mem: Mem, name: string | null | undefined): string;
   foldEntityAliases(mem: Mem): { states: number; memories: number };
@@ -711,7 +730,18 @@ export const part2: Part2 & ThisType<MemoryApi> = {
     for (const b of ext.bonds || []) this.upsertBond(mem, b, at, { msgId: ai.id });
     if (ties) applyTies(this, mem, ties, at, ai.id, hostCard);   // 인연 읽기 · 전환점 (같은 호출에 함께 받은 것)
     if (answered && tieOn) turn[TIE_MARK] = true; if (cutSet.size) turn.cut = true;
-    if (tracking) for (const c of ext.characters || []) this.upsertCast(mem, c, at, ai.id);
+    if (tracking) {
+      for (const c of ext.characters || []) this.upsertCast(mem, c, at, ai.id);
+      // 사이마다 말씨 — 사서가 고른 한 줄이 아니라, 이 기록이 덮은 답 하나하나의 대사에서 직접 센다 (내 말은 세지 않는다)
+      try {
+        const said: SpeechRow[] = [], partner = soloChat && !narrated ? this.canonName(mem, userLabel) : '';
+        for (const m of batch ? batch.filter(x => x.role === 'assistant') : [ai]) {
+          const text = seen(m); if (!text) continue;
+          for (const r of speechRegistersIn(text, { author: narrated || hostCard ? '' : this.canonName(mem, nameOf(m)), people, partner })) said.push({ key: m.id, ...r });
+        }
+        this.noteSpeechBetween(mem, said, at, ai.id);
+      } catch (e) { console.debug('[장기기억] 말씨 세기 실패', e); }
+    }
     if (cfg.milestones) for (const e of ext.milestones || []) this.upsertMilestone(mem, e, at, ai.id);
     if (cfg.items) for (const it of ext.items || []) this.upsertItem(mem, it, at, ai.id);
     // 떡밥 언급 추적: 이번에 적은 턴 기록과 기억을 떡밥과 견주어, 언급된 떡밥은 "마지막으로 본 턴"을 적고 잠든 것은 깨운다 (모델 호출 없음)
@@ -757,6 +787,8 @@ export const part2: Part2 & ThisType<MemoryApi> = {
    */
   cutAfter(mem, msgs, keep) {
     const n = Math.max(0, Math.min(msgs.length, Math.round(Number(keep) || 0))), before = mem.turns.length, order = new Map(msgs.map((m, i) => [m.id, i]));
+    // 잘린 메시지에 걸친 대목 — 직접 적은 기억이지만 그 일이 없던 일이 됐다 (기록된 턴이 없어 아래에서 그냥 돌아갈 때도 걷는다)
+    mem.memories = mem.memories.filter(m => !(m.span && (order.get(m.span.to) ?? Infinity) >= n));
     if (!mem.turns.some(t => !order.has(t.msgId) || order.get(t.msgId)! >= n)) return 0;
     this.reconcile(mem, msgs.slice(0, n));
     return before - mem.turns.length;
@@ -904,7 +936,7 @@ export const part2: Part2 & ThisType<MemoryApi> = {
   mergeCast(mem, keep, src) {
     keep.aka = [...new Set([...(keep.aka || []), src.name, ...(src.aka || [])])].filter(a => a && low(a) !== low(keep.name)).slice(0, 8);
     for (const k of ['role', 'age', 'occupation', 'appearance', 'voice']) if (!keep[k] && src[k]) keep[k] = src[k];
-    keep.traits = mergeTraits(keep.traits, src.traits || [], 10);
+    keep.traits = capTraits(mergeTraits(keep.traits, src.traits || [], 99));
     if (!keep.core && src.core) { keep.core = src.core; keep.coreTurn = src.coreTurn ?? null; keep.coreMsgId = src.coreMsgId || ''; }
     for (const l of src.lines || []) this.addCharacterLine(keep, l.text, l.turn || 0, l.msgId || '');
     keep.growth = [...(keep.growth || []), ...(src.growth || [])].sort((a, b) => (a.turn || 0) - (b.turn || 0)).slice(-CHARACTER_GROWTH_MAX);
@@ -953,7 +985,7 @@ export const part2: Part2 & ThisType<MemoryApi> = {
         card.prevTurn = card.updated; card.prevBy = msgId;
       }
       for (const k of ['role', 'age', 'occupation', 'appearance', 'voice']) if (val(k)) card[k] = val(k);
-      if (traits.length) card.traits = mergeTraits(card.traits, traits, 10);
+      if (traits.length) card.traits = capTraits(mergeTraits(card.traits, traits, 99));   // 넘치면 처음 셋과 최근 것들 — 새로 드러난 특성이 들어올 자리
       // 바탕은 한 번 적히면 사서가 다시 쓰지 못한다 — 장면 하나가 사람을 새로 규정하지 못하게.
       // 바꾸는 길은 사용자의 직접 수정뿐이고, 달라진 점은 growth 에 원인과 함께 따로 쌓인다
       if (core && !card.core) { card.core = core; card.coreTurn = turn; card.coreMsgId = msgId; }
@@ -1019,10 +1051,33 @@ export const part2: Part2 & ThisType<MemoryApi> = {
     const changed = out.length !== (row.log || []).length; row.log = out;
     return changed;
   },
+  /**
+   * 사이마다의 말씨 표본. 기록한 답마다 대사를 훑어, 누가 누구에게 한 말인지 가려지는 것만 센다 (모델 호출 없음).
+   * 답 하나에 한 사이마다 표본 하나 (그 답에 더 많았던 쪽 · 같으면 세지 않는다). 관계선(말한 사람 → 들은 사람)에 최근 12개까지 둔다.
+   * 묶어 기록해도 답마다 표본을 하나씩 둔다 — 묶음을 한 턴으로 적는 드림랜드에서 턴마다 하나만 세면 말씨를 읽는 데 답 열두 개가 든다
+   */
+  noteSpeechBetween(mem, rows, turn, msgId = '') {
+    const tally = new Map<string, { from: string; to: string; polite: number; casual: number }>();
+    for (const r of rows) {
+      const from = ekey(this.canonName(mem, r.by)), to = ekey(this.canonName(mem, r.to));
+      if (!from || !to || from === to) continue;
+      const k = `${r.key}|${from}|${to}`, t = tally.get(k) || { from, to, polite: 0, casual: 0 };
+      t[r.reg]++; tally.set(k, t);
+    }
+    if (msgId) for (const b of mem.bonds || []) if (b.said?.some(x => x.msgId === msgId)) b.said = b.said.filter(x => x.msgId !== msgId);   // 같은 답변을 다시 기록할 때
+    for (const t of tally.values()) {
+      if (t.polite === t.casual) continue;
+      const b = (mem.bonds || []).find(x => !x.disabled && ekey(this.canonName(mem, x.from)) === t.from && ekey(this.canonName(mem, x.to)) === t.to);
+      if (!b) continue;
+      b.said = [...(b.said || []), { turn, reg: t.polite > t.casual ? 'polite' as const : 'casual' as const, ...(msgId ? { msgId } : {}) }].sort((a, c) => a.turn - c.turn).slice(-12);
+    }
+  },
   /** 관계선 한 줄 — 현재 단계와 근거, 부르는 말, 말하지 못한 것, 지나온 길 */
   formatBondLine(b, { path = true } = {}) {
     const n = this.bondNow(b); if (!n) return '';
-    const bits = [n.stage]; if (n.basis) bits.push(`shown by: ${n.basis}`); if (n.calls) bits.push(`calls them: ${n.calls}`); if (n.unsaid) bits.push(`unsaid: ${n.unsaid}`);
+    const bits = [n.stage]; if (n.basis) bits.push(`shown by: ${n.basis}`); if (n.calls) bits.push(`calls them: ${n.calls}`);
+    const sp = speechBetween(b.said); if (sp) bits.push(sp.shiftedFrom ? `speaks to them: ${sp.shiftedFrom} → ${sp.current} speech now` : `speaks to them: ${sp.current} speech`);
+    if (n.unsaid) bits.push(`unsaid: ${n.unsaid}`);
     const earlier: string[] = []; for (const e of b.log.slice(0, -1)) if (e.stage !== n.stage && earlier[earlier.length - 1] !== e.stage) earlier.push(e.stage);
     const r = tieOf(b), read = [typesText(r.types), r.word ? `"${r.word}"` : ''].filter(Boolean).join(', ');   // 인연 읽기 (갈래 · 한마디)
     return `- ${b.from} → ${b.to}${read ? ` [${read}]` : ''}: ${bits.join(' | ')}${path && earlier.length ? ` | path: ${earlier.slice(-2).join(' → ')} → now` : ''}`;

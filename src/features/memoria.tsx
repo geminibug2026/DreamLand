@@ -20,7 +20,7 @@ const real = <T extends { owner: string }>(list: T[], pick: (v: T) => boolean = 
 /** 진짜가 그릴 자리: 받은 뒤 진짜가 만든 것으로 바꿔 끼운다 */
 const later = (cls: string, make: () => Node | null | undefined) => { const host = document.createElement('div'); host.className = cls; void loadMemoria().then(() => { const n = make(); if (n && host.isConnected) host.replaceWith(n); }); return host; };
 
-const ACTIONS: [string, string, string][] = [['memoria-record', 'memoria.feat.act.record', 'feather'], ['memoria-side', 'memoria.feat.act.side', 'moon'], ['memoria-star', 'memoria.feat.act.star', 'star'], ['memoria-of', 'memoria.feat.act.mems', 'book'], ['memoria-shown', 'memoria.feat.shown.act', 'eye']];
+const ACTIONS: [string, string, string][] = [['memoria-record', 'memoria.feat.act.record', 'feather'], ['memoria-side', 'memoria.feat.act.side', 'moon'], ['memoria-star', 'memoria.feat.act.star', 'star'], ['memoria-of', 'memoria.feat.act.mems', 'book'], ['memoria-passage', 'memoria.passage.act', 'mark'], ['memoria-shown', 'memoria.feat.shown.act', 'eye']];
 const COMMANDS: [string, string][] = [['/memoria', 'memoria.feat.cmd.memoria'], ['/memoria-autorecord', 'memoria.feat.cmd.autorecord'], ['/memoria-remember', 'memoria.feat.cmd.remember'], ['/memoria-search', 'memoria.feat.cmd.search'], ['/memoria-ask', 'memoria.feat.cmd.ask'], ['/memoria-index', 'memoria.feat.cmd.index'], ['/memoria-clock', 'memoria.feat.cmd.clock'], ['/memoria-reconcile', 'memoria.feat.cmd.reconcile'], ['/memoria-cut', 'memoria.feat.cmd.cut'], ['/memoria-open', 'memoria.feat.cmd.open']];
 
 function setup() {

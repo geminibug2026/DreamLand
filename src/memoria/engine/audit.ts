@@ -47,7 +47,7 @@ Output every record in full, each under its own marker line, and nothing else �
 (the full rewritten record)`;
 
 // ════════ 지금 하는 일 (상태 줄) ════════
-export type JobKind = 'record' | 'drift' | 'grade' | 'repair' | 'fill' | 'forgot';
+export type JobKind = 'record' | 'drift' | 'grade' | 'repair' | 'fill' | 'forgot' | 'passage';
 export interface JobStatus { kind: JobKind; chatId: string; text: string; waiting: number }
 const running: { kind: JobKind; chatId: string }[] = [];
 const jobStatus = (): JobStatus | null => {
