@@ -770,7 +770,7 @@ export const part3: Part3 & ThisType<MemoryApi> = {
   queryVec(text) { const e = this.cfg().embed; return e.mode === 'api' && text ? queryEmbedCache.get(`${e.model}\u0001${text}`) || null : null; },
   /** 이번 회상이 임베딩 API 에 물을 글들: 질의 · 보조 질의 · 직전 장면 */
   recallQueryTexts(inp) {
-    const n = this.cfg().multiQueryRecent, scene = String(inp.scene || '').trim() ? String(inp.scene).slice(0, 2400) : '';
+    const n = this.cfg().multiQueryRecent, scene = String(inp.scene || '').trim() ? String(inp.scene).slice(-2400) : '';
     return [inp.query, ...inp.aux.slice(0, n), ...(scene ? [scene] : [])].filter(t => String(t || '').trim());
   },
   /** 답변이 끝난 뒤, 다음 답변에서 쓰일 질의 벡터(직전 장면 · 직전 입력)를 미리 계산해 둔다 */
@@ -1027,7 +1027,7 @@ export const part3: Part3 & ThisType<MemoryApi> = {
     // 낱말 축 · 문장 벡터에서는 물음 속 이름에 붙은 조사를 뗀다 — "마르코가 만드는 요리"가 같은 "마르코가"가 든 다른 기억에 조사까지 맞아 이기던 것. 이름 찾기는 원래 물음 그대로 한다
     const lexQuery = bareNamesInText(query, mem.cast, leads);
     // 입력으로 만드는 문장 벡터는 그 채팅에서 드문 정도로 무게를 매긴다 (장면 글은 흐름을 잇는 몫이라 그대로 — 늘 나오는 이름 · 말까지 빠지면 이어 받을 때 회상이 비었다)
-    const qv = queryVecOf(lexQuery, lexW), auxV = aux.map(t => queryVecOf(t, lexW)), sv = sceneText.trim() ? vec(sceneText.slice(0, 2400)) : null;
+    const qv = queryVecOf(lexQuery, lexW), auxV = aux.map(t => queryVecOf(t, lexW)), sv = sceneText.trim() ? vec(sceneText.slice(-2400)) : null;
     const qT = new Set(wordsOf(lexQuery)), qG = toCharGrams(lexQuery);
     const pastQ = PAST_QUERY_RE.test(ql);   // 과거 회상형 질의면 최신성 페널티(화석화)를 걸지 않는다 — 오래된 기억도 동등하게 겨룬다
     // 질문 종류: 지난 일(위) · 자세한 사실(이름 · 수 · 한 말) · 지금 형편 — 저마다 문맥 · 낱말 · 중요도 · 최신성의 비중을 조금씩 옮긴다
@@ -1048,7 +1048,7 @@ export const part3: Part3 & ThisType<MemoryApi> = {
     let sW = shortQ ? 0.95 : intent === 'detail' || intent === 'history' ? 0.4 : 0.6;
     out.intent = intent; out.shortQ = shortQ;
     const ages = cfg.storyClock !== false ? this.storyAges(mem) : null;   // 이야기 속에서 흐른 시간도 노화 축으로 (시간을 자주 건너뛰는 롤플 대응)
-    const sceneQuery = sv ? sceneText.slice(0, 2400) : '', rawFloor = Number(cfg.embed.floor), floor = Number.isFinite(rawFloor) ? Math.max(0, Math.min(0.9, rawFloor)) : 0.35;
+    const sceneQuery = sv ? sceneText.slice(-2400) : '', rawFloor = Number(cfg.embed.floor), floor = Number.isFinite(rawFloor) ? Math.max(0, Math.min(0.9, rawFloor)) : 0.35;
     const apiQ = this.queryVec(query), apiAux = aux.map(t => this.queryVec(t)), apiS = sceneQuery ? this.queryVec(sceneQuery) : null, model = cfg.embed.model;
     // 흔한 결 거르기: 서고 임베딩의 평균을 빼고 다시 견준다 — 같은 이야기라 모든 기억이 조금씩 닮는 탓에 아무 입력에나 걸리는 기억을 덜 믿는다
     const C = tune && cfg.embedCenter !== false && (apiQ || apiS) ? embedCenter(mem, m => this.vecOk(m)) : null;
@@ -1467,8 +1467,8 @@ export const part3: Part3 & ThisType<MemoryApi> = {
       batch.forEach((m, k) => {
         const names = new Set((m.entities || []).map(e => low(e)));
         const raw = got[k + 1] ?? got[String(k + 1)], fresh = list<unknown>(raw).map(h => cleanStr(h, 40)).filter(h => h && !names.has(low(h)));
-        // 빠뜨린 번호는 다음에 다시 묻는다 (두 번까지). 답은 했는데 쓸 단서가 없으면(이름뿐 등) 다 물은 것으로 친다
-        if (!fresh.length) { if (raw == null) m.cueTry = (m.cueTry || 0) + 1; else { m.cueRev = 1; } return; }
+        // 빠뜨린 번호는 단추를 다시 누르면 또 묻는다. 답은 했는데 쓸 단서가 없으면(이름뿐 등) 다 물은 것으로 친다 (같은 기억이 끝없이 남지 않게)
+        if (!fresh.length) { if (raw != null) m.cueRev = 1; return; }
         const before = (m.hints || []).length;
         m.hints = [...new Set([...(m.hints || []), ...fresh])].slice(0, 8); added += m.hints.length - before;
         if (lasting.has(k + 1)) m.lasting = true;
@@ -1536,9 +1536,9 @@ export const part3: Part3 & ThisType<MemoryApi> = {
     const mute = list<string>(mem.recallMute).map(w => low(w)).filter(w => w.length >= 2);   // 회상하지 않을 말이 든 옛 묶음은 소환하지 않는다
     // 이미 "지금까지의 이야기"에 실리는 묶음은 다시 떠올리지 않는다 (shown). 실리지 않은 것 가운데 맨 뒤 하나는 아직 원문으로 보이는 구간의 것이라 뺀다
     const old = (shown ? mem.chunks.filter(c => !shown.has(c.id)).slice(0, -1) : mem.chunks.slice(0, -3)).filter(c => !mute.some(w => low(c.text).includes(w))), q = String(query || '').trim(); if (!old.length || q.length < 4) return null;
-    const qv = vec(q), sv = String(sceneText || '').trim() ? vec(String(sceneText).slice(0, 2400)) : null, qT = new Set(wordsOf(q)), qG = grams(q), pastQ = PAST_QUERY_RE.test(low(q));
+    const qv = vec(q), sv = String(sceneText || '').trim() ? vec(String(sceneText).slice(-2400)) : null, qT = new Set(wordsOf(q)), qG = grams(q), pastQ = PAST_QUERY_RE.test(low(q));
     const cfg = this.cfg(), rawFloor = Number(cfg.embed.floor), floor = Number.isFinite(rawFloor) ? Math.max(0, Math.min(0.9, rawFloor)) : 0.35;
-    const apiQ = this.queryVec(q) || this.queryVec(String(query || '')), apiS = sv ? this.queryVec(String(sceneText).slice(0, 2400)) : null;   // 임베딩이 켜져 있으면 이 축도 그 임베딩을 따른다 (벡터는 prepare 가 채워 둔다)
+    const apiQ = this.queryVec(q) || this.queryVec(String(query || '')), apiS = sv ? this.queryVec(String(sceneText).slice(-2400)) : null;   // 임베딩이 켜져 있으면 이 축도 그 임베딩을 따른다 (벡터는 prepare 가 채워 둔다)
     let best = null, bestScore = 0;
     for (const c of old) {
       const v = this.chapterVec(c); let cs = cos(qv, v);

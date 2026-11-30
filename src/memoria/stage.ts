@@ -417,7 +417,8 @@ function endsCasualKo(raw: string): boolean {
   if ((fin === 4 && '다데'.includes(last)) || (fin === 17 && last === '다')) return true;
   switch (last) {
     case '해': case '야': return true;
-    // upstream 은 「서」로 끝나면 모두 반말로 본다 — 자리 토씨(어디서 · 집에서 · 어머니께서)와 이름씨(단서)까지 잡혀, 풀이씨에 붙은 「-아서 · -어서」일 때만 친다
+    // 「먹어서 · 해서 · 그래서」는 말끝을 흐린 반말이지만 「어디서 · 집에서 · 어머니께서」는 자리 토씨, 「단서」는 이름씨다 — 풀이씨에 붙은 「-아서 · -어서」일 때만 친다
+    // (원본의 글자 목록 [어아여해래워와져쳐려]서 · 라서 를 모두 품고, 가서 · 봐서 · 줘서 · 나서 · 돼서 · 써서 처럼 받침 없는 줄기도 잡는다)
     case '서': return fin === 0 && KO_SEO_VOWELS.has(koVowel(word.at(-2)));
     case '와': return KO_VERB_WA_RE.test(word);
     case '가': return KO_VERB_GA_RE.test(word);

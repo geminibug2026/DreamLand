@@ -47,7 +47,7 @@ export interface MemItem {
   /** 사서가 "이 기억을 잇는다"고 짚은 옛 기억 id */
   links?: string[];
   /** 회상 단서 판 (1 = 걸릴 만한 낱말 · 상태를 묻는 말까지 받은 기억). 없으면 옛 기억 — 단서 달기 대상 */
-  cueRev?: number; /** 단서를 물었는데 답에서 빠진 횟수 (두 번이면 그만 묻는다) */ cueTry?: number;
+  cueRev?: number; /** 기록에 얹어 단서를 물었는데 답에서 빠진 횟수 (두 번이면 더 얹지 않는다 — 「단서 달기」 단추로는 다시 묻는다) */ cueAsk?: number;
   /** 대목 적기로 적은 기억 — 그 대목의 처음 · 끝 메시지 id (같은 대목을 다시 적으면 이 기억을 고쳐 쓴다) · 대목의 짧은 이름 */
   span?: { from: string; to: string }; label?: string;
   /** 인물의 오해 · 착각 (옵션 misbeliefTracking) — 일반 회상에서 빠지고 3중 관문으로 조용히 주입 */

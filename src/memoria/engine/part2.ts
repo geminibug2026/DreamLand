@@ -114,7 +114,7 @@ const aspectOf = (v: unknown): string | null => { const a = String(v || '').toLo
 /** 턴을 기록할 때 함께 물어보는 옛 기억 수 (단서 없이 적힌 기억에 단서 달기) */
 export const CUE_FILL_RIDE = 4;
 /** 단서를 달 옛 기억인가 — 걸릴 만한 낱말 단서를 받기 전에 적힌 기억 (원문 발췌 · 오해 기억은 회상 길이 따로라 뺀다) */
-export const wantsCues = (m: MemItem) => !m.disabled && !m.cueRev && (m.cueTry || 0) < 2 && !m.misbelief && !(m.tags || []).includes('episode_raw') && (m.hints || []).length < 12;
+export const wantsCues = (m: MemItem) => !m.disabled && !m.cueRev && !m.misbelief && !(m.tags || []).includes('episode_raw') && (m.hints || []).length < 12;
 
 /** 이 조각이 맡는 Memory 메서드의 서명 */
 export interface Part2 {
@@ -414,11 +414,12 @@ export const part2: Part2 & ThisType<MemoryApi> = {
       .sort((a, b) => (b.importance || 0) - (a.importance || 0)).slice(0, 6)
       .map((m, i) => { const tag = `k${i + 1}`; privTagMap.set(tag, m); return `[${tag}] (${m.visibility}${m.owner ? `, held by ${m.owner}` : ''}${m.knowers?.length ? `; known to ${m.knowers.join(', ')}` : ''}${m.guessers?.length ? `; suspected by ${m.guessers.join(', ')}` : ''}) ${m.summary}`; });
     // 옛 기억에 단서 달기 — 단서 · 표시 없이 적힌 예전 기억을 기록할 때마다 넷씩 함께 보여 주고 단서를 받는다 (호출을 따로 쓰지 않는다). 서고가 몇백 개여도 수십 턴이면 다 채워진다.
-    // 묶어 기록하는 글이 길면 답도 길다 — 길이에 따라 덜 얹거나 얹지 않는다 (작은 모델에서 답이 잘리지 않게).
-    // 드림랜드는 평소에도 답 여럿(RP 4 · 대화 모드 10)을 묶어 기록하므로, 답 개수로 막으면 거의 얹지 못한다
-    const cueFillMap = new Map<string, MemItem>(), exLen = assistantText.length + userText.length;
-    const ride = exLen <= 6000 ? CUE_FILL_RIDE : exLen <= 12000 ? Math.ceil(CUE_FILL_RIDE / 2) : 0;
-    const cueFillLines = mem.memories.filter(wantsCues).slice(0, ride).map((m, i) => { const tag = `c${i + 1}`; cueFillMap.set(tag, m); return `[${tag}] (${m.kind || 'event'}) ${m.summary}`; });
+    // 여러 답을 묶어 기록할 때는 답이 이미 길다 — 묶은 글이 짧으면 넷, 길면 둘, 아주 길면 얹지 않는다 (작은 모델에서 답이 잘리지 않게).
+    // 묶어 기록이 기본이라(RP 4 · 대화 모드 10), 묶을 때 아예 얹지 않으면 옛 기억의 단서는 「단서 달기」 단추를 누르기 전에는 영영 안 붙는다.
+    // 두 번 물어도 답에서 빠진 기억은 더 얹지 않는다 — 앞자리를 막고 있으면 뒤의 기억이 차례를 못 받는다 (「단서 달기」 단추로는 다시 묻는다)
+    const cueFillMap = new Map<string, MemItem>(), multiReply = (batch || []).filter(m => m.role === 'assistant').length > 1, batchChars = assistantText.length + userText.length;
+    const ride = !multiReply ? CUE_FILL_RIDE : batchChars < 6000 ? CUE_FILL_RIDE : batchChars < 14000 ? 2 : 0;
+    const cueFillLines = mem.memories.filter(m => wantsCues(m) && (m.cueAsk || 0) < 2).slice(0, ride).map((m, i) => { const tag = `c${i + 1}`; cueFillMap.set(tag, m); return `[${tag}] (${m.kind || 'event'}) ${m.summary}`; });
     const cueFillDirective = cueFillLines.length ? MP.CUE_FILL_DIRECTIVE : '';
     const timeRoles = cfg.timeRoles !== false, evidenceOn = cfg.evidence !== false;   // 회상 · 꿈 표시 · 중요 기록의 근거 글귀
     const extraDirective = `${guard ? KNOW_DIRECTIVE : ''}${privLines.length ? LEARN_DIRECTIVE : ''}${(Number(cfg.sceneCards) || 0) > 0 ? BEATS_DIRECTIVE : ''}${FEELING_DIRECTIVE}${timeRoles ? WHEN_DIRECTIVE : ''}${evidenceOn ? EVIDENCE_DIRECTIVE : ''}${tieOn ? TIES_DIRECTIVE : ''}${cfg.misbeliefTracking === true ? MISBELIEF_DIRECTIVE : ''}`;
@@ -725,7 +726,7 @@ export const part2: Part2 & ThisType<MemoryApi> = {
       m.cueRev = 1; delete m.av; delete m.acv; delete m.avm;   // 의미 임베딩은 다음 정리 때 새 글로 다시 잡는다
       cueFilled++;
     }
-    if (!hit) for (const m of cueFillMap.values()) if (!m.cueRev) m.cueTry = (m.cueTry || 0) + 1;   // 답에서 빠진 기억: 두 번까지만 다시 묻는다
+    if (!hit) for (const m of cueFillMap.values()) if (!m.cueRev) m.cueAsk = (m.cueAsk || 0) + 1;   // 답에서 빠진 기억: 두 번까지만 다시 얹는다
     if (cueFilled) this.logActivity('update', tr('memoria.engine.log.cueFilled', { n: cueFilled, left: mem.memories.filter(wantsCues).length }));
     for (const b of ext.bonds || []) this.upsertBond(mem, b, at, { msgId: ai.id });
     if (ties) applyTies(this, mem, ties, at, ai.id, hostCard);   // 인연 읽기 · 전환점 (같은 호출에 함께 받은 것)
