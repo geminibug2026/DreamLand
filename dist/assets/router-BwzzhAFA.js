@@ -1,1 +1,0 @@
-export{Tb as go,Eb as pageNames}from"./boot-WyBkgezr.js";

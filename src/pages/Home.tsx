@@ -91,7 +91,11 @@ const WheelArt = memo(function WheelArt({ month, phase }: { month: number; phase
   </svg>;
 });
 /** 성도 칸의 먼지 별 두 겹: 타일 크기가 서로소라 무늬가 되풀이되어 보이지 않고, 주기가 달라 따로 반짝인다 */
-const Twinkle = () => <><i className="hm-tw a" aria-hidden="true" /><i className="hm-tw b" aria-hidden="true" /></>;
+// 반짝이는 박자는 시계에 맞춘다(data-clock: 한 바퀴 ms · data-clock-off: 앞당김 ms) — 새로고침 때 지난 화면 덮개(vendor/boot-snap.js 도 같은 식으로 맞춤)에서
+// 진짜 화면으로 바뀌는 순간 둘의 박자가 달라 별 밝기가 한꺼번에 바뀌며 깜빡이던 것. 한 번 정한 박자는 다시 그려도 바꾸지 않는다
+const clockDelay = (dur: number, off = 0) => `-${(Date.now() + off) % dur}ms`;
+const Twinkle = () => { const [a] = useState(() => clockDelay(7000)), [b] = useState(() => clockDelay(11000, 4000));
+  return <><i className="hm-tw a" data-clock="7000" style={{ animationDelay: a }} aria-hidden="true" /><i className="hm-tw b" data-clock="11000" data-clock-off="4000" style={{ animationDelay: b }} aria-hidden="true" /></>; };
 const Dust = memo(function Dust({ n, seed }: { n: number; seed: number }) { const rnd = seeded(seed); return <svg className="hm-dust" aria-hidden="true">{Array.from({ length: n }, (_, i) => <circle key={i} cx={(rnd() * 100).toFixed(1) + '%'} cy={(rnd() * 100).toFixed(1) + '%'} r={(.4 + rnd() * .8).toFixed(2)} opacity={(.15 + rnd() * .45).toFixed(2)} />)}</svg>; });
 /** 작은 초상을 바탕으로 건 칸 (그 그림이 준비되면 이 칸만 다시 그린다) */
 function Pic({ c, tag = 'div', children, ...rest }: { c?: Char | null; tag?: 'div' | 'button' | 'i'; children?: ReactNode; className?: string; title?: string; onClick?: () => void }) {

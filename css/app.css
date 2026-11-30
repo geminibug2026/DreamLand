@@ -60,7 +60,8 @@ h1, h2, h3, p { margin: 0; }
 /* 켤 때 덮어 보여 주는 지난번 화면 (vendor/boot-snap.js): 진짜 화면 위에, 움직이지 않게. 그동안 진짜 화면은 숨겨 둔다 (두 겹이 비쳐 보이지 않게) */
 #dl-snap { position: fixed; inset: 0; z-index: 2; pointer-events: none; overflow: hidden; }
 #dl-snap > #app { height: 100%; }
-#dl-snap *, #dl-snap *::before, #dl-snap *::after { animation: none !important; transition: none !important; }
+#dl-snap *, #dl-snap *::before, #dl-snap *::after { transition: none !important; }
+#dl-snap *:not([data-clock]), #dl-snap *::before, #dl-snap *::after { animation: none !important; }   /* 시계에 맞춰 반짝이는 것(성도 별 · data-clock)만 덮개에서도 돌린다 — 걷힐 때 진짜 화면과 같은 밝기로 이어지게 */
 #dl-snap img[data-snap-img] { opacity: 0; }
 #dl-snap [data-snap-end] { overflow: hidden !important; display: flex !important; flex-direction: column !important; justify-content: flex-end !important; }   /* 대화 칸: 맨 아래를 보던 그대로 */
 #dl-snap [data-snap-end] > * { flex: none !important; }

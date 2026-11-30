@@ -1,1 +1,0 @@
-export{Eg as displaySwipesVars,Dg as displayVarsOf,Og as migrateVars,kg as setVarsOf,Ag as swipesVars,jg as varsOf}from"./boot-WyBkgezr.js";

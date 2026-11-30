@@ -10,6 +10,9 @@
     var app = document.getElementById('app'); if (!app) return;
     var o = document.createElement('div'); o.id = 'dl-snap'; o.setAttribute('aria-hidden', 'true'); o.setAttribute('inert', '');
     o.innerHTML = S.html;
+    // 시계에 맞춰 반짝이는 것(성도 별): 진짜 화면과 같은 박자가 되게 지금 시각으로 다시 맞춘다 (걷힐 때 밝기가 한꺼번에 바뀌어 깜빡이지 않게)
+    var now = Date.now(), cl = o.querySelectorAll('[data-clock]');
+    for (var ci = 0; ci < cl.length; ci++) { var du = +cl[ci].getAttribute('data-clock') || 0, of = +cl[ci].getAttribute('data-clock-off') || 0; if (du > 0) cl[ci].style.animationDelay = '-' + ((now + of) % du) + 'ms'; }
     // 떠날 때 걸려 있던 기능 css(삽화 등 — 앱이 나중에 붙이는 것)를 먼저 붙이고, 덮개 속 그림(작은 사본)이 다 풀릴 때까지(길어도 0.3초) 덮개를 숨겨 둔다
     // — 모양 없는 덮개 · 그림 자리가 빈 덮개가 잠깐 보였다가 바뀌지 않게
     // 숨길 때 아주 옅게(완전히 숨기면 브라우저가 그림을 칠해 두지 않아, 보이는 순간 그림 자리가 한두 장면 비었다) — 다 되면 몇 장면 뒤에 드러낸다
