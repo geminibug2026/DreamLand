@@ -2,7 +2,7 @@
 import { useState } from 'react';
 import { sceneLabel } from './tagrules';
 import type { MenuItem } from '../ui';
-import { Btn, Fld, Sel, Seg, openModal } from './parts';
+import { Btn, Chk, Fld, Sel, Seg, openModal } from './parts';
 import { CAMERA_TAGS, orientations, hasCameraTag, sizeFor, toggleCameraTag, cameraIssue } from './framing';
 import { CameraWarn, PanelEditor } from './panels';
 import { PAGE_FORMATS, pagesAllowed } from './comic';
@@ -15,7 +15,7 @@ import { viewer, type ViewItem } from './viewer';
 // 대화의 삽화 칸 다시 그리기 · 버전 저장 미루기는 메시지 속 삽화도 쓰므로 늘 실려 있는 쪽에 둔다 (이 파일은 처음 누를 때 받는다)
 import { refreshFig, saveSoon } from './live';
 
-import { confirmBox, toast } from '../ui';
+import { choiceBox, toast } from '../ui';
 import { chatApi } from '../chat/actions';
 import * as C from '../lib/core';
 import { blankScene, clone, configLine, cur, errText, guard, mustBeOpen, saveImage, when } from './util';
@@ -68,11 +68,23 @@ function editCaption(m: Msg, sw: Swipe, it: Slot) {
 
 // ════════ 삽화 한 자리 ════════
 const editSlot = (m: Msg, it: Slot) => { const v = Illust.slot(it).versions[it.sel]; return compose(m, { initial: [v.scene as Scene], slot: it.slotId, config: { ...(v.config || {}), seed: v.seed ?? -1 } as GenConfig, preview: Illust.data(v.id) }); };
-async function deleteSlot(sw: Swipe, it: Slot) {
-  if (!(await confirmBox(t('scenebook.slot.deleteAsk'), t('scenebook.delete'), true))) return false;
-  const i = sw.illust?.indexOf(it) ?? -1; if (i >= 0) sw.illust?.splice(i, 1);
-  Illust.cancelWaiting(j => j.slot === it.slotId);
-  await chatApi.save(); chatApi.redraw(); toast(t('scenebook.slot.deleted')); return true;
+/** 삽화 지우기: 버전이 여럿이면 보고 있는 그림만 · 전부 가운데 고른다. 기본은 대화에서만 빼기(그림은 갤러리에 남는다), 「갤러리의 그림 파일도 지우기」를 켜면 파일까지.
+ *  반환: 'one' 이 그림만 지웠다(나머지 버전은 그 자리에 남음) · 'all' 그 자리를 지웠다 · false 그만둠 */
+async function deleteSlot(sw: Swipe, it: Slot): Promise<'one' | 'all' | false> {
+  const n = Illust.slot(it).versions.length, many = n > 1, at = it.sel, hold = { files: false };
+  const how = await choiceBox(many ? t('scenebook.slot.deleteManyAsk', { n, at: at + 1 }) : t('scenebook.slot.deleteAsk'),
+    <div className="col sb-del-how"><p className="hint">{t(many ? 'scenebook.slot.deleteManyNote' : 'scenebook.slot.deleteNote')}</p><Chk label={t('scenebook.slot.deleteFiles')} checked={false} onChange={v => { hold.files = v; }} /></div>,
+    many ? [{ key: 'all', label: t('scenebook.slot.deleteAll'), cls: 'danger' }, { key: 'one', label: t('scenebook.slot.deleteOne'), cls: 'primary' }] : [{ key: 'all', label: t('scenebook.delete'), cls: 'danger' }]);
+  if (!how) return false;
+  if (!sw.illust?.includes(it)) { toast(t('scenebook.quick.changed'), 'err'); return false; }   // 묻는 사이 그 자리가 바뀌었다
+  const one = how === 'one' && it.versions.length > 1, gone = one ? [it.versions[Math.min(at, it.versions.length - 1)]] : [...it.versions];
+  if (one) { it.versions = it.versions.filter(v => v !== gone[0]); Illust.select(it, Math.min(at, it.versions.length - 1)); }   // 나머지는 그대로, 그다음 버전을 보인다
+  else { sw.illust.splice(sw.illust.indexOf(it), 1); Illust.cancelWaiting(j => j.slot === it.slotId); }
+  await chatApi.save(); chatApi.redraw();
+  // 파일은 대화에서 뺀 뒤에 지운다 (중간에 멈춰도 대화에 빈 칸이 남지 않게). 못 지운 파일은 갤러리에 남는다
+  let left = 0; if (hold.files) for (const v of gone) { try { await Illust.remove(v.id); } catch { left++; } }
+  toast(left ? t('scenebook.slot.filesLeft', { n: left }) : hold.files ? t(one ? 'scenebook.slot.deletedOneFile' : 'scenebook.slot.deletedFiles') : t(one ? 'scenebook.slot.deletedOne' : 'scenebook.slot.deleted'), left ? 'err' : undefined);
+  return one ? 'one' : 'all';
 }
 type Item = Exclude<MenuItem, '-' | null | false | undefined | '' | 0> & { label: string };
 export function slotMenu(m: Msg, sw: Swipe, it: Slot): MenuItem[] {
@@ -100,7 +112,8 @@ export function slotViewer(m: Msg, sw: Swipe, it: Slot) {
       actions: [{ label: t('scenebook.slot.edit'), ic: 'edit', run: () => quickEdit(m, it) }, { label: t('scenebook.regen'), ic: 'refresh', run: () => regen(m, it, -1) },
         // 손보기: 칠한 곳만 다시 그리기 · 그림 전체 다듬기 (NovelAI 로 그린 그림만)
         ...((v.config?.backend || 'nai') === 'nai' && v.config?.width ? [{ label: t('scenebook.retouch.short'), ic: 'feather', run: async () => (await import('./retouch')).retouch(m, sw, it) }] : [])],
-      more: slotMenu(m, sw, it).filter((a): a is Item => !!a && a !== '-' && a.label !== t('scenebook.slot.saveImage')) }; };   // 삭제는 더 보기 안에 둔다
+      more: slotMenu(m, sw, it).filter((a): a is Item => !!a && a !== '-' && a.label !== t('scenebook.slot.saveImage'))   // 삭제는 더 보기 안에 둔다
+        .map(a => a.label === t('scenebook.slot.delete') ? { ...a, onclick: guard(async () => { if ((await deleteSlot(sw, it)) === 'one' && sw.illust?.includes(it)) slotViewer(m, sw, it); }) } : a) }; };   // 이 그림만 지웠으면 남은 버전으로 다시 연다
   // 넘기면 같은 자리를 다시 그린 그림(버전)으로 바뀌고, 대화의 그림도 그 버전이 된다
   viewer(item(Illust.url(it.id) || Illust.data(it.id)), { count: S0.versions.length, index: it.sel, load: async i => {
     if (!sw.illust?.includes(it)) return null;

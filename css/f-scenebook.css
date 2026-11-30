@@ -362,3 +362,9 @@
 .sb-retouch-mask { position: absolute; inset: 0; width: 100%; height: 100%; opacity: .5; touch-action: none; cursor: crosshair; }
 .sb-retouch-cursor { position: absolute; z-index: 1; border-radius: 50%; border: 1.5px solid #fff; box-shadow: 0 0 0 1px #0009; transform: translate(-50%, -50%); pointer-events: none; }
 .sb-retouch-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; } .sb-retouch-tools .btn { min-height: 34px; padding: 4px 11px; font-size: .86em; }
+/* 프리셋에 담긴 것 (빠른 선택 아래 · 접어 둠) */
+.sb-preset-what { margin-top: 8px; }
+.sb-preset-lines { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 5px 12px; font-size: .86em; }
+.sb-preset-lines dt { color: var(--dim); white-space: nowrap; }
+.sb-preset-lines dd { margin: 0; min-width: 0; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+@media (max-width: 480px) { .sb-preset-lines { grid-template-columns: minmax(0, 1fr); gap: 1px 0; } .sb-preset-lines dd { margin-bottom: 6px; } }

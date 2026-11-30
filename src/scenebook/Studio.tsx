@@ -1,7 +1,7 @@
 // ════════ 스튜디오 ════════ 기능 › 삽화: 연결 · 자동 처리 + 생성 · 인물 · 참조 · 갤러리 · 작업 탭, 대화 옆 패널
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Icon } from '../kit';
-import { Form, type FieldDef, choiceBox, confirmBox, menu, toast } from '../ui';
+import { Form, type FieldDef, choiceBox, confirmBox, menu, promptBox, toast } from '../ui';
 import { Area, Btn, Chk, Empty, Fld, Group, IBtn, Sel, Seg, Text, openGroups, openModal, useBump } from './parts';
 import { CUT_LAYOUTS, PAGE_FORMATS, PANEL_COUNTS, SCENE_COUNTS, pagesAllowed } from './comic';
 import { FormatGlyph } from './glyph';
@@ -23,7 +23,7 @@ import { chatApi } from '../chat/actions';
 import * as IL from '../lib/illust';
 import * as C from '../lib/core';
 import { dataToBlob } from '../lib/blobUrl';
-import { blankScene, clone, configLine, cur, errText, guard, lastReply, pickKeys, when } from './util';
+import { blankScene, clone, configLine, cur, errText, guard, lastReply, modelLabel, pickKeys, when } from './util';
 import { PhotosView, TalkTiles } from '../photos/ui';
 import { Illust } from './illust';
 import { fmtDate, locale, t, tn } from '../i18n';
@@ -149,12 +149,19 @@ function GenPage({ reopen }: { reopen: () => void }) {
   });
   const savePreset = guard(() => { const name = presetName.current?.value.trim(); if (!name) throw new Error(t('scenebook.studio.preset.needName')); const list = Illust.cfg().presets || []; if (list.some(p => p.name === name)) throw new Error(t('scenebook.studio.preset.dup')); if (list.length >= 30) throw new Error(t('scenebook.studio.preset.max')); Illust.saveCfg({ presets: [...list, { name, config: pickKeys(Illust.cfg(), RENDER_KEYS) as GenConfig }] }); reopen(); });
   const presets = c.presets || [], active = Illust.activePreset()?.name || '';
+  const presetMenu = (anchor: Element, p: { name: string }) => menu(anchor, [
+    { label: t('scenebook.studio.preset.rename'), ic: 'edit', onclick: guard(async () => { const name = (await promptBox(t('scenebook.studio.preset.rename'), p.name))?.trim(); if (!name || name === p.name) return; const list = Illust.cfg().presets || []; if (list.some(x => x.name === name)) throw new Error(t('scenebook.studio.preset.dup')); Illust.saveCfg({ presets: list.map(x => x.name === p.name ? { ...x, name } : x) }); reopen(); }) },
+    { label: t('scenebook.studio.preset.overwrite'), ic: 'import', onclick: guard(async () => { if (!(await confirmBox(t('scenebook.studio.preset.overwriteAsk', { name: p.name }), t('scenebook.studio.preset.overwriteOk')))) return; Illust.saveCfg({ presets: (Illust.cfg().presets || []).map(x => x.name === p.name ? { name: p.name, config: pickKeys(Illust.cfg(), RENDER_KEYS) as GenConfig } : x) }); toast(t('scenebook.studio.preset.overwritten', { name: p.name }), 'ok'); reopen(); }) },
+    '-',
+    { label: t('scenebook.studio.preset.delete'), ic: 'trash', danger: true, onclick: guard(async () => { if (!(await confirmBox(t('scenebook.studio.preset.deleteAsk', { name: p.name }), t('scenebook.delete'), true))) return; Illust.saveCfg({ presets: Illust.cfg().presets.filter(x => x.name !== p.name) }); reopen(); }) }]);
   const applyPreset = (p: { name: string; config: object }) => { Illust.saveCfg(pickKeys(p.config, RENDER_KEYS), { reason: t('scenebook.studio.reason.beforePreset', { name: p.name }), force: true }); toast(t('scenebook.studio.preset.applied', { name: p.name }), 'ok'); reopen(); };
   return <div className="sb-gen">
     {/* 그림체 프리셋 빠른 선택: 맨 위에서 바로 고른다. 지금 설정과 같은 프리셋에는 '적용 중' */}
     <section className="sb-quickpreset"><Fld label={t('scenebook.studio.preset.quick')}>{presets.length
       ? <Sel opts={[...(active ? [] : [['', t('scenebook.studio.preset.custom')] as [string, string]]), ...presets.map((p): [string, string] => [p.name, p.name + (p.name === active ? ` · ${t('scenebook.preset.active')}` : '')])]} value={active} onChange={name => { const p = presets.find(x => x.name === name); if (p) applyPreset(p); }} />
-      : <small className="hint">{t('scenebook.studio.preset.quickEmpty')}</small>}</Fld></section>
+      : <small className="hint">{t('scenebook.studio.preset.quickEmpty')}</small>}</Fld>
+      <details className="sb-fold sb-preset-what"><summary>{active ? t('scenebook.preset.what', { name: active }) : t('scenebook.preset.whatNow')}</summary>
+        <dl className="sb-preset-lines">{presetLines((presets.find(x => x.name === active)?.config || c) as Record<string, unknown>).map(([k, v]) => [<dt key={k + ':k'}>{k}</dt>, <dd key={k + ':v'}>{v}</dd>])}</dl></details></section>
     <Group title={t('scenebook.studio.g.image')} id="image">{f([
       { k: 'backend', label: t('scenebook.studio.backend'), type: 'select', opts: Object.entries(BACKENDS), half: true, live: true },
       nai && { k: 'model', label: t('scenebook.gen.model'), type: 'select', opts: Object.entries(MODELS).map(([id, m]): [string, string] => [id, m.label]), half: true, live: true },
@@ -200,7 +207,7 @@ function GenPage({ reopen }: { reopen: () => void }) {
     <div className="sb-savebar"><span className={'sb-state' + (bad ? ' bad' : '')} role="status">{state}</span></div>
     <Group title={t('scenebook.guide.topic.presets.title')}><div className="row"><input className="inp" placeholder={t('scenebook.studio.preset.name')} ref={presetName} /><Btn label={t('scenebook.studio.preset.save')} ic="plus" onClick={savePreset} /></div>
       {presets.length ? <div className="col">{presets.map(p => <div className={'sb-preset' + (p.name === active ? ' on' : '')} key={p.name}><b>{p.name}{p.name === active ? <em className="sb-badge">{t('scenebook.preset.active')}</em> : null}</b><small>{configLine(p.config)}</small><Btn label={p.name === active ? t('scenebook.preset.active') : t('scenebook.studio.apply')} cls="ghost" disabled={p.name === active} onClick={() => applyPreset(p)} />
-        <IBtn ic="trash" title={t('scenebook.studio.preset.delete')} cls="tiny" onClick={async () => { if (!(await confirmBox(t('scenebook.studio.preset.deleteAsk', { name: p.name }), t('scenebook.delete'), true))) return; Illust.saveCfg({ presets: Illust.cfg().presets.filter(x => x.name !== p.name) }); reopen(); }} /></div>)}</div>
+        <IBtn ic="more" title={t('scenebook.more')} cls="tiny" onClick={e => presetMenu(e.currentTarget, p)} /></div>)}</div>
         : <small className="hint">{t('scenebook.studio.preset.hint')}</small>}
       <div className="sb-backup"><span className="field-label">{t('scenebook.studio.backupTitle')}</span>
         <div className="sb-backup-btns sb-tiles"><Btn label={t('scenebook.studio.history')} ic="refresh" onClick={history} /><Btn label={t('scenebook.studio.export')} ic="import" onClick={exportAll} /><Btn label={t('scenebook.studio.import')} ic="upload" onClick={importAll} /></div></div></Group>
@@ -375,6 +382,16 @@ function RefsPage({ reopen, refs }: { reopen: () => void; refs: Card[] }) {
           {skip ? <p className="sb-ref-skip" role="status">{t('scenebook.studio.refs.skipped', { why: skip })}</p> : null}</div></div>; })}</div>}
   </div>;
 }
+
+/** 프리셋(또는 지금 설정)에 담긴 것 — 그림을 그릴 때 보내는 그대로 */
+const presetLines = (c: Record<string, unknown>): [string, string][] => {
+  const look = LOOKS.find(([id]) => id === (c.look ?? ''))?.[1], refs = Array.isArray(c.references) ? c.references.length : 0, none = t('scenebook.preset.line.none'), empty = t('scenebook.preset.line.empty');
+  const nai = (c.backend || 'nai') === 'nai', sd = c.backend === 'a1111';   // 그 그림 엔진이 쓰는 칸만
+  return [[t('scenebook.studio.look'), look ? t(look) : none], [t('scenebook.preset.line.style'), String(c.style || '').trim() || empty], [t('scenebook.uc'), String(c.negative || '').trim() || empty],
+    [t('scenebook.preset.line.quality'), t(c.quality ? 'scenebook.preset.line.on' : 'scenebook.preset.line.off')], [t('scenebook.gen.model'), modelLabel(c as unknown as GenConfig) || none],
+    ...(nai || sd ? [['Steps · Guidance', `${c.steps ?? '?'} · ${c.scale ?? '?'}${nai && c.cfgRescale ? ` · Rescale ${c.cfgRescale}` : ''}`] as [string, string], [t('scenebook.gen.sampler'), (nai ? [c.sampler, c.scheduler].filter(Boolean).join(' · ') : String(c.sdSampler || '')) || none] as [string, string]] : []),
+    ...(nai ? [[t('scenebook.preset.line.refs'), refs ? t('scenebook.preset.line.refsN', { n: refs }) : none] as [string, string]] : [])];
+};
 
 // ════════ 갤러리 탭 ════════
 /** 그림을 완전히 지운다 (대화 속 버전에서도 뺀다) */

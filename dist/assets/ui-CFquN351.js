@@ -1,1 +1,0 @@
-export{n as PersonPanel}from"./ui-d1AwC_Se.js";

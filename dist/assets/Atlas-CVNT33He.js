@@ -1,0 +1,1 @@
+import{t as e}from"./ui-DfF1JxO-.js";var t={name:`atlas`,Component:e};export{t as page};
