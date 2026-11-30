@@ -4,7 +4,7 @@
   var R = document.documentElement;
   try {
     var S = JSON.parse(localStorage.getItem('dl-boot-snap') || 'null');
-    if (!S || S.v !== 1 || !S.html || !S.ready) return;
+    if (!S || S.v !== 2 || !S.html || !S.ready) return;
     if (Math.abs(innerWidth - S.w) > 4 || Math.abs(innerHeight - S.h) > 160 || Date.now() - S.ts > 14 * 864e5) return;
     var bp = R.getAttribute('data-boot-page'); if (bp && bp !== S.page) return;
     var app = document.getElementById('app'); if (!app) return;

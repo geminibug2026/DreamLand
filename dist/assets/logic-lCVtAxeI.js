@@ -1,0 +1,1 @@
+export{vt as cfg,Tt as translate}from"./boot-CF55w4bu.js";

@@ -167,8 +167,8 @@ const Card = memo(function Card({ c, name, sub, fav, noPic, sel, drag, folder, r
 function Home() {
   // ver: 캐릭터 · 대화방이 바뀌었거나 보기(정렬 · 폴더 …)를 바꿨을 때 오른다. 아래 셈은 ver 가 같으면 다시 하지 않는다
   const [ver, redraw] = useReducer((x: number) => x + 1, 0);
-  // 홈에 올 때 맨 위(성도 · 이어서 · 책상 앞쪽)를 먼저 그려 보이고, 나머지 책상 · 캐릭터 목록은 다음 2프레임에 붙인다 (홈은 숨겨 두어 재방문 시 즉시 표시)
-  const stage = useStages(2);
+  // 홈에 올 때 맨 위(성도 · 이어서)만 첫 프레임에 바로 그려 보이고, 아래 책상 · 캐릭터 목록은 다음 프레임부터 차례로 붙인다 (홈은 숨겨 두어 재방문 시 즉시 표시)
+  const stage = useStages(4);
   const dirty = useRef(false);
   useEffect(() => {
     const mark = () => { if (route.page === 'home') redraw(); else dirty.current = true; };
@@ -220,7 +220,7 @@ function Home() {
     ioRef.current.observe(el);
   }, [bigPage, pageKey, shown]);
   useEffect(() => () => ioRef.current?.disconnect(), []);
-  const visibleRows = stage > 1 ? (bigPage ? pg.rows.slice(0, shown) : pg.rows) : pg.rows.slice(0, 12);
+  const visibleRows = stage > 3 ? (bigPage ? pg.rows.slice(0, shown) : pg.rows) : pg.rows.slice(0, 12);
   const set = (patch: Partial<typeof view>) => { Object.assign(view, patch); redraw(); };
   const addFolder = async () => { const fo = await newFolder(); if (fo) set({ folder: fo.id }); };
 
@@ -279,8 +279,8 @@ function Home() {
   return <section className="home hm">
     <Stage picks={picks} pick={pick} setPick={setPick} ver={ver} />
     {recent.length ? <Recent recent={recent} ver={ver} /> : null}
-    <DeskSec upto={stage > 0 ? undefined : DESK_FIRST} />
-    {stage > 0 ? <div>
+    {stage > 0 ? <DeskSec upto={stage > 1 ? undefined : DESK_FIRST} /> : null}
+    {stage > 2 ? <div>
       <SecHead title={t('home.chars')} sub="characters"><em>{tn('home.charCount', list.length)}</em><span className="hm-sp" />
         {narrow ? seg : <>
         <Btn label={t('common.import')} ic="import" cls="hm-line hm-wide" onClick={() => void importDialog()} />
@@ -314,7 +314,7 @@ function Home() {
       <div className={'hm-grid ' + SIZES[size][0]} ref={el => { grid.current = el; pg.listRef(el); }}>
 
         {visibleRows.map(c => <Card key={c.id} c={c} name={c.name} sub={c.tags.slice(0, 2).join(' · ')} fav={!!c.fav} noPic={!c.avatar} av={c.avatar} sel={c.id === selId} drag={fs.length > 0} folder={folderName(c)} redraw={redraw} />)}
-        {stage > 1 && shown < pg.rows.length ? <div ref={moreRef} style={{ gridColumn: '1 / -1', height: 1 }} aria-hidden="true" /> : null}
+        {stage > 3 && shown < pg.rows.length ? <div ref={moreRef} style={{ gridColumn: '1 / -1', height: 1 }} aria-hidden="true" /> : null}
         {list.length ? null : term || view.tag || view.fav ? <div className="fx-empty hm-none"><SearchNone /><p>{t('home.none.search')}</p></div>
           : view.folder && view.folder !== '-' ? <div className="fx-empty hm-none folder-empty"><FolderNone /><p>{t('home.folder.empty')}</p></div>
           : !S.chars.length ? <div className="fx-empty hm-none"><ArchEmpty /><p>{t('home.none.chars')}</p></div> : null}

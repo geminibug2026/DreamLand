@@ -103,6 +103,8 @@ export function drawMsgs({ lazy = false, keep = false } = {}) {
   flush('msgs');
   growUp(); growDown();
 }
+/** 이미 첫 화면이 그려진 상태에서(cur.epoch 을 올리지 않고) 위아래 나머지 메시지만 이어 붙인다 */
+export function startGrow() { growUp(); growDown(); }
 /** 먼 옛 메시지 언저리를 보던 중이면 끝(가장 최근)으로 돌아온다 — 보낼 때 (내가 쓴 말과 답이 보이게) */
 export function liveTail() {
   if (!cur.cut) return;

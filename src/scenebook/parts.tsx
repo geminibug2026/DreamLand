@@ -34,7 +34,7 @@ export function Text({ obj, k, label, ph = '', onInput, cls = '' }: { obj: objec
 }
 export const openGroups = new Set(['image', 'format']);
 /** 접었다 펴는 묶음. 펴 둔 것은 화면을 다시 그려도 기억한다. 닫혀 있는 묶음은 열릴 때까지 안쪽 폼/액자 미리보기를 그리지 않아 초기 진입을 가볍게 한다 */
-export function Group({ title, id, children }: { title: string; id?: string; children: ReactNode }) {
+export function Group({ title, id, children }: { title: string; id?: string; children: ReactNode | (() => ReactNode) }) {
   const key = id ?? title;
   const [open, setOpen] = useState(() => openGroups.has(key));
   const [mounted, setMounted] = useState(open);
@@ -43,7 +43,7 @@ export function Group({ title, id, children }: { title: string; id?: string; chi
     if (isOpen) { openGroups.add(key); if (!mounted) setMounted(true); }
     else openGroups.delete(key);
     setOpen(isOpen);
-  }}><summary>{title}</summary>{mounted ? <div className="sb-group-body">{children}</div> : null}</details>;
+  }}><summary>{title}</summary>{mounted ? <div className="sb-group-body">{typeof children === 'function' ? children() : children}</div> : null}</details>;
 }
 export const Empty = ({ children }: { children: ReactNode }) => <p className="sb-empty">{children}</p>;
 

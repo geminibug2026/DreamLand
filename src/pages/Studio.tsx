@@ -1,5 +1,5 @@
 // 기능: 번역 · 삽화 · 에셋 · 보조 연결 설정 + 기능 모듈이 꽂은 탭
-import { memo, startTransition, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import * as libHooks from '../lib/hooks';
 import { on } from '../lib/core';
 import { Host, PageHead } from '../studio/parts';
@@ -48,38 +48,20 @@ const Pane = memo(function Pane({ mode, make }: { mode: Mode; make: () => ReactN
   return <div className={mode === 'warm' ? 'st-pane st-warm' : 'st-pane'} hidden={mode === 'kept'} inert={mode !== 'shown' || undefined} aria-hidden={mode !== 'shown' || undefined}>{body}</div>;
 }, (a, b) => a.mode === b.mode);
 
-const idle = (f: () => void) => { const w = window as unknown as { requestIdleCallback?: (f: () => void, o?: { timeout: number }) => number }; if (w.requestIdleCallback) w.requestIdleCallback(f, { timeout: 2500 }); else setTimeout(f, 220); };
+const idle = (f: () => void) => { const w = window as unknown as { requestIdleCallback?: (f: () => void, o?: { timeout: number }) => number }; if (w.requestIdleCallback) w.requestIdleCallback(f, { timeout: 600 }); else setTimeout(f, 80); };
 
 function Studio() {
   const [, bump] = useState(0), re = () => bump(x => x + 1);
   // 탭마다: 몇 번째로 새로 그렸나(n) · 미리 그리는 중인가 · 마지막으로 보인 뒤의 공유 설정 판(ver)
   const panes = useRef(new Map<string, { n: number; warm: boolean; ver: number }>()).current, ver = useRef(0);
-  // activeTab(눌린 버튼 표시)과 shownTab(실제 마운트된 본문)을 분리해, 처음 여는 무거운 탭에서도 버튼이 0ms 로 먼저 반응하게 한다
-  const [activeTab, setActiveTab] = useState(tab);
-  const [shownTab, setShownTab] = useState(tab);
-  const rafRef = useRef(0);
 
-  /** 탭을 연다. 이미 그려 둔 탭은 즉시 전환하고, 처음 여는 탭은 버튼 표시를 먼저 그린 뒤 다음 프레임에 마운트한다 */
+  /** 탭을 연다. 이미 그려 둔 탭은 숨김만 바꿔 즉시 보여 주고, 처음 여는 탭은 한 프레임 안에 바로 그린다 */
   const show = (n: string, again = false) => {
-    cancelAnimationFrame(rafRef.current);
     const p = panes.get(n);
-    const needFresh = !p || again || (CROSS_TAB_REFRESH.has(n) && p.ver !== ver.current);
+    if (!p) panes.set(n, { n: 0, warm: false, ver: ver.current });
+    else { if (again || (CROSS_TAB_REFRESH.has(n) && p.ver !== ver.current)) { p.n++; p.ver = ver.current; } p.warm = false; }
     tab = n; try { localStorage.setItem(TAB_KEY, n); } catch { /* 무시 */ }
-    setActiveTab(n);
-    if (!needFresh) {
-      p!.warm = false;
-      setShownTab(n);
-      return;
-    }
-    void preloadStudioTab(n);
-    const commit = () => {
-      const curP = panes.get(n);
-      if (!curP) panes.set(n, { n: 0, warm: false, ver: ver.current });
-      else { curP.n++; curP.ver = ver.current; curP.warm = false; }
-      startTransition(() => { setShownTab(n); re(); });
-    };
-    if (again) commit();
-    else rafRef.current = requestAnimationFrame(commit);
+    re();
   };
 
   const views: Record<string, () => ReactNode> = {
@@ -95,10 +77,8 @@ function Studio() {
   // 탭 순서는 옛 판과 같게 (기능이 등록되는 순서가 달라져도). 여기에 없는 탭은 등록된 순서대로 뒤에 온다
   const rank = (k: string) => { const i = TAB_ORDER.indexOf(k); return i < 0 ? TAB_ORDER.length : i; };
   const names = Object.keys(views).map((k, i) => [k, i] as const).sort((a, b) => rank(a[0]) - rank(b[0]) || a[1] - b[1]).map(x => x[0]);
-  const safeActive = views[activeTab] ? activeTab : names[0];
-  const safeShown = views[shownTab] ? shownTab : safeActive;
-  if (!views[tab]) tab = safeActive;
-  if (!panes.has(safeShown)) panes.set(safeShown, { n: 0, warm: false, ver: ver.current });
+  if (!views[tab]) tab = names[0];
+  if (!panes.has(tab)) panes.set(tab, { n: 0, warm: false, ver: ver.current });
 
   useEffect(() => {
     // 공유 연결 · 모델 설정이 바뀐 경우에만 교차 탭 판을 올린다 (개별 탭 내부 저장 · lastPage 등으로 모든 숨은 탭을 파괴하지 않는다)
@@ -110,29 +90,35 @@ function Studio() {
       ver.current++;
       const a = panes.get(tab); if (a && !a.warm) a.ver = ver.current;
     });
-    // 기능 화면 진입 시 10개 탭을 한꺼번에 import() 해 메인 스레드를 얼리지 않고, 한가할 때 하나씩 천천히 받아 둔다
-    let alive = true, touched = 0, tm = 0;
-    const onTouch = () => { touched = performance.now(); };
-    addEventListener('pointerdown', onTouch, { capture: true, passive: true });
+    // 기능 화면에 들어오면 자주 쓰는 탭(삽화 · 장기기억 · 에셋 · 표정 등)의 코드를 짧게 나누어 차례로 미리 받아 둔다 (한꺼번에 10개를 터뜨리지도 않고, 휴대폰에서 누르기 전에 준비되게)
+    let alive = true, tm = 0;
     void Promise.resolve(preloadStudioTab(tab)).catch(() => { });
-    const queue = TAB_ORDER.filter(n => n !== tab).map(n => libHooks.X.studio.find(x => x.title === n)).filter((x): x is (typeof libHooks.X.studio)[number] => !!x?.preload);
+    const priority = ['삽화', '장기기억', '에셋', '표정', ...TAB_ORDER];
+    const seen = new Set([tab]);
+    const queue: ((typeof libHooks.X.studio)[number])[] = [];
+    for (const n of priority) {
+      if (seen.has(n)) continue;
+      seen.add(n);
+      const x = libHooks.X.studio.find(s => s.title === n);
+      if (x?.preload) queue.push(x);
+    }
+    for (const x of libHooks.X.studio) if (x.preload && !seen.has(x.title)) { seen.add(x.title); queue.push(x); }
     const step = () => {
       if (!alive || !queue.length) return;
       idle(() => {
         if (!alive) return;
-        if (performance.now() - touched < 1200) { tm = window.setTimeout(step, 1200); return; }
         const next = queue.shift();
         if (!next) return;
-        Promise.resolve(next.preload?.()).catch(() => { }).finally(() => { if (alive && queue.length) tm = window.setTimeout(step, 500); });
+        Promise.resolve(next.preload?.()).catch(() => { }).finally(() => { if (alive && queue.length) tm = window.setTimeout(step, 90); });
       });
     };
-    tm = window.setTimeout(step, 1400);
-    return () => { alive = false; cancelAnimationFrame(rafRef.current); clearTimeout(tm); removeEventListener('pointerdown', onTouch, true); off(); };
+    tm = window.setTimeout(step, 120);
+    return () => { alive = false; clearTimeout(tm); off(); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   return <section className="pagebox st-page"><PageHead eyebrow="features" title={t('studio.title')} />
-    <div className="tabs">{names.map(n => <button key={n} data-tab={n} className={'tab' + (n === safeActive ? ' on' : '')} onPointerEnter={() => void preloadStudioTab(n)} onPointerDown={() => void preloadStudioTab(n)} onClick={() => { if (n !== safeActive) show(n); }}>{tabLabel(n)}</button>)}</div>
-    {names.filter(n => panes.has(n)).map(n => { const p = panes.get(n)!; return <Pane key={n + ':' + p.n} mode={n === safeShown ? 'shown' : p.warm ? 'warm' : 'kept'} make={views[n]} />; })}
+    <div className="tabs">{names.map(n => <button key={n} data-tab={n} className={'tab' + (n === tab ? ' on' : '')} onPointerEnter={() => void preloadStudioTab(n)} onPointerDown={() => void preloadStudioTab(n)} onClick={() => { if (n !== tab) show(n); }}>{tabLabel(n)}</button>)}</div>
+    {names.filter(n => panes.has(n)).map(n => { const p = panes.get(n)!; return <Pane key={n + ':' + p.n} mode={n === tab ? 'shown' : p.warm ? 'warm' : 'kept'} make={views[n]} />; })}
   </section>;
 }

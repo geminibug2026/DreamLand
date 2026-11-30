@@ -1,0 +1,1 @@
+import{Pb as e,Rx as t,jb as n}from"./boot-CF55w4bu.js";var r=e=>e instanceof Error?e.message:String(e),i=()=>{e.page===`home`?t(`chars`,null):n()};export{i as n,r as t};

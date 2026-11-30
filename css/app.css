@@ -181,7 +181,7 @@ button.chip:hover { color: var(--text); background: var(--surface2); }
 .st-page { position: relative; } .st-warm { position: absolute; inset: 0; overflow: hidden; padding-inline: inherit; visibility: hidden; pointer-events: none; contain: layout style paint; }
 .st-pane { display: flex; flex-direction: column; gap: 18px; min-width: 0; contain: style; }
 .st-pane[hidden], .page-keep[hidden] { display: none !important; }
-.page-keep { min-height: 100%; }
+.page-keep:not([hidden]) { display: contents; }
 .pagebox > h1, .lib-head h1 { font-size: 1.25em; display: flex; align-items: center; gap: 9px; } .pagebox > h1 .ic, .lib-head h1 .ic { color: var(--accent-ink); }
 
 /* 홈 */

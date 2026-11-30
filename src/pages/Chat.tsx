@@ -5,7 +5,7 @@ import { flushSync } from 'react-dom';
 import { Btn, Icon } from '../kit';
 import { orderHooks } from '../chat/order';
 import { bump, cur, runs, ui, useCh } from '../chat/store';
-import { onChatScroll, releaseView, running, armAuto, assetOwners, catchUp, charsOf, drawDrawer, drawMain, drawMsgs, drawSide, fillLate, modeOf, pinBottom, truncation } from '../chat/actions';
+import { onChatScroll, releaseView, running, armAuto, assetOwners, catchUp, charsOf, drawDrawer, drawMain, drawSide, fillLate, modeOf, pinBottom, startGrow, truncation } from '../chat/actions';
 import { Side, sideRef } from '../chat/Side';
 import { Dossier, Top } from '../chat/Top';
 import { Hud } from '../chat/Hud';
@@ -22,21 +22,20 @@ import { warmThumbsFor } from '../lib/blobUrl';
 import { Memory } from '../lib/memlite';
 import { t } from '../i18n';
 
-// 다른 화면에서 대화로 올 때: 메시지가 아직 메모리에 없을 때만 짧게 읽어 둔다 — 이미 캐시돼 있으면 삽화/초상 워밍은 뒤에서 돌리고 화면은 즉시 연다
+// 다른 화면에서 대화로 올 때: 그 방의 메시지와 보이는 끝쪽 삽화 · 머리 초상을 짧게 먼저 준비해 둔다 — 이미 다 준비돼 있으면 즉시 넘어간다
 beforeGo.fn = (page, arg) => {
   if (page !== 'chat' || route.page === 'chat') return null;
   const chat = S.get('chats', (typeof arg === 'string' && arg) || S.settings.lastChat); if (!chat) return null;
   const have = runs.get(chat.id)?.msgs || S.msgsCached(chat.id);
-  const warmBg = (list: typeof have) => {
-    if (list) void Illust.warm(Illust.tailIds(list));
-    void S.holdAvatars(chat.charIds).catch(() => { });
-    void warmThumbsFor(chat.charIds.map(id => S.get('chars', id)?.avatar));
-  };
-  if (have) { warmBg(have); return null; }
-  return Promise.race([
-    S.msgsFast(chat.id).then(list => { warmBg(list); }),
-    new Promise(r => setTimeout(r, 250)),
+  const avReady = chat.charIds.every(id => !S.get('chars', id) || !String(S.get('chars', id)!.avatar || '').startsWith('dlav:'));
+  const illReady = !!have && Illust.tailIds(have).every(id => Illust.shown(id) || Illust.missing(id));
+  if (have && avReady && illReady) return null;
+  const work = Promise.all([
+    have ? (illReady ? Promise.resolve() : Illust.warm(Illust.tailIds(have))) : S.msgsFast(chat.id).then(list => Illust.warm(Illust.tailIds(list))),
+    avReady ? Promise.resolve() : S.holdAvatars(chat.charIds),
+    warmThumbsFor(chat.charIds.map(id => S.get('chars', id)?.avatar)),
   ]);
+  return have ? Promise.race([work, new Promise(r => setTimeout(r, 140))]) : work;
 };
 
 // 오른쪽 서랍은 처음 열 때 코드를 받는다 (켤 때 싣지 않게). 한 번 열면 그 뒤로는 늘 그려 둔다 (닫혀도 안의 상태가 남게)
@@ -100,8 +99,8 @@ function ChatPage({ arg }: { arg?: unknown }) {
         list = got;
         cur.chat = chat; cur.msgs = list; cur.shown = truncation(); cur.lastPrompt = null; cur.openedAt = Date.now(); cur.chimeRun = 0;
         cur.head = list.length; cur.from = 0; cur.revs.clear(); cur.fresh.clear();
-      } else {
-        // 캐시 적중: 초상은 뒤에서 올리고(이미 썸네일이 보임), 다 올라오면 머리만 조용히 갱신
+      } else if (chat.charIds.some(id => String(S.get('chars', id)?.avatar || '').startsWith('dlav:'))) {
+        // 아직 꼬리표로만 있는 초상만 뒤에서 올려 다 올라오면 머리만 갱신한다 (이미 올라온 방은 중복 렌더 없음)
         void S.holdAvatars(chat.charIds).then(() => { if (live && cur.chat === chat) bump('top', 'dossier'); }).catch(e => console.warn(e));
       }
       bump('busy');   // 입력창의 보내기/멈추기를 이 방 기준으로
@@ -117,7 +116,8 @@ function ChatPage({ arg }: { arg?: unknown }) {
         flushSync(() => setSt('ready'));
         drawMain({ lazy: true });
       } else {
-        if (cur.head > cur.from) requestAnimationFrame(() => { if (live && cur.chat === chat) drawMsgs({ lazy: true, keep: true }); });
+        // cur.epoch 을 올리는 drawMsgs 를 다시 부르지 않는다 — 이미 그려진 메시지를 언마운트/재마운트하지 않고 위쪽 나머지(growUp)만 이어 붙인다
+        if (cur.head > cur.from) startGrow();
         pinBottom();
       }
       drawSide(); if (cur.drawer) drawDrawer();

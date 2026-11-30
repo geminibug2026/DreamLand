@@ -23,9 +23,9 @@ function snap(): { html: string; ready: { sel: string; n: number; pic?: number }
     const prune = (le: Element) => {
       for (const ch of Array.from(le.children)) {
         const cc = live.get(ch); if (!cc) continue;
-        const cr = ch.getBoundingClientRect(); if (!cr.width && !cr.height) { if (ch.children.length) prune(ch); continue; }   // 크기 없는 칸(display: contents 등)은 안으로
+        const cr = ch.getBoundingClientRect(); if ((!cr.width && !cr.height) || (ch as HTMLElement).dataset?.keepPage) { if (ch.children.length) prune(ch); continue; }   // 크기 없는 칸(display: contents · keep-alive 틀)은 안으로
         if (cr.bottom < top || cr.top > bot) { cc.remove(); continue; }
-        if (cr.height > (bot - top) * 1.5 && ch.children.length > 3) prune(ch);
+        if (cr.height > (bot - top) * 1.5 && (ch.children.length > 3 || ch.tagName === 'SECTION')) prune(ch);
       }
     };
     prune(l); if (chat) c.setAttribute('data-snap-end', '');   // 대화 칸: 덮개에서는 아래에 붙여 그린다 (스크롤 자리를 재느라 켜기를 늦추지 않게 — css/app.css)
@@ -99,7 +99,7 @@ export function saveBootSnap() {
   try {
     const s = snap();
     if (!s) { localStorage.removeItem('dl-boot-snap'); return; }
-    const put = (html: string) => localStorage.setItem('dl-boot-snap', JSON.stringify({ v: 1, page: route.page, w: innerWidth, h: innerHeight, ts: Date.now(), html, ready: s.ready, css: s.css }));
+    const put = (html: string) => localStorage.setItem('dl-boot-snap', JSON.stringify({ v: 2, page: route.page, w: innerWidth, h: innerHeight, ts: Date.now(), html, ready: s.ready, css: s.css }));
     try { put(s.html); }
     catch { localStorage.removeItem('dl-boot-snap'); put(s.html.replace(/url\(&quot;data:image\/[^&]*&quot;\)|url\("data:image\/[^"]*"\)/g, 'none').replace(/ src="data:image\/[^"]*"/g, ' data-snap-img=""')); }   // 저장 칸이 모자라면 초상을 빼고
   } catch (e) { console.warn('[첫 화면 적기]', e); try { localStorage.removeItem('dl-boot-snap'); } catch { /* 없음 */ } }
