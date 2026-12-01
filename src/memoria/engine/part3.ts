@@ -1755,13 +1755,19 @@ export const part3: Part3 & ThisType<MemoryApi> = {
   pastStatus(mem) {
     const VOL = new Set(['mood', 'outfit', 'holding', 'activity', 'expression', 'condition']);
     const ages = this.storyAges(mem), total = mem.turns.reduce((a, t) => a + (t.days || 0), 0), dayOf = (t: number) => { const age = ages.get(t); return age == null ? null : Math.floor(total - age + 1e-6); }, today = Math.floor(total + 1e-6);
-    let moved = 0;
-    for (const s of mem.status) if (low(s.entity) === 'scene' && ['location', 'place', 'date', 'time_of_day', 'time'].includes(low(s.slot))) moved = Math.max(moved, s.vt ?? (s.prev != null && s.prevTurn != null ? s.prevTurn + 1 : s.createdTurn ?? s.turn ?? 0));
+    // 장부와 같은 기준: 사람의 상태는 장소 · 날짜가 바뀔 때만 지난 것이 되고, 장면 분위기는 시간대만 바뀌어도 내려간다
+    let moved = 0, clock = 0;
+    for (const s of mem.status) {
+      if (low(s.entity) !== 'scene') continue;
+      const at = s.vt ?? (s.prev != null && s.prevTurn != null ? s.prevTurn + 1 : s.createdTurn ?? s.turn ?? 0), slot = low(s.slot);
+      if (['location', 'place', 'date'].includes(slot)) moved = Math.max(moved, at);
+      else if (['time_of_day', 'time'].includes(slot)) clock = Math.max(clock, at);
+    }
     return (s) => {
       if (s.claim === 'belief') return false;
       if (s.expired != null) return true;
       const slot = low(s.slot), at = s.turn || 0, earlier = (dayOf(at) ?? today) < today;
-      if (low(s.entity) === 'scene') return slot === 'mood' && at < moved;
+      if (low(s.entity) === 'scene') return slot === 'mood' && at < Math.max(moved, clock);
       if (!VOL.has(slot)) return false;
       return slot === 'outfit' ? earlier : (at < moved || earlier);
     };
