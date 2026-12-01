@@ -1186,10 +1186,14 @@ export const part3: Part3 & ThisType<MemoryApi> = {
     // 때를 가리키는 말(지금 · 처음 · 최근 · 직전 · 직후)은 때를 고르는 말이지 주제 낱말이 아니다 — 드문 낱말로 치지 않는다
     const TEMPORAL_META = new Set(['지금', '현재', '요즘', '처음', '초반', '예전', '옛날', '최근', '방금', '아까', '직전', '직후', '나중', '원래', '당시', '그때', 'before', 'after', 'first', 'recently', 'currently', 'now', 'latest', 'originally', '最初', '当初', '现在', '最近', '今', '以前', '之后']);
     const isTemporalMeta = (w: string) => TEMPORAL_META.has(w) || TEMPORAL_META.has(looseStem(w));
-    const earlyQ = /(?:처음|초반|첫날|첫\s*만남|맨\s*처음|원래|예전|옛날|이전에|전에는|한때|at first|first time|originally|in the beginning|used to|back then|formerly|最初|当初|以前|昔|第一次|从前|原来)/i.test(ql);
-    const latestQ = !earlyQ && /(?:가장\s*최근|제일\s*최근|지금|현재|요즘|방금|최근에|아직도|여전히|이제는|이젠|이제\s*와서|still\b|anymore|any longer|most recent|latest|right now|currently|nowadays|最近|现在|今)/i.test(ql);
+    const earlyRaw = /(?:처음|초반|첫날|첫\s*만남|맨\s*처음|원래|예전|옛날|이전에|전에는|한때|at first|first time|originally|in the beginning|used to|back then|formerly|最初|当初|以前|昔|第一次|从前|原来)/i.test(ql);
+    // 끝이 어떻게 됐는지를 묻는 말("결국 어떻게 됐더라 · 그래서 어떻게 됐어") — 그 일의 나중 쪽 기록이 답이다. "예전에 보냈던"의 '예전'에 끌려 처음 쪽을 앞세우면 안 된다
+    const outcomeAsk = /결국|어떻게\s*(?:됐|되었|된)|그래서\s*어떻게|끝내\s|in the end|what became of|how did (?:it|that) (?:end|turn out)|結局|どうなった|后来|最后怎么/i.test(ql);
+    const latestRaw = /(?:가장\s*최근|제일\s*최근|지금|현재|요즘|방금|최근에|아직도|여전히|이제는|이젠|이제\s*와서|still\b|anymore|any longer|most recent|latest|right now|currently|nowadays|最近|现在|今)/i.test(ql);
+    // 예전과 지금을 함께 말하면("이제 단 커피도 마셔? 예전엔 아메리카노만 마시더니") 견주는 말이다 — 어느 쪽도 앞세우지 않는다 (물린 옛 사실보다 지금 사실이 앞선다)
+    const earlyQ = earlyRaw && !latestRaw && !outcomeAsk, latestQ = (latestRaw && !earlyRaw) || outcomeAsk;
     const continuing = inp.continuing === true;
-    const beforeQ = !continuing && /(?:직전|하기\s*전|기\s*전|전에|앞서|before|prior to|just before|直前|之前)/i.test(ql);
+    const beforeQ = !continuing && /(?:직전|하기\s*전|기\s*전|(?<![예이])전에|앞서|before|prior to|just before|直前|之前)/i.test(ql);
     const afterQ = !continuing && /(?:직후|난\s*뒤|한\s*뒤|고\s*난\s*뒤|그\s*뒤|그\s*후|이후에|afterwards|following|直後|之后|以后)/i.test(ql);
     const whyQ = !continuing && /(?:왜|어쩌다|이유|까닭|때문|무슨\s*일|why|how come|what caused|reason|なぜ|なんで|どうして|为什么|为何)/i.test(ql);
     // 기억 글에서도, 대화 원문에서도 드물어야 한다 — 기억 한 곳에만 적힌 "받은 · 했던"이 직접 가리킨 것으로 잡혀 엉뚱한 기억을 밀어 올렸다.
@@ -1240,7 +1244,7 @@ export const part3: Part3 & ThisType<MemoryApi> = {
     const stillAsk = /아직도|여전히|이제는|이젠|still\b|anymore|any longer/.test(ql);
     // 지금 장면이 살을 맞대는 장면인가(내 말 · 직전 답의 끝), 옛일을 짚거나 사실을 묻는 말인가 — 둘 다 아니면 그런 장면의 기억은 싣지 않는다
     const heatedNow = INTIMATE_RE.test(ql) || INTIMATE_RE.test(sceneTail(String(inp.scene || ''), 600));
-    const backAsk = pastQ || SAID_BEFORE_RE.test(ql) || looksBack(ql) || /(?:^|[^가-힣])(?:왜|언제|어디서|어디다|누가|누구|얼마|몇\s|어땠|무슨\s*일|뭐였|뭐라고)|어떻게\s*됐|\b(?:why|when|where|who|what happened|how did)\b|なぜ|いつ|どこで|誰が|为什么|什么时候|在哪|谁/i.test(ql);
+    const backAsk = pastQ || SAID_BEFORE_RE.test(ql) || looksBack(ql) || /(?:^|[^가-힣])(?:왜|언제|어디|어딨|누가|누구|얼마|몇\s|어땠|무슨\s*일|뭐였|뭐라고)|어떻게\s*됐|\b(?:why|when|where|who|what happened|how did)\b|なぜ|いつ|どこで|誰が|为什么|什么时候|在哪|谁/i.test(ql);
     const casual = CASUAL_SMALLTALK_RE.test(ql);   // 인사 · 날씨 · 안부 · 밥 이야기
     // 단서가 몇 개의 기억에 달려 있는지 — 여러 기억에 두루 달린 단서("음식 · 날씨 · 방법")는 하나 맞았다고 그 기억을 가리키는 것이 아니다
     const hintDf = new Map<string, number>();
@@ -1447,18 +1451,23 @@ export const part3: Part3 & ThisType<MemoryApi> = {
         const selfExplains = /(?:때문|바람에|탓에|생겼|넘어져|스쳐|맞아|걸려|두고|이유로|로\s*인해|못해|않으려|하려고|하려던|려고|위해|격분하여|분노해|질투해|because|from\s+the|over\s+|due\s+to|so that|in order to)/i.test(String(anchor.m.summary || ''));
         // 물음에 맞은 기억(앵커)은 꼭 싣는다 — 앞 턴 기억 셋이 위로 올라가 종류별 자리(셋)를 다 쓰면 정작 앵커가 빠졌다 ("머리 왜 잘랐지"에 자른 날이 빠지고 그 전날 일만)
         anchor.lastingKeep = true; let lifted = 0;
-        const wantBefore = whyQ || beforeQ, wantAfter = afterQ && !beforeQ;
+        const wantBefore = whyQ || beforeQ, wantAfter = afterQ && !beforeQ; let after = 0;
         for (const m of eligible) {
           // 이름만 겹쳐 내려간 기억(steppedOut)도 여기서는 본다 — "왜 화냈지"의 까닭은 물음과 낱말이 안 겹치는 것이 보통이다.
           // 앵커가 또렷이 잡힌 뒤 바로 앞뒤 턴 · 같은 사람 · 같은 앎의 범위만 보는 좁은 길이라 딸려 오는 것이 없다
           if (m.id === anchor.m.id || m.pinned || m.retired || out.triggered.some(t => t.id === m.id)) continue;
           if (!sameKnowledgeScope(m, anchor.m) || m.turn == null) continue;
           const dt = m.turn - anchor.m.turn;
-          if (!((wantBefore && dt < 0 && dt >= -2) || (wantAfter && dt > 0 && dt <= 3))) continue;
+          // "왜"의 답은 뒤에 오기도 한다 — 그 자리에서는 둘러대고 나중에 털어놓는 일이 흔하다. 뒤 두 턴까지, 앵커 바로 아래에 둘까지
+          const whyAfter = whyQ && !beforeQ && !wantAfter && dt > 0 && dt <= 2 && after < 2;
+          if (!((wantBefore && dt < 0 && dt >= -2) || (wantAfter && dt > 0 && dt <= 3) || whyAfter)) continue;
+          // 살을 맞대는 장면의 기억은 앞뒤 턴이라는 것만으로 싣지 않는다
+          if (!heatedNow && INTIMATE_RE.test(String(m.summary || '')) && !findC(m.id)?.topicHit) continue;
+          if (whyAfter) after++;
           if (!(m.entities || []).some(e => anchorKeys.has(keyOf(e)))) continue;
           // 맨 위 일이 까닭을 스스로 말하지 않는 "왜" · 콕 집은 "직전 · 직후"면 그 바로 위로 올린다
           const above = ((beforeQ && dt < 0) || (afterQ && dt > 0) || (whyQ && dt < 0 && !selfExplains)) && lifted < 2; if (above) lifted++;   // 앵커 위로 올리는 것은 둘까지
-          const score = above ? anchor.score + 0.025 / Math.abs(dt) : Math.max(0.24, anchor.score * 0.94);
+          const score = above ? anchor.score + 0.025 / Math.abs(dt) : whyAfter ? anchor.score - 0.004 * after : Math.max(0.24, anchor.score * 0.94);
           const had = findC(m.id);
           if (had) { if (had.score < score) had.score = score; } else cands.push({ m, score, v: vecOf(m).sum });
           out.trace.set(m.id, { reason: tr(dt < 0 ? 'memoria.engine.why.sceneBefore' : 'memoria.engine.why.sceneAfter'), mode: 'association', via: anchor.m.id, score, tags: ['episodic'] });
