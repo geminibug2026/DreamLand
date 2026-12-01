@@ -1,0 +1,1 @@
+export{vt as cfg,Tt as translate}from"./boot-DWwoV0N2.js";
