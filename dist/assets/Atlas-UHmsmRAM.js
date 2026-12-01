@@ -1,0 +1,1 @@
+import{t as e}from"./ui-BT04_Ojv.js";var t={name:`atlas`,Component:e};export{t as page};

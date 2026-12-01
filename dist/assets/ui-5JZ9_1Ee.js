@@ -1,1 +1,0 @@
-export{n as PersonPanel}from"./ui-C8f_Ivw4.js";
