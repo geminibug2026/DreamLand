@@ -1854,18 +1854,18 @@ export const part3: Part3 & ThisType<MemoryApi> = {
       return `- ${c.name}${akaBrief}${head ? ` (${head})` : ''}${gist ? ` — ${gist}` : ''}`;
     }
     const bits = [];
-    const looks = looksOf(c); if (looks) bits.push(looks);   // 장면에 누가 있는지는 모델이 가린다 — 외형도 늘 싣는다 (어떤 때만 그런 차림 · 버릇은 뺀다)
+    const looks = looksOf(c); if (looks && !(c as { noLooks?: boolean }).noLooks) bits.push(looks);   // 장면에 누가 있는지는 모델이 가린다 — 외형도 늘 싣는다 (어떤 때만 그런 차림 · 버릇은 뺀다)
     // 바탕은 변하지 않는 기준, 달라진 점은 그 위에 천천히 얹히는 것 — 둘을 따로 적어야 모델이 장면 하나의 기분을 성격으로 굳히지 않는다
     // 바탕은 이야기를 시작할 때의 기질이다. 이야기가 그 사람을 바꿔 놓았으면(달라진 점) 그쪽이 지금이다 —
     // 바탕을 "바뀌지 않는다"고만 적으면, 이야기가 뒤집은 처음의 태도(혐오 · 확신)를 모델이 지금 것으로 읽고 그 시절로 되돌아간다
     const grown = (c.growth || []).slice(-3).map(g => g.text).filter(Boolean).join('; ');
-    if (c.core) bits.push(grown ? `core (how they were when the story began — where "changed in this story" differs, that is how they are now): ${c.core}` : `core (constant — the story does not rewrite this): ${c.core}`);
+    if (c.core) bits.push(`${grown ? 'core at the start' : 'core'}: ${c.core}`);   // 풀이는 Cast 머리말에 한 번만 — 인물마다 되풀이하면 여덟 명에 삼백 토큰이 넘게 든다
     if (c.voice) bits.push(`voice: ${c.voice}`);
     // 말씨가 바뀐 자리 (존댓말 → 반말 같은) — 모은 대사에서 읽는다. 턴 번호는 t1부터
     const reg = detectSpeechShift((c.lines || []).map(l => ({ text: l.text, turn: (Number(l.turn) || 0) + 1 })));
     if (reg?.shiftedFrom) bits.push(`speech register: shifted ${reg.shiftedFrom} → ${reg.current}${reg.shiftTurn ? ` (t${reg.shiftTurn})` : ''} — keep ${reg.current} unless the scene pulls them back`);
     if (c.traits?.length) bits.push(mergeTraits([], c.traits, 10).join(', '));   // 직접 적거나 잠근 카드에 겹친 칸이 있어도 장부에는 한 번만
-    if (grown) bits.push(`changed in this story (how they are now — this outranks the core): ${grown}`);
+    if (grown) bits.push(`now: ${grown}`);
     if (c.relationships?.length) bits.push(c.relationships.map(r => `${r.target}: ${r.relation}`).join('; '));
     return `- ${c.name}${c.aka?.length ? ` (aka ${c.aka.join(', ')})` : ''}${head ? ` (${head})` : ''}${c.provisional ? ' [not yet named in-story — refer to them only by this handle]' : ''}${bits.length ? ` — ${bits.join(' | ')}` : ''}`;
   },

@@ -525,10 +525,11 @@ export const part4: Part4 & ThisType<MemoryApi> = {
     if (rules.length) { stable.push('## Canon (standing facts of this world)'); for (const r of rules) entry('Canon', r.id || r.key, `- (${r.scope}${r.scopeName ? `:${r.scopeName}` : ''}) ${r.key} = ${r.value}`); }
     const chars = takeFirst(P.characters || [], charLimit);
     if (chars.length) {
-      stable.push('## Cast (who they are — how they began, their voice, and what the story has changed; where the story has changed someone, that is how they are now)');
+      stable.push('## Cast (who they are. "core" is the person underneath and stays constant — the story does not rewrite it. Where a card says "core at the start" and "now", the story has changed them: "now" is how they are and outranks the start)');
       stable.push('(Traits and voice are the grain of a person, not a script: how warm, guarded or blunt they are in a given line follows where the bond stands now and what this moment holds — shifting by degrees, never a sudden swap of personality.)');
       // 누가 장면에 있는지는 글을 쓰는 모델이 지금 대화를 보고 가린다 — 이름으로 짐작해 카드를 한 줄로 줄이지 않는다 (짐작이 빗나가면 정작 장면에 들어온 사람이 한 줄로만 실렸다). 자리가 모자라면 예산 단계가 인물 수를 줄인다
-      chars.forEach(c => entry('Cast', c.id || c.name, this.formatCharacterLine({ ...c, sceneNow: false, brief: false })));
+      // 얼려 두는 장부에서는 외형을 뺀다 — 장면에 있는 사람의 외형은 "지금" 쪽에 실리니 두 번 보내게 된다 (아직 이름 없는 사람은 둔다)
+      chars.forEach(c => entry('Cast', c.id || c.name, this.formatCharacterLine({ ...c, sceneNow: false, brief: false, ...(stableMode && !c.provisional ? { noLooks: true } : {}) })));
     }
     // 관계선: 중요한 차례(장면 인물 → 최근에 움직인 줄)로 자른 뒤 가나다로 늘어놓는다 — 가나다로 먼저 늘어놓고 뒤에서 자르면 예산이 빠듯할 때 지금 장면 주인공의 줄이 이름 차례에 밀려 빠졌다
     const bonds = (P.bonds || []).slice(0, charLimit === Infinity ? Infinity : Math.max(2, charLimit)).sort((a, z) => String(a.from).localeCompare(String(z.from)) || String(a.to).localeCompare(String(z.to)));
@@ -759,6 +760,11 @@ export const part4: Part4 & ThisType<MemoryApi> = {
         const id = String(e.id || '').slice(String(e.sec || '').length + 1);
         if (e.sec === 'Cast') return mem.cast.some(c => !c.disabled && (c.id === id || c.name === id));
         if (e.sec === 'Bonds') { const b = (mem.bonds || []).find(x => x.id === id && !x.disabled && this.bondNow(x)); return b ? (banned.length ? stripPhrases(this.formatBondLine(b), banned) : this.formatBondLine(b)) : false; }
+        // 장면에 따라 실리고 빠지는 줄(서약 · 물건 · 세계관 · 전환점)은 이번 목록에 없어도 기록이 살아 있으면 지워진 게 아니다 — 장면이 바뀔 때마다 장부를 새로 떠 캐시를 깨지 않는다
+        if (e.sec === 'Pledges') return (mem.pledges || []).some(l => (l.id === id || l.summary === id) && l.status === 'active' && !l.disabled);
+        if (e.sec === 'Items') return (mem.items || []).some(x => (x.id === id || x.name === id) && !x.disabled && x.dormant == null);
+        if (e.sec === 'Canon') return (mem.canon || []).some(r => ((r as { id?: string }).id === id || r.key === id) && r.expired == null);
+        if (e.sec === 'Turning Points') return (mem.milestones || []).some(m => m.id === id || m.title === id);
         return false;
       };
       const diff = diffStableEntries(freeze?.entries, collect, stands);

@@ -1,1 +1,0 @@
-export{n as PersonPanel}from"./ui-_LThnUT3.js";
