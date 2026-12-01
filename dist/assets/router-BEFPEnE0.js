@@ -1,1 +1,0 @@
-export{Nb as go,Pb as pageNames}from"./boot-LA_XPH0o.js";

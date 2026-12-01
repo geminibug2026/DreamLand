@@ -208,8 +208,8 @@ export function sumChecks(mem: Mem, msgs: Msg[], known: string[] = []): SumIssue
     const text = String(x.s.text || '').trim(), turns = mem.turns.slice(x.s.from, x.s.to + 1), notes = turns.filter(t => t.digest && !t.failed), size = notes.reduce((a, t) => a + String(t.digest).length, 0);
     if (!text) { out.push({ key: `empty:${x.s.id}`, type: 'empty', fix: '', sum: x.s.id, from: x.from, to: x.to }); continue; }
     if ((text.length < 40 && notes.length >= 2) || (size >= 600 && text.length < size * 0.06)) out.push({ key: `short:${x.s.id}:${text.length}`, type: 'short', fix: '', sum: x.s.id, from: x.from, to: x.to, n: text.length });
-    // 예전 글자 수 상한(2000 · 2400 · 2800)에 딱 걸려 문장 한가운데서 끊긴 요약 — 끝의 OPEN 줄까지 잃었다
-    if ([2000, 2400, 2800].includes(text.length) && !/[.!?。！？…)\]"'”’]$/.test(text)) out.push({ key: `cut:${x.s.id}`, type: 'cut', fix: '', sum: x.s.id, from: x.from, to: x.to });
+    // 예전 글자 수 상한(2000 · 2400 · 2800)에 걸려(끝이 공백이면 몇 자 짧다) 문장 한가운데서 끊긴 요약 — 끝의 OPEN 줄까지 잃었다
+    if ([2000, 2400, 2800].some(cap => text.length <= cap && text.length >= cap - 3) && !/[.!?。！？…)\]"'”’]$/.test(text)) out.push({ key: `cut:${x.s.id}`, type: 'cut', fix: '', sum: x.s.id, from: x.from, to: x.to });
     const when = parseRecord(text).when;
     if (when) {
       const said = daysSaid(when), onFile = dayAt.slice(x.s.from, x.s.to + 1).filter(Boolean);
