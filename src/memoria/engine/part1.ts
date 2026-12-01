@@ -552,7 +552,8 @@ export const part1: Part1 & ThisType<MemoryApi> = {
       }
       // 이 턴에서 모은 남긴 말 · 달라진 점 · 바탕은 턴과 함께 사라진다 (직접 적은 것은 msgId 가 없어 남는다)
       if (Array.isArray(c.lines)) c.lines = c.lines.filter(l => l.pinned || !l.msgId || l.msgId !== msgId);
-      if (Array.isArray(c.growth)) c.growth = c.growth.filter(g => !g.msgId || g.msgId !== msgId);
+      // 갈아 끼운 줄은 앞 줄로 돌아간다. 앞 줄이 이 답의 것이면 그 앞 줄만 뗀다
+      if (Array.isArray(c.growth)) c.growth = c.growth.map(g => { if (g.was?.msgId && g.was.msgId === msgId) g.was = null; return !g.msgId || g.msgId !== msgId ? g : (g.was || null); }).filter((g): g is NonNullable<typeof g> => !!g);
       if (c.core && c.coreMsgId && c.coreMsgId === msgId && !c.locked) { c.core = ''; c.coreTurn = null; c.coreMsgId = ''; }
     }
     // 관계선: 이 턴에 적힌 단계만 걷어낸다 — 그 앞 단계가 다시 현재가 되고, 남는 단계가 없으면 줄 자체가 사라진다.
@@ -574,7 +575,7 @@ export const part1: Part1 & ThisType<MemoryApi> = {
     for (const l of mem.pledges) for (const h of Array.isArray(l.hist) ? l.hist : []) if (h.turn != null) mv(h as { turn: number }, 'turn');   // 앞선 문구들의 턴
     for (const l of mem.pledges) { for (let x = l.latest; x; x = x.was) mv(x, 'turn'); for (let x = l.due; x; x = x.was) if (x.turn >= 0) mv(x, 'turn'); }   // "지금" 줄 · 기한의 턴 (직접 정한 기한 -1 은 턴 번호가 아니다)
     mem.items.forEach(x => mv(x, 'turn', 'first', 'updated', 'dormant'));
-    for (const c of mem.cast) { mv(c, 'first', 'updated', 'prevTurn', 'coreTurn'); for (const l of c.lines || []) if (l.msgId) mv(l, 'turn'); for (const g of c.growth || []) if (g.msgId) mv(g, 'turn'); }   // 직접 적은 줄(턴 0)은 턴 번호가 아니다
+    for (const c of mem.cast) { mv(c, 'first', 'updated', 'prevTurn', 'coreTurn', 'lookTurn'); for (const l of c.lines || []) if (l.msgId) mv(l, 'turn'); for (const g of c.growth || []) { if (g.msgId) mv(g, 'turn'); if (g.was?.msgId) mv(g.was, 'turn'); } }   // 직접 적은 줄(턴 0)은 턴 번호가 아니다
     for (const b of mem.bonds || []) for (const e of b.log || []) { mv(e, 'turn'); if (e.was) mv(e.was, 'turn'); }
     for (const b of mem.bonds || []) for (const x of b.said || []) mv(x, 'turn');
     moveTies(mem, sh);

@@ -85,6 +85,11 @@ export { useNative };
 export function Tog({ k, label, hint, after }: { k: string; label: string; hint?: ReactNode; after?: (on: boolean) => unknown }) {
   return <label className="check mm-opt"><input type="checkbox" defaultChecked={!!get(k)} onChange={e => { put(k, e.target.checked); saveCfg(); void after?.(e.target.checked); }} /><i /><span className="mm-opt-text"><b>{label}</b>{hint ? <small>{hint}</small> : null}</span></label>;
 }
+/** 장부에 싣는 것: 갈래마다 한 줄 (끈 갈래의 key 를 ledgerOff 에 모은다) */
+export function Shelves({ after }: { after?: () => unknown }) {
+  const off = () => new Set<string>(Array.isArray(get('ledgerOff')) ? get('ledgerOff') as string[] : []);
+  return <>{memMod.LEDGER_SHELVES.map(k => <label className="check mm-opt" key={k}><input type="checkbox" defaultChecked={!off().has(k)} onChange={e => { const s = off(); if (e.target.checked) s.delete(k); else s.add(k); put('ledgerOff', memMod.LEDGER_SHELVES.filter(x => s.has(x))); saveCfg(); void after?.(); }} /><i /><span className="mm-opt-text"><b>{t('memoria.config.shelves.' + k + '.label')}</b><small>{t('memoria.config.shelves.' + k + '.hint')}</small></span></label>)}</>;
+}
 export function Num({ k, label, title, min, max, step, after, cls = 'third', int = true, children }: { k: string; label: string; title: string; min: number; max: number; step: number; after?: () => void; cls?: string; int?: boolean; children?: ReactNode }) {
   const ref = useNative<HTMLInputElement>(['input', 'change'], inp => { const v = Number(inp.value); if (inp.value === '' || !Number.isFinite(v)) return; put(k, Math.max(min, Math.min(max, int ? Math.round(v) : v))); saveSoon(); after?.(); });
   return <label className={`field ${cls} mm-opt`} title={title}><span className="field-label">{label}</span><input className="inp" type="number" min={min} max={max} step={step} defaultValue={String(get(k) ?? '')} ref={ref} />{children}</label>;

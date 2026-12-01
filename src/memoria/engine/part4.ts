@@ -21,7 +21,8 @@ import { hostOf, standRows } from './ties';
 import type { StandRow } from '../ties';
 import { typesText } from '../tieprompts';
 import type { FreezeMark, StableEntry as StableLine, TranscriptHit } from '../craft';
-import { cardNamedIn, compactChronicle, keepRootsAndRecent } from './lexicon';
+import { cardNamedIn, compactChronicle, keepRootsAndRecent, nameIn } from './lexicon';
+import { VOICE_HEARD_SPAN, BREATHY_LINE_RX } from './base';
 
 /** 장부를 지을 때의 옵션 (회상 옵션 + 주입 옵션) */
 export interface PacketOpts extends RecallOpts {
@@ -51,7 +52,7 @@ export interface Freeze extends FreezeMark { opts: StableOpts; entries: StableEn
 
 export type PacketLock = Pledge & { turnIndex: number };
 export type PacketScene = SceneSnapshot & { status?: LatestStatus | null };
-export type PacketCast = CastCard & { sceneNow: boolean };
+export type PacketCast = CastCard & { sceneNow: boolean; wearStale?: boolean };
 export interface PacketVoice { name: string; lines: string[] }
 export type PacketSummary = Summary & { level: string; recalled?: boolean };
 /** 장부의 재료 (buildPacketSections 의 반환) */
@@ -223,6 +224,10 @@ export const part4: Part4 & ThisType<MemoryApi> = {
     // 인물이 하던 일이 마지막으로 적힌 턴 — 그보다 먼저 적힌 "있는 자리"는 지난 자리다 ("소파에서 도면 검토"가 적혔는데 "안방 침대"가 남는 것)
     const actAnchor = new Map<string, number>();
     for (const s of mem.status) { if (canonSlot(s.slot) !== 'activity' || s.claim === 'belief') continue; actAnchor.set(low(s.entity), Math.max(actAnchor.get(low(s.entity)) || 0, s.turn || 0)); }
+    // 겉모습 칸에 섞여 적힌 옷은 적힌 그때의 옷이다 — 그 뒤에 옷이 새로 적혔거나 날이 바뀌었으면 지금 옷이 아니다 (지금 옷은 상태 보드가 싣는다)
+    const outfitAt = new Map<string, number>();
+    for (const s of mem.status) { if (canonSlot(s.slot) !== 'outfit' || s.claim === 'belief' || s.turn == null) continue; const k = ekey(s.entity); outfitAt.set(k, Math.max(outfitAt.get(k) ?? -1, s.turn)); }
+    const wearIsStale = (c: CastCard) => { const at = c.lookTurn ?? c.first ?? 0; return (outfitAt.get(ekey(c.name)) ?? -1) >= at || (!!dayAt && (dayAt[at] ?? today) < today); };
     // 장면 우선: 최근 메시지에 이름(다른 이름 포함)이 나온 인물을 먼저 — 인원이 많은 대화에서 "지금 장면에 있는" 인물이 상한(10명)에 잘리지 않게.
     // 사서가 적어 둔 "지금 장면에 있는 사람들"도 함께 본다 — 최근 몇 메시지에 이름이 안 불려도 자리에 있는 사람
     const sceneHay = `${inp.recentText || ''}\n${low(scene.present || '')}`;
@@ -241,16 +246,20 @@ export const part4: Part4 & ThisType<MemoryApi> = {
         if (s.expired != null) return false;   // 요약 때 "더는 맞지 않는다"고 본 상태 — 다시 적히면 살아난다
         if (isEndedValue(s.value) && !s.manual) return age <= 6;   // "다 나았다 · 빈손 · 없음"은 바뀐 직후에만 알려 주면 된다 — 계속 실으면 없는 것을 자꾸 떠올리게 한다
         if (VOLATILE.has(canonSlot(s.slot))) {   // 휘발성 줄(활동 · 복장 · 기분 등)은 장면이 지나거나 당사자가 자리를 옮기면 무효 — 싣지 않는다 (서고에는 남는다)
-          if (s.turn < Math.max(sceneAnchorTurn, moveAnchor.get(low(s.entity)) || 0)) return false;
+          // 옷은 방을 옮겨도 그대로다 — 날이 바뀌거나 새로 적힐 때까지 지금 옷이다 (이야기 시계가 없으면 날을 알 수 없으니 예전처럼 장면과 함께 내린다)
+          const worn = !!dayAt && canonSlot(s.slot) === 'outfit';
+          if (!worn && s.turn < Math.max(sceneAnchorTurn, moveAnchor.get(low(s.entity)) || 0)) return false;
           if (filedEarlierDay(s)) return false;
-          return age <= 16;
+          return age <= (worn ? 40 : 16);
         }
+        // 지금 하려는 일(goal)은 그날의 것이다 — 날이 바뀌면 내린다. 오래 품는 목표는 기억(goal)으로 따로 남아 관련 있을 때 떠오른다 (직접 적은 줄은 그대로)
+        if (canonSlot(s.slot) === 'goal' && s.manual !== true && filedEarlierDay(s)) return false;
         // 인물이 "있는 자리" — 장면의 장소가 바뀌었거나, 그 뒤에 하던 일이 새로 적혔거나, 날이 바뀌었으면 지난 자리다 (자리에 없는 사람의 행방 whereabouts 는 그대로 둔다 · 직접 적은 줄도 그대로)
         if (canonSlot(s.slot) === 'location' && low(s.entity) !== 'scene' && s.manual !== true && (s.turn < sceneAnchorTurn || s.turn < (actAnchor.get(low(s.entity)) || 0) || filedEarlierDay(s))) return false;
         return age <= 40 || s.manual === true || stateInScene(s);   // 오래 그대로인 상태는 그 인물이 장면에 있을 때만 — 자리에 없는 사람의 옛 상태는 다시 등장할 때 돌아온다 (직접 적은 줄은 그대로 싣는다)
       })
       .map(s => ({ s, scene: stateInScene(s) ? 1 : 0 })).sort((a, b) => (b.scene - a.scene) || ((b.s.turn || 0) - (a.s.turn || 0))).slice(0, 12).map(x => x.s);
-    const characters = mem.cast.filter(c => !c.disabled && !(hostLabel && ekey(c.name) === ekey(hostLabel))).map(c => ({ c, scene: inScene(c) ? 1 : 0 })).sort((a, b) => (b.scene - a.scene) || ((b.c.updated || 0) - (a.c.updated || 0))).slice(0, 10).map(x => ({ ...x.c, sceneNow: x.scene === 1 }));
+    const characters = mem.cast.filter(c => !c.disabled && !(hostLabel && ekey(c.name) === ekey(hostLabel))).map(c => ({ c, scene: inScene(c) ? 1 : 0 })).sort((a, b) => (b.scene - a.scene) || ((b.c.updated || 0) - (a.c.updated || 0))).slice(0, 10).map(x => ({ ...x.c, sceneNow: x.scene === 1, wearStale: wearIsStale(x.c) }));
     // 장면 인물의 지금 모습: 장면에 있는 사람의 상태는 사람마다 한 줄로 묶는다 (믿음은 그 사람의 생각이라 상태 보드에 남긴다)
     const nowIds = new Set(cfg.presentNow !== false ? states.filter(s => low(s.entity) !== 'scene' && s.claim !== 'belief' && stateInScene(s)).map(s => s.id) : []);
     // 누가 모르는지는 사서가 적은 "아는 사람"을 보고 글을 쓰는 모델이 가린다 — 장면 인물을 이름으로 짐작해 "X는 모른다"를 덧붙이지 않는다
@@ -269,8 +278,15 @@ export const part4: Part4 & ThisType<MemoryApi> = {
     const address: PacketSections['address'] = [];
     // 장면 속 인물이 실제로 남긴 말 — 요약된 원문이 숨겨져도 말투를 붙잡아 둔다
     const banned = this.bannedPhrases(), voiceCount = Math.max(0, Math.min(4, Math.round(Number(cfg.voiceSamples) || 0)));
-    const voices = voiceCount ? characters.filter(c => this.keepsLinesFor(mem, c)).sort((a, b) => +!!b.sceneNow - +!!a.sceneNow).slice(0, 4).map(c => {
-      const usable = (c.lines || []).filter(l => !hasPhrase(l.text, banned)), picked = [...usable.filter(l => l.pinned), ...usable.filter(l => !l.pinned).reverse()].slice(0, voiceCount);
+    const heardLately = (c: CastCard) => {
+      const names = [c.name, ...(c.aka || [])].filter(n => n && String(n).length >= 2).map(n => low(n));
+      return (Array.isArray(opt.msgs) ? opt.msgs : []).slice(-VOICE_HEARD_SPAN).some(m => { if (!m || m.role !== 'assistant' || m.hidden) return false; const text = msgText(m) || ''; return /["“「『]/.test(text) && (names.includes(low(m.name || '')) || names.some(n => nameIn(low(visibleProse(text)), n))); });
+    };
+    const voices = voiceCount ? characters.filter(c => c.sceneNow && this.keepsLinesFor(mem, c)).slice(0, 4).map(c => {
+      // 그 사람의 말이 최근 원문에 그대로 보이면 견본은 군말이다 — 모델은 눈앞의 대사에서 말씨를 읽고, 옛 대사를 또 보여 주면 그 말을 되풀이한다
+      if (heardLately(c)) return null;
+      // 숨소리 · 신음이 섞인 말은 그 장면의 소리지 평소 말씨가 아니다 (고정한 것은 그대로 쓴다)
+      const usable = (c.lines || []).filter(l => !hasPhrase(l.text, banned) && (l.pinned || !BREATHY_LINE_RX.test(l.text))), picked = [...usable.filter(l => l.pinned), ...usable.filter(l => !l.pinned).reverse()].slice(0, voiceCount);
       return picked.length ? { name: c.name, lines: picked.map(l => l.text) } : null;
     }).filter(Boolean) as PacketVoice[] : [];
     // 전환점: 최근 8개. 직접 고정한 것(이야기 탭의 핀)은 오래돼도 밀려나지 않는다
@@ -352,7 +368,7 @@ export const part4: Part4 & ThisType<MemoryApi> = {
       const qLow = low(query), sLow = low(`${query}\n${lastAssistantText}`), qWords = new Set(wordsOf(qLow)), sWords = new Set(wordsOf(sLow));
       const recent2 = (recallRuns.get(mem.id) || []).slice(-2), coolMb = new Set(recent2.flatMap(h => h.ids || []));
       const castPool = [...inSceneCast];
-      for (const c of mem.cast) if (!c.disabled && ekey(c.name) !== meKey && !castPool.some(x => ekey(x.name) === ekey(c.name)) && cardNamedIn(qLow, c)) castPool.push({ ...c, sceneNow: false });
+      for (const c of mem.cast) if (!c.disabled && ekey(c.name) !== meKey && !castPool.some(x => ekey(x.name) === ekey(c.name)) && cardNamedIn(qLow, c)) castPool.push({ ...c, sceneNow: false, wearStale: wearIsStale(c) });
       const mbCands: { m: MemItem; name: string; score: number }[] = [];
       for (const c of castPool.slice(0, 4)) {
         const holderKeys = new Set([c.name, ...(c.aka || [])].map(ekey));
@@ -413,10 +429,28 @@ export const part4: Part4 & ThisType<MemoryApi> = {
     // 지금 사이: 장면에 함께 있는 사람들끼리의 인연 읽기와 가장 늦은 전환점 몇 줄 — 얼려 둔 관계선보다 새것이라 매 턴 바뀌는 구간에 싣는다 (모델 호출 없음)
     const between = standRows(this, mem, new Set([...sceneNames, meKey].filter(Boolean)), Math.max(0, Math.min(6, Math.round(Number(cfg.feelingLines) || 0))));
     for (const f of between) { const b = (mem.bonds || []).find(x => !x.disabled && ekey(x.from) === ekey(f.from) && ekey(x.to) === ekey(f.to)), sp = speechBetween(b?.said); if (sp) f.speech = sp.current; }   // 그 사이의 지금 말씨 (고정 장부에서는 관계선이 얼어 있어 여기에 함께 싣는다)
-    return { between, absent, cards, minds, misbeliefs, plans, milestoneRoots: new Set(rootMiles.map(e => e.id)), trackerLine, returning, driftNotes: driftNoteLines(mem, opt.msgs, cfg.driftNote !== false), voice: String(cfg.recallVoice || 'natural'), pace: String(cfg.storyPace || 'normal'), bonds, voices, banned, styleGuard: cfg.styleGuard !== false, recallQuotes: cfg.recallQuotes !== false, banTell: cfg.banTell === true,
+    const parts: PacketSections = { between, absent, cards, minds, misbeliefs, plans, milestoneRoots: new Set(rootMiles.map(e => e.id)), trackerLine, returning, driftNotes: driftNoteLines(mem, opt.msgs, cfg.driftNote !== false), voice: String(cfg.recallVoice || 'natural'), pace: String(cfg.storyPace || 'normal'), bonds, voices, banned, styleGuard: cfg.styleGuard !== false, recallQuotes: cfg.recallQuotes !== false, banTell: cfg.banTell === true,
       lag, publicRecall: publicRecallDeduped, protectedRecall, hiddenProtected: r.hidden, locks, rules, scene, states, characters, milestones, items, summaries, supervisorPlan, narratorMode, turnNow: T, storyAges, storyTotalDays, storyDay, storyNow,
       sources: this.dossierPick(mem, query, recallContext), recallCandidates, trace: r.trace, recallIntent: r.intent || '', recallShort: !!r.shortQ, recallCentered: !!r.centered, notes, recent, unaware, deadlines, nowIds, address, transcript,
       broken: mem.pledges.filter(l => l.status === 'resolved' && l.outcome === 'broken' && !l.disabled && T - 1 - (l.resolvedTurn ?? -999) <= 120).sort((a, b) => (b.resolvedTurn ?? 0) - (a.resolvedTurn ?? 0)).slice(0, 3) };
+    // 장부에 싣는 것 — 끈 갈래는 기록은 그대로 쌓이고 답변에 실리지만 않는다
+    const off = new Set(Array.isArray(cfg.ledgerOff) ? cfg.ledgerOff : []);
+    if (off.has('story')) { parts.summaries = []; parts.milestones = []; }
+    if (off.has('recall')) { parts.publicRecall = []; parts.protectedRecall = []; parts.hiddenProtected = 0; parts.cards = []; parts.transcript = []; parts.sources = []; parts.returning = []; parts.minds = []; parts.misbeliefs = []; }
+    if (off.has('cast')) parts.characters = [];
+    if (off.has('bonds')) { parts.bonds = []; parts.between = []; parts.address = []; }
+    if (off.has('status')) { parts.states = []; parts.items = []; }
+    if (off.has('pledges')) { parts.locks = []; parts.broken = []; parts.deadlines = []; }
+    if (off.has('voices')) parts.voices = [];
+    // 카드에 이미 적힌 사람 — 그 카드가 프롬프트에 실려 있으면 성격 · 말투 · 특성을 장부가 또 말하지 않는다 (달라진 점 · 겉모습 · 관계는 그대로).
+    // 혼자 하는 대화는 상대 캐릭터와 내 페르소나, 여럿이 하는 대화는 내 페르소나만 (말할 차례의 카드만 실린다)
+    if (cfg.skipCardPeople === true && !narratorMode) {
+      const inPrompt = new Set<string>(), add = (n?: string) => { if (n) { inPrompt.add(ekey(n)); inPrompt.add(ekey(this.canonName(mem, n))); } };
+      try { const p = chat ? S.persona(chat) : null; if (p && String(p.description || '').trim()) add(p.name); } catch { /* 페르소나가 없어도 된다 */ }
+      const ids = chat?.charIds || []; if (ids.length === 1) { const ch = S.get('chars', ids[0]); if (ch && String(ch.description || '').trim()) add(ch.name); }
+      parts.characters = parts.characters.map(c => inPrompt.has(ekey(c.name)) || (c.aka || []).some(a => inPrompt.has(ekey(a))) ? { ...c, core: '', voice: '', traits: [] } : c);
+    }
+    return parts;
   },
   parts(chat, mem, history, opt) { return this.buildPacketSections(chat, mem, history, opt); },
   /** 장부 맨 앞의 사용 규칙 — 출처 우선순위, 기록과 문체의 구분(styleGuard), 지식 경계 */

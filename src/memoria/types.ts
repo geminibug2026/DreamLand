@@ -71,11 +71,11 @@ export interface Tracker {
   created?: number; updated?: number;
 }
 export interface Relation { target: string; relation: string }
-export interface CastNote { text: string; turn?: number; msgId?: string; pinned?: boolean }
+export interface CastNote { text: string; turn?: number; msgId?: string; pinned?: boolean; /** 달라진 점: 이 줄이 갈아 끼운 앞 줄 (그 답을 지우면 되돌아간다) */ was?: CastNote | null }
 export interface CastCard {
   id: string; name: string; aka?: string[]; role?: string; age?: string; occupation?: string; appearance?: string; voice?: string; core?: string;
   traits?: string[]; relationships?: Relation[]; growth?: CastNote[]; lines?: CastNote[];
-  provisional?: boolean; locked?: boolean; manual?: boolean; disabled?: boolean; first?: number; updated?: number; aliases?: string[];
+  provisional?: boolean; locked?: boolean; manual?: boolean; disabled?: boolean; first?: number; updated?: number; /** 겉모습이 마지막으로 적힌 턴 */ lookTurn?: number; aliases?: string[];
   /** 이 카드를 낳은 · 마지막으로 고친 답변, 고치기 직전 값 한 단계, 바탕(core)을 적은 턴 */
   firstMsgId?: string; msgId?: string; prev?: { role?: string; age?: string; occupation?: string; appearance?: string; voice?: string; traits?: string[]; [k: string]: unknown } | null; prevTurn?: number | null; prevBy?: string; coreTurn?: number | null; coreMsgId?: string;
   [k: string]: unknown;
@@ -146,6 +146,8 @@ export interface Mem {
   chunked: number; consolidatedAt: number; arcAt: number; clockDays: number; bondRev: number; arcCursor?: number;
   /** 대화마다 한 번 하는 손질을 했는지 — 소설 모드의 "누가 한 말" 다시 가리기 · 인물 카드의 밀린 칸 걷기 */
   speakerRev?: number; castRev?: number; statusRev?: number;
+  /** 되풀이된다고 이미 알린 표현 (다시 알리지 않는다) */
+  echoSeen?: string[];
   packetPin?: { text: string; turn?: number; at?: number } | null;
   direction?: { plan?: Plan | null; afterId?: string; [k: string]: unknown } | null;
   perspective?: string; perspectiveScope?: string;
@@ -207,7 +209,7 @@ export interface Cfg {
   position: string; depth: number; prompt: string;
   embed: { mode: string; connId: string; model: string; floor: number; kind?: string; [k: string]: unknown };
   prompts: { supervisor: string; chunk: string; arc: string; [k: string]: string };
-  recallWaitSec: number; yieldToChat: boolean; watchUpdates: boolean; splitInjection: boolean; stableRefreshTurns: number; styleGuard: boolean; recallQuotes: boolean; voiceSamples: number;
+  recallWaitSec: number; yieldToChat: boolean; watchUpdates: boolean; splitInjection: boolean; stableRefreshTurns: number; styleGuard: boolean; recallQuotes: boolean; voiceSamples: number; /** 장부에 싣지 않을 갈래 (LEDGER_SHELVES) */ ledgerOff?: string[]; /** 카드가 프롬프트에 실린 사람의 성격 · 말투 · 특성은 장부에서 뺀다 */ skipCardPeople?: boolean;
   /** 회상 쉬어가기 — 앞선 답변들에 연달아 실린 기억은 순서를 미룬다 */ recallCooldown: boolean;
   /** OOC(이야기 밖) 대화는 기록하지 않는다 */ skipOoc?: boolean;
   /** 원문 회상 — 옛일을 되짚을 때 숨긴 옛 대화에서 그 대목을 글자 그대로 찾아 싣는다 ('auto' | 'off') */ rawRecall?: string;

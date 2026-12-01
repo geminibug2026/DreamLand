@@ -10,6 +10,7 @@ import { G, NARRATOR, PUBLIC_ONLY, PAST_QUERY_RE, NOW_QUERY_RE, DETAIL_QUERY_RE,
 import * as MP from '../prompts';
 import { chunkTurnsOf } from './base';
 import { THREAD_KINDS, SECRET_KINDS, withDeadline, hasPhrase, splitClosedLine, isEndedValue, ungroundedFigures, recallCooldown, rareQueryWords, rareStrong, strayHidden, pickTranscript, transcriptTerms, wordsOf, contentWords, isNoSpaceCjk, looseStem, toSimp, adnominalStems, conceptTags, cjkStop, verbStems, koCommon, enStop, phoneticKey, extractFuriganaForms, crossScriptSame } from '../craft';
+import type { CommonNames } from './lexicon';
 import { lexStats, queryVecOf, bareNamesInText, nameIn, cardNamedIn, toCharGrams, stemSet, lexScore, tokenSim, hintForms, syncSimpMode, chatSense, cueNameList, summaryScriptWithoutNames, assignTurnCues, lockCues, badKoCue, dropLexStats, ONE_CHAR_SKIP, CJK_ONE_CHAR_SKIP, ASK_FILLER, HINT_FILLER, type BgLine, type LexQuery, type CueCtx, ARC_ANCHOR, keyFactsBlock, newCallsIn, peopleLost, lexContentHit, memIndexText, turnLocationMap, summaryLinks, subjectWords, LEX_FUNC_LOW, ONE_CHAR_VERB, ONE_SYL_VERB_FORM, ONE_CHAR_TAILISH, BROAD_CUE, CASUAL_SMALLTALK_RE, FIRST_PERSON_RE, ABOUT_PERSON_RE, KO_FILLER_RE, EN_CHATTER, RECALL_KEEP_RATIO, askedAspects, MEMORY_ASPECTS } from './lexicon';
 import { wantsCues } from './part2';
 import { storyOnly as storyOnlyText } from '../guards';
@@ -85,18 +86,21 @@ export type LatestStatus = { msgId: string; mesId: number } & StatusBar;
 /** 회상 한 줄에 곁들이는 것 */
 export interface MemoryLineOpts { ages?: Map<number, number> | null; T?: number; banned?: string[] | null; notes?: Map<string, string> | null; /** 기억 id → 지금 장면에 있지만 이 비밀을 모르는 사람들 */ unaware?: Map<string, string[]> | null; /** 기억 id → 지금 장면에 있지만 그 일이 있을 때 자리에 없던 사람들 */ absent?: Map<string, string[]> | null }
 /** 인물 한 줄 — brief: 장면 밖 인물 · sceneNow: 지금 장면에 있다 */
-export type CastLine = CastCard & { brief?: boolean; sceneNow?: boolean };
+export type CastLine = CastCard & { brief?: boolean; sceneNow?: boolean; /** 겉모습 칸에 섞여 적힌 옷이 지금 옷이 아니다 */ wearStale?: boolean };
 /**
  * 겉모습 칸에서 "어떤 때만 그런 것"을 걷어 낸다 — "집에서는 안경을 쓴다", "가끔 머리를 묶는다" 같은 버릇은 늘 그런 생김새가 아니다.
  * 이런 것이 인물 줄에 답마다 실리면, 모델이 그 소품을 지문마다 되풀이한다. 다 걷히면 빈 글을 돌려준다.
  */
 const SOMETIMES_LOOK_RX = /집에서|집에선|집\s*안에서|집에\s*있을\s*때|밖에서는?|외출할?\s*때|잘\s*때|잠잘\s*때|일할\s*때|할\s*때(?:만|는|면)|때만|가끔|때때로|종종|이따금|\bat home\b|\bsometimes\b|\boccasionally\b|\bonly when\b|\bwhen (?:at|out|home|working|reading|sleeping)\b|家では|外では|時々|ときどき|たまに|在家|有时|偶尔/i;
-export function steadyLooks(text: unknown): string {
+// 그날의 옷 — 겉모습 칸에 섞여 적힌 차림. "늘 · 항상" 그렇다고 적힌 것은 그 사람의 차림새라 남긴다
+const WEAR_RX = /차림|입은|입고|걸친|걸치고|신은|착용|티셔츠|셔츠|블라우스|바지|치마|스커트|원피스|드레스|코트|재킷|자켓|점퍼|가디건|후드|니트|스웨터|슈트|수트|정장|잠옷|파자마|청바지|트레이닝|\b(?:wearing|dressed in|clad in)\b|\b(?:t-?shirt|shirt|blouse|jeans|trousers|pants|skirt|dress|suit|coat|jacket|hoodie|sweater|cardigan|pajamas|pyjamas)\b/i;
+const ALWAYS_WEAR_RX = /늘|항상|언제나|즐겨|평소|\b(?:always|usually|habitually|as ever)\b/i;
+export function steadyLooks(text: unknown, wearStale = false): string {
   const parts = String(text ?? '').split(/(?<=[,;，、·])|(?<=[.。])\s+|\s+\/\s+/).map(x => x.trim()).filter(Boolean);
-  return parts.filter(p => !SOMETIMES_LOOK_RX.test(p)).join(' ').replace(/[,;，、·]\s*$/, '').trim();
+  return parts.filter(p => !SOMETIMES_LOOK_RX.test(p) && !(wearStale && WEAR_RX.test(p) && !ALWAYS_WEAR_RX.test(p))).join(' ').replace(/[,;，、·]\s*$/, '').trim();
 }
 /** 인물 줄 · 장면 겉모습 줄에 실을 겉모습: 손으로 적거나 고정한 카드는 그대로, 사서가 적은 것은 늘 그런 것만 */
-export const looksOf = (c: CastCard): string => c.appearance ? (c.locked || c.manual ? c.appearance : steadyLooks(c.appearance)) : '';
+export const looksOf = (c: CastCard & { wearStale?: boolean }): string => c.appearance ? (c.locked || c.manual ? c.appearance : steadyLooks(c.appearance, c.wearStale)) : '';
 
 /** 옛 본문이 쓰지 않는 매개변수 · 변수 — 이름을 바꿀 수 없어 typeof 로 한 번 가리킨다 (결과는 R 그대로) */
 type Keep<T, R> = [T] extends [never] ? R : R;
@@ -1006,7 +1010,7 @@ export const part3: Part3 & ThisType<MemoryApi> = {
     const leads = [me, ...(chat?.charIds || []).map(id => S.get('chars', id)?.name || '')].filter(Boolean);
     const ql = low(query);
     // 다른 이름 · 호칭 · 다른 글자(レオン↔레온, 桜(さくら)↔사쿠라) · 외래어 음운 흔들림(세바스챤↔세바스찬)으로 불린 사람 — 그 사람의 기억과 맞게 한다 (기억의 인물 칸은 카드 이름으로 적혀 있다)
-    const calledKeys = new Set<string>();
+    const calledKeys = new Set<string>(), namedKeys = new Set<string>();   // namedKeys: 호칭이 아니라 이름(다른 표기 · 흔들린 철자 포함)으로 부른 사람
     let selfKey = '';   // '나'로 가리킨 플레이어 — 이름으로 부른 것보다 약한 증거다
     if (tune && ql.trim()) {
       const qNameTokens = [...new Set(wordsOf(query).flatMap(w => { const st = looseStem(w); return st !== w ? [w, st] : [w]; }))].filter(w => [...w].length >= 2);
@@ -1016,7 +1020,7 @@ export const part3: Part3 & ThisType<MemoryApi> = {
         const forms = [...new Set([...extractFuriganaForms(c.name), ...(c.aka || []).flatMap(extractFuriganaForms)])].filter(Boolean);
         const directHit = forms.some(n => { const nl = low(n); return [...nl].length >= 2 ? ql.includes(nl) : /^[가-힣]$/.test(nl) && nameIn(ql, nl); });
         const soundHit = !directHit && forms.some(f => qNameTokens.some(qt => crossScriptSame(qt, f)) || ([...String(f)].length >= 3 && qPhonetics.has(phoneticKey(f))));
-        if (directHit || soundHit) calledKeys.add(ekey(c.name));
+        if (directHit || soundHit) { calledKeys.add(ekey(c.name)); namedKeys.add(ekey(c.name)); }
       }
       const calls = (mem.bonds || []).filter(b => !b.disabled && this.bondNow(b)?.calls).map(b => { const card = mem.cast.find(c => ekey(c.name) === ekey(this.canonName(mem, b.to))); return { to: card?.name || b.to, calls: String(this.bondNow(b)!.calls), forms: card?.aka || [] }; });
       for (const hit of calls.length ? titleTargets(ql, calls) : []) calledKeys.add(ekey(hit.to));
@@ -1059,6 +1063,23 @@ export const part3: Part3 & ThisType<MemoryApi> = {
     for (const c of mem.cast) if (!c.disabled && cardNamedIn(presence, c)) present.add(ekey(c.name));
     // 이름 맞추기는 이번 회상 안에서 한 번만 — 기억마다 · 씨앗마다 인물 카드 전체를 다시 훑지 않게
     const keyMemo = new Map<string, string>(), keyOf = (e: unknown) => { const r = String(e); let k = keyMemo.get(r); if (k === undefined) keyMemo.set(r, k = ekey(this.canonName(mem, r))); return k; };
+    // 어느 기억에나 나오는 이름은 단서가 아니다 — 둘이서 하는 이야기에서는 거의 모든 기억에 두 사람이 있어서, "형" 한마디나 장면에 있다는 것만으로
+    // 서고 전체가 후보가 되고, 그 가운데 중요하고 최근인 기억(대개 가장 센 장면)이 무슨 말에든 딸려 왔다. 서고의 열 중 넷 넘게 나오는 사람은 낱말 · 단서가 함께 맞을 때만 친다
+    const whoDf = new Map<string, number>();
+    for (const m of active) for (const k of new Set((m.entities || []).map(keyOf))) whoDf.set(k, (whoDf.get(k) || 0) + 1);
+    const everywhere = (e: unknown) => active.length >= 20 && (whoDf.get(keyOf(e)) || 0) / active.length > 0.4;
+    // 그런 사람의 이름은 낱말로 겹쳐도 내용이 닿은 것이 아니다 (장면 글에 이름이 있다는 것만으로 "어휘 일치"가 되던 것).
+    // 둘이서 하는 긴 이야기에서는 장면 글의 낱말 하나("식탁")만 겹쳐도 그 자리의 옛 장면이 답마다 떠오른다 — 그런 서고에서는 장면 글과 낱말 둘이 닿아야 한다
+    const everywhereOn = mem.cast.some(c => !c.disabled && everywhere(c.name));
+    const commonNames: CommonNames = { words: new Set<string>(), grams: new Set<string>(), has(t) { if (this.words.has(t)) return true; for (const w of this.words) if ([...w].length >= 2 && t.startsWith(w)) return true; return false; } };
+    for (const c of mem.cast) {
+      if (c.disabled || !everywhere(c.name)) continue;
+      for (const n of [c.name, ...(c.aka || [])]) {
+        const nl = low(n || '').trim(); if (!nl) continue;
+        for (const w of wordsOf(nl)) { commonNames.words.add(w); commonNames.words.add(looseStem(w)); }
+        for (const g of toCharGrams(nl)) commonNames.grams.add(g);
+      }
+    }
     // 회상 쉬어가기: 앞선 답변들에 연달아 실렸던 기억은 점수를 깎는다. 지금 다시 쓰는 답변(다시 생성 · 스와이프)의 몫은 세지 않는다 — 같은 입력에 다른 장부가 나가지 않게
     const coolHistory = cfg.recallCooldown !== false ? recallRuns.get(mem.id) || [] : [];
     const coolBefore = Array.isArray(opt.msgs) && (opt.type === 'regen' || opt.type === 'swipe') && opt.msgs[opt.msgs.length - 1]?.role === 'assistant' ? opt.msgs.length - 1 : Infinity;
@@ -1217,16 +1238,22 @@ export const part3: Part3 & ThisType<MemoryApi> = {
       // 드문 낱말 하나만 맞았을 때: 인물 일치 · 두 낱말 이상 일치 · 긴 드문 낱말(서고에 한두 번) · 두 글자 드문 낱말(한 번)일 때만 믿는다
       const rareSure = rareHits.length > 0 && (entityHit || wordHits >= 2 || rareHits.length >= 2 || rareHits.some(r => { const df = lexW.wordDf.get(r.word) || 0, len = [...r.word].length; return (df <= 2 && (len >= 3 || /^\p{Script=Han}{2,}$/u.test(r.word))) || (df <= 1 && len >= 2 && !/^[a-z0-9]+$/.test(r.word)); }));
       const conceptSure = conceptHits.length > 0 && (entityHit || wordHits >= 2 || (wordHits >= 1 && (topicByWord.length < 3 || conceptHits.some(r => (lexW.wordDf.get(r.word) || 0) <= 2))));
-      const tLexHit = !!tLex && lex >= 0.05 && lexContentHit(lexW, m.id, tLex);
-      const hasSignal = (lex >= 0.035 && (namedHere || (wordHits >= 2 && lexContentHit(lexW, m.id, qLex)))) || tLexHit || (entityHit && !selfOnly) || hintSure || rareSure || conceptSure;
+      // 사람이 맞았다는 것이 단서가 되는가 — 어디에나 나오는 사람을 호칭("형")으로 불렀거나 그 사람이 장면에 있다는 것만으로는 서고 전체가 걸린다.
+      // 그럴 때는 내 말의 낱말이 하나라도 그 기억에 닿아야 한다. 이름을 직접 적었으면(다른 표기 · 흔들린 철자 포함) 그 사람을 찾는 것이다
+      const rareWho = (e: string) => !everywhere(e) || namedKeys.has(keyOf(e)) || ql.includes(low(e));
+      const saidSomething = () => lexContentHit(lexW, m.id, qLex, commonNames);
+      const whoHit = entityHit && !selfOnly && (hitEnts.some(rareWho) || saidSomething());
+      const hereHit = presenceHit && ((m.entities || []).some(e => present.has(keyOf(e)) && !everywhere(e)) || saidSomething());
+      const tLexHit = !!tLex && lex >= 0.05 && lexContentHit(lexW, m.id, tLex, commonNames, everywhereOn ? 2 : 1);
+      const hasSignal = (lex >= 0.035 && (namedHere || (wordHits >= 2 && lexContentHit(lexW, m.id, qLex, commonNames)))) || tLexHit || whoHit || hintSure || rareSure || conceptSure;
       // 관문: 낱말 · 인물 · 단서 · 개념 가운데 아무것도 안 맞은 기억 — 의미 임베딩이 없으면 싣지 않는다 (내장 벡터는 칸이 128개뿐이라 상관없는 기억도 우연히 점수를 받는다).
       // 임베딩이 있어도 의미로만 걸린 것은 서고에서 뚜렷이 튀는 것만 (물음 표준편차 2배, 장면만으로는 2.5배)
-      if (!hasSignal && !(presenceHit && c >= cfg.minCosine * 0.5)) {
+      if (!hasSignal && !(hereHit && c >= cfg.minCosine * 0.5)) {
         if (!hasSemantic || c < cfg.minCosine) continue;
         const zQ = standsOut(m.id), zS = standsOutScene(m.id);
         if ((zQ != null || zS != null) && (zQ == null || zQ < 2) && (zS == null || zS < 2.5)) continue;
       }
-      if (!hasSemantic && !tLexHit && !entityHit && !hintSure && !rareSure && !conceptSure && !presenceHit && lex < 0.06 && c < 0.45) continue;
+      if (!hasSemantic && !tLexHit && !whoHit && !hintSure && !rareSure && !conceptSure && !hereHit && lex < 0.06 && c < 0.45) continue;
       // 지나간 기억(잃어버린 물건, 이미 치른 약속, 뒤집힌 사실)은 평소 회상에서 빠진다. 사용자가 그 일을 직접 꺼내거나 옛일 · 처음을 되짚을 때만 후보가 되고, 실릴 때 "지금은 이렇다"가 붙는다.
       // "직접 가리킴"은 그것이 쓰일 때만 따진다 (기억마다 요약을 쪼개 이름과 견주는 일이 회상의 큰 몫이었다)
       const age = Math.max(0, T - 1 - (m.turn ?? T));

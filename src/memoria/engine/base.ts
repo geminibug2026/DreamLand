@@ -96,6 +96,8 @@ export const MEMORY_DEFAULTS: Cfg = {
   waitTyping: true,         // 입력 칸에 글을 쓰는 중이면 요약 · 서고 정리를 시작하지 않고 기다린다 (곧 올 답변과 겹치지 않게)
   recallCooldown: true,     // 회상 쉬어가기 — 앞선 답변들에 연달아 실린 기억은 순서를 미룬다 (직접 꺼내면 그대로 나온다)
   recallQuotes: true,       // 회상에 옛 원문 대사 인용을 싣는다 (옛 말투가 돌아오면 끈다)
+  ledgerOff: [] as string[], // 장부에 싣지 않을 갈래 (LEDGER_SHELVES 의 key)
+  skipCardPeople: false,    // 카드가 프롬프트에 실린 사람의 성격 · 말투 · 특성은 장부에서 뺀다
   voiceSamples: 2,          // 장면 속 인물마다 실을 실제 남긴 말 수 (0 = 싣지 않음)
   bannedPhrases: '',        // 삼갈 표현 · 반복 표현 (줄바꿈 · 쉼표 구분) — 장부에서 걷어낸다
   banInChat: false,         // AI 에게 보내는 최근 대화에서도 삼갈 표현을 뺀다 (저장된 대화는 그대로)
@@ -143,6 +145,12 @@ export const NOW_QUERY_RE = /(지금|현재|요즘|오늘|방금|아직도|어�
 export const DETAIL_QUERY_RE = /(정확히|자세히|구체적|몇 ?(?:개|명|살|번|시|일|년|월|층|호|마리|권|잔)|얼마(?:나|였|야|지)|이름이 뭐|이름이 뭐였|뭐라고 ?(?:했|말했|그랬)|무슨 말을|누가 ?(?:그랬|했|줬)|어디서 ?(?:샀|났|봤|만났|받)|exactly|precisely|in detail|how many|how much|how old|what was (?:the|her|his|their) name|what did .{1,24} say|which one|具体|到底|几个|多少|叫什么|正確に|詳しく|何人|いくつ|何て言|what(?:'s| is) (?:the|her|his|their) name|名字|多少钱|准确|详细|说了什么|名前|何という|何て名前)/i;
 export const DOSSIER_CHUNK = 700;
 export const DOSSIER_MAX = 400000;
+/** 장부에 싣는 것 — 갈래마다 켜고 끈다. 끈 갈래는 기록은 그대로 쌓이고 답변에 실리지만 않는다 (설정 화면이 이 목록을 그대로 그린다) */
+export const LEDGER_SHELVES = ['story', 'recall', 'cast', 'bonds', 'status', 'pledges', 'voices'] as const;
+/** 최근 이만큼의 메시지에 그 사람의 대사가 보이면 목소리 견본을 쉰다 */
+export const VOICE_HEARD_SPAN = 6;
+/** 숨소리 · 신음이 섞인 말 — 그 장면의 소리지 평소 말씨가 아니다 */
+export const BREATHY_LINE_RX = /[아으흐하응]{1,3}[앗읏흣윽응][!….~♡]|[읏흣][!….~♡,]|♡|(?:^|[\s"“])(?:a+h+|m+h+m*|n+g+h+|ha+h+)[!~….]/i;
 export const CHARACTER_LINES_MAX = 6, CHARACTER_GROWTH_MAX = 5, BOND_LOG_MAX = 8, BOND_SETTLE_TURNS = 4;
 export const PROMPT_KEYS: string[] = ['archivist', 'supervisor', 'chunk', 'arc'];
 
@@ -509,6 +517,9 @@ export function mergeTraits(base: readonly string[] | null | undefined, add: rea
   return out.slice(0, max);
 }
 /** 특성 칸이 넘치면 처음 적힌 셋(바탕)과 가장 최근 것들을 남긴다 — 앞에서부터 자르면 초반 특성만 남아, 이야기가 드러낸 새 면이 들어올 자리가 없다 */
+/** 특성을 아직 받을 카드인가 — 셋이 차기 전까지만. 잠근 · 치운 카드는 받지 않는다 */
+export const TRAITS_SETTLED = 3, TRAITS_FIRST_MAX = 5;
+export const wantsTraits = (card: { locked?: boolean; disabled?: boolean; traits?: string[] }): boolean => !card.locked && !card.disabled && (card.traits || []).length < TRAITS_SETTLED;
 export function capTraits(list: string[], max = 10): string[] {
   return list.length <= max ? list : [...list.slice(0, 3), ...list.slice(-(max - 3))];
 }

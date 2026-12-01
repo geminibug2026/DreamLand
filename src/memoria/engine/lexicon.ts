@@ -277,16 +277,23 @@ export function queryVecOf(text: unknown, L: LexStats | null): Float32Array {
  * 낱말 축 점수는 서고에 없는 낱말을 셈에서 빼고 매긴다 — 그래서 이야기와 상관없는 물음("포르투갈의 수도가 어디야?")은
  * 남은 흔한 말("어디 · is · the")만으로 높은 점수를 받는다. 실을지 말지는 이쪽으로 가린다
  */
-export function lexContentHit(L: LexStats, id: string, q: LexQuery): boolean {
+/** 어느 기억에나 나오는 사람의 이름 낱말 · 글자 조각 — 내용이 닿았는지 볼 때 빼고 센다 */
+export interface CommonNames { words: Set<string>; grams: Set<string>; has(t: string): boolean }
+/** skip: 빼고 셀 흔한 이름. min: 서로 다른 낱말이 몇 개 닿아야 하나 — 같은 낱말의 다른 꼴("식탁 · 식탁에서")은 하나로 센다 */
+export function lexContentHit(L: LexStats, id: string, q: LexQuery, skip: CommonNames | null = null, min = 1): boolean {
   const d = L.docs.get(id); if (!d) return false;
+  const seen = new Set<string>();
   for (const t of q.stems) {
-    if (t.startsWith('~p:') || !d.words.has(t) || lexTermWeight(t) < 0.4) continue;
-    if (t.startsWith('~')) return true;
+    if (t.startsWith('~p:') || !d.words.has(t) || lexTermWeight(t) < 0.4 || skip?.has(t)) continue;
     const n = [...t].length;
-    if (/^[a-z0-9]+$/.test(t) ? n >= 3 : /\p{Script=Han}/u.test(t) ? true : /^[\p{Script=Hiragana}\p{Script=Katakana}ー]+$/u.test(t) ? n >= 3 : n >= 2) return true;
+    if (!(t.startsWith('~') || (/^[a-z0-9]+$/.test(t) ? n >= 3 : /\p{Script=Han}/u.test(t) ? true : /^[\p{Script=Hiragana}\p{Script=Katakana}ー]+$/u.test(t) ? n >= 3 : n >= 2))) continue;
+    seen.add(t.startsWith('~') ? t : [...t].slice(0, 2).join(''));
+    if (seen.size >= min) return true;
   }
+  if (min > 1) return false;
   let shared = 0;
-  for (const g of q.grams) if (d.grams.has(g) && ++shared >= 2) return true;
+  // 흔한 이름을 뺄 때는 글자 조각 둘로는 모자라다 — 이름에 붙은 조사("온의 · 겸이")와 어미("했다")만 겹쳐도 둘은 채운다
+  for (const g of q.grams) if (d.grams.has(g) && !skip?.grams.has(g) && ++shared >= (skip?.grams.size ? 5 : 2)) return true;
   return false;
 }
 /** 두 기억의 낱말 겹침 (자카드) — 틀만 같은 기억을 가린다 */
@@ -333,6 +340,13 @@ export const ASPECT_ASK: [string, RegExp][] = [
   ['home', /어디(?:서|에)?\s*(?:살|지내|머물|묵)|사는\s*(?:곳|데|집)|거처|숙소|이사(?:했|갔|온|한|하)|where (?:do|does|did|am|is|are)[^?]{0,20}(?:live|living|stay|staying|sleep|sleeping)|(?:live|living|stay|staying|sleeping) (?:now|these days|nowadays|at first)|住ん|暮らし|泊ま|通って|住在|住哪/],
   ['relationship', /(?:둘|두\s*사람|서로|하고|이랑|랑|와|과)[^?.!]{0,12}(?:사이|관계)|(?:무슨|어떤)\s*(?:사이|관계)|사이(?:가|는|였|야|니|지|인지)|관계(?:가|는|였|야|니)|사귀|연인|약혼|혼사|혼인|결혼|연애|getting along|get along|relationship|between (?:you|them|us|me)|dating|engaged|seeing (?:anyone|someone)|仲(?:が|は|良|悪|直)|関係|付き合|距離感|关系|交往/],
   ['looks', /머리\s*(?:모양|스타일|색|길이|어떻|어땠|어때|길었|짧았|잘랐)|외모|생김새|옷차림|차림새|겉모습|어떻게\s*생겼|(?:얼굴|모습|생김)[^?.!]{0,10}(?:어떻|어땠|어때|생겼|생긴|닮|기억|바뀌|변했)|수염|안경|look(?:s|ing)?\s+like|(?:what\s+(?:does|did|is|was)[^?]{0,20}(?:hair|face|look|appearance|wearing))|髪(?:型|の色|の長さ)|見た目|格好|どんな顔|长什么样|长相|发型|打扮/],
+];
+/* 이 글이 사람의 "지금 상태"를 바꾸는 말을 담고 있는가 — 갈래마다. 묻는 말(ASPECT_ASK)이 아니라 바뀌었다는 말을 본다 */
+export const ASPECT_SHIFT: [string, RegExp][] = [
+  ['job', /취직|이직|퇴사|퇴직|사직|사표|해고|잘렸|그만뒀|그만두|승진|발령|입사|첫\s*출근|새\s*(?:직장|일자리|가게)|일하(?:게|기로)|(?:로|으로)\s*옮겼|옮기(?:게|기로)|\b(?:hired|fired|quit|resign(?:ed|s)?|promoted|transferred|laid off|new job|started work(?:ing)?)\b/],
+  ['home', /이사|이삿짐|입주|자취|하숙|들어와\s*살|같이\s*살|함께\s*살|나가\s*살|얹혀\s*살|머물(?:게|기로)|지내(?:게|기로)|\b(?:mov(?:ed|es|ing) (?:in|out|into|to)|new (?:place|apartment|house|flat)|lives? with|staying (?:at|with))\b/],
+  ['looks', /머리(?:를|카락을?)?[^.!?\n]{0,14}(?:잘랐|자르|잘라|깎|염색|길렀|밀었)|숏컷|단발|삭발|염색|수염|흉터|문신|피어싱|\b(?:cut (?:his|her|their|my|your) hair|haircut|dyed|shaved|scar|tattoo|pierc)/],
+  ['owner', /건네|넘겨|돌려\s*(?:주|줬|받)|빼앗|압수|잃어버|훔쳤|훔치|선물|맡겼|맡기|\b(?:gave|handed|returned|took|stole|lost|confiscated)\b/],
 ];
 // 일상 인사·날씨·안부·식사 잡담 — 사람 이름만 겹치고 내용이 안 맞은 기억을 억지로 끌고 오지 않게 거른다
 export const CASUAL_SMALLTALK_RE = /(?:잘\s*잤|잘\s*자|안녕|좋은\s*(?:아침|하루|저녁|밤)|날씨\s*(?:좋|춥|덥|흐리|맑|시원)|배고프|배고파|배고픈|뭐\s*먹을|밥\s*먹었|점심\s*뭐|저녁\s*뭐|기분\s*(?:좋|나쁘|어때)|좋아\s*보이|피곤하|피곤해|괜찮아\?|별일\s*없|수고했|고마워|고맙|미안해|^\s*(?:thanks|thank you|thx|hello|hi|hey|ok|okay|sure|yep|yeah)\s*[.!~?]*$|good\s+(?:morning|night|evening)|how\s+are\s+you|nice\s+weather|what\s+should\s+we\s+eat|are\s+you\s+hungry|おはよう|おやすみ|元気|いい天気|お腹すい|ありがとう|早上好|晚安|天气真好|吃什么|谢谢)/i;

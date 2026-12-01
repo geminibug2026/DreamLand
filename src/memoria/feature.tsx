@@ -307,6 +307,7 @@ export function setupMemoria() {
   on('message:received', (a?: { chat?: ChatM }) => warmAddress(a?.chat, 800));   // 새 답변의 부르는 말도 다음 요청 전에 읽어 둔다
   on('memory:msgs', (chat?: ChatM) => { if (isCur(chat)) chatApi.redraw(); });
   on('memory:hidden-first', (d?: { chat: ChatM; n: number }) => { if (d && isCur(d.chat)) toast(t('memoria.feat.hiddenFirst', { n: d.n })); });
+  on('memory:echoes', (d?: { chat: ChatM; n: number; list: string }) => { if (d && isCur(d.chat)) toast(t('memoria.feat.echoes', { n: d.n, list: d.list })); });
   on('memory:unhid', (d?: { chat: ChatM; n: number }) => { if (d && isCur(d.chat)) toast(t('memoria.feat.unhid', { n: d.n })); });
   on('memory:check', () => queueDecorate());   // 엔진이 점검 결과를 메시지에 붙였을 때
   // 뒤에서 도는 기억 작업(기록 · 검사 · 채점 · 수정)을 머리 · 패널의 「상태:」 줄에 띄운다

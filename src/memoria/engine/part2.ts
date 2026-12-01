@@ -1,5 +1,5 @@
 // memory.js 865–1335 줄을 그대로 옮긴 것. 본문은 고치지 않고 타입(Part2)만 붙인다
-import { S, uid, now, msgText } from '../../lib/core';
+import { S, uid, now, msgText, emit } from '../../lib/core';
 import { activeBooks } from '../../lib/engine';
 import type { Char as CharM } from '../../lib/types';
 import type { MemoryApi } from './api';
@@ -7,14 +7,14 @@ import type { Part1 } from './part1';
 import type { Part3 } from './part3';
 import type { Turn, Mem, Msg, ChatM, CastCard, Bond, BondStep, MemItem, MemDim, Beat, Pledge, Relation, StatusRow, SaidMark } from '../types';
 import { ago, hash, SCOPES, NARRATOR, MEMORY_DEFAULTS, STANDING_KINDS, CHARACTER_LINES_MAX, CHARACTER_GROWTH_MAX, BOND_LOG_MAX, BOND_SETTLE_TURNS, cache, mesHashOf, list, low, cleanStr, clipStr, toSnake, num01, firstSentence, canonSlot, na, visibleProse, ekey, overlap, parseDurationDays, normKind, normLockKind, normVisibility, pledgeId, upsertRow } from './base';
-import { THREAD_KINDS, SECRET_KINDS, mentionsThread, ungroundedFigures, roughTokens, groundedIn, soundsHedged, noteThreadSightings, threadTouched, pickPledgesToCheck, crossScriptPairs, wordsOf } from '../craft';
-import { CJK_HONORIFIC_TAIL, MEMORY_ASPECTS, assignTurnCues, cueNameList, fillMacros, lockCues, nameIn, summaryScriptWithoutNames, syncSimpMode } from './lexicon';
+import { THREAD_KINDS, SECRET_KINDS, mentionsThread, ungroundedFigures, roughTokens, groundedIn, soundsHedged, noteThreadSightings, threadTouched, pickPledgesToCheck, crossScriptPairs, wordsOf, findRepeatedPhrases } from '../craft';
+import { ASPECT_SHIFT, CJK_HONORIFIC_TAIL, MEMORY_ASPECTS, assignTurnCues, cueNameList, fillMacros, lockCues, nameIn, summaryScriptWithoutNames, syncSimpMode } from './lexicon';
 import { mainScript } from './base';
 import { attributeQuote, speechRegistersIn, type AddressPerson } from '../stage';
 import { parseStoryDate, syncDaysToDates } from '../calendar';
 import * as MP from '../prompts';
 import { KNOW_DIRECTIVE, LEARN_DIRECTIVE, BEATS_DIRECTIVE, FEELING_DIRECTIVE, WHEN_DIRECTIVE, EVIDENCE_DIRECTIVE, MISBELIEF_DIRECTIVE } from '../directives';
-import { chunkTurnsOf, repliesOf, startsWithFieldLabel, looksLikeAlias, looksLikeAge, mergeTraits, sameTrait, capTraits } from './base';
+import { chunkTurnsOf, repliesOf, startsWithFieldLabel, looksLikeAlias, looksLikeAge, mergeTraits, sameTrait, capTraits, wantsTraits, TRAITS_FIRST_MAX } from './base';
 import { snapUndo, diffUndo, trimUndo, mergeUndo, type Undo } from './undo';
 import { t as tr } from '../../i18n';
 import { hostOf, stripHost, readTies, applyTies, cutReply, needsFormatHelp, noteFormatSlip, TIE_MARK, type TiesRead } from './ties';
@@ -129,6 +129,8 @@ export interface Part2 {
   sanitizeExtraction(raw: RawExtraction | null | undefined, userText: string, assistantText: string): Extraction;
   findPrecedingUserMessage(msgs: Msg[], idx: number): Msg | null;
   standingMemoriesNear(mem: Mem, text: string, beforeTurn: number, cap?: number): MemItem[];
+  nudgeEchoes(chat: ChatM | null | undefined, mem: Mem, msgs?: Msg[] | null): number;
+  shiftedStateMemories(mem: Mem, text: string, beforeTurn: number, skip: Set<MemItem>, cap?: number): MemItem[];
   estimateIndexCost(chat: ChatM, mem: Mem, msgs: Msg[], todo: Msg[]): { calls: number; summaries: number; tokens: number };
   commitOne(chat: ChatM, msgs: Msg[], ai: Msg, opts?: CommitOpts): Promise<Mem>;
   commitTurn(chat: ChatM, msgs: Msg[], ai: Msg, opts?: CommitOpts): Promise<Mem>;
@@ -312,6 +314,21 @@ export const part2: Part2 & ThisType<MemoryApi> = {
    * 이 글(방금 끝난 교환)이 다루는 옛 "지금도 그런 것" 기억을 고른다 — 사서의 지나간 기억 점검에 올릴 후보 (beforeTurn: 이 턴 번호보다 앞의 기억만).
    * 글과 실제로 겹치는 것만 올린다: 무관한 기억까지 보여 주면 토큰만 쓰고 오판이 는다
    */
+  /**
+   * 낱말이 안 겹쳐도 같은 사람의 같은 갈래를 다루는 옛 기억 — "도서관에서 일한다" 다음에 "카페로 옮겼다"가 오면 두 글은 겹치는 말이 없어
+   * 낱말로 고르는 후보에는 옛 기억이 오르지 않고, 둘 다 지금 일인 채로 남는다. 글이 그 갈래가 바뀌었다고 말할 때만, 이름이 나온 사람의 것을 올린다.
+   * 물릴지는 사서가 원문을 보고 정한다 (흉터와 머리 모양처럼 같은 갈래에 함께 서는 것이 있다)
+   */
+  shiftedStateMemories(mem, text, beforeTurn, skip, cap = 3) {
+    const hay = low(text), hit = ASPECT_SHIFT.filter(([, re]) => re.test(hay)).map(x => x[0]); if (!hit.length) return [];
+    // 그 기억의 사람이 이 글에 나오는가 — 카드에 적힌 다른 이름으로 불려도 같은 사람이다
+    const named = (m: MemItem) => (m.entities || []).some(e => {
+      const card = mem.cast.find(c => ekey(c.name) === ekey(e) || (c.aka || []).some(a => ekey(a) === ekey(e)));
+      return [e, ...(card ? [card.name, ...(card.aka || [])] : [])].some(n => String(n).length >= 2 && nameIn(hay, low(n)));
+    });
+    return mem.memories.filter(m => !!m.aspect && hit.includes(m.aspect) && !m.retired && !m.disabled && !m.manual && !m.pinned && m.turn != null && m.turn < beforeTurn && !skip.has(m) && !(m.tags || []).includes('episode_raw') && named(m))
+      .sort((a, b) => (b.turn || 0) - (a.turn || 0)).slice(0, cap);
+  },
   standingMemoriesNear(mem, text, beforeTurn, cap = 8) {
     const hay = low(text); if (hay.length < 20) return [];
     const gramsOf = (t: string) => { const f = t.replace(/[^\p{L}\p{N}]+/gu, ''), g = new Set<string>(); for (let i = 0; i < f.length - 1; i++) g.add(f.slice(i, i + 2)); return g; };
@@ -406,7 +423,8 @@ export const part2: Part2 & ThisType<MemoryApi> = {
     // 지나간 기억 점검 — 이번 교환과 같은 사람 · 물건을 다루는 옛 기억을 꼬리표와 함께 보여 주고, 이 교환으로 더는 맞지 않게 된 것을 함께 묻는다 (호출을 따로 쓰지 않는다).
     // 잃어버린 물건, 이미 치른 약속, 뒤집힌 사실이 "지금도 그런 것"처럼 계속 회상되는 일을 막는다
     const shelfTagMap = new Map<string, MemItem>();
-    const shelfLines = this.standingMemoriesNear(mem, `${userText}\n${assistantText}`, place()).map((m, i) => { const tag = `m${i + 1}`; shelfTagMap.set(tag, m); return `[${tag}] (${m.kind}) ${m.summary}`; });
+    const shelfNear = this.standingMemoriesNear(mem, `${userText}\n${assistantText}`, place());
+    const shelfLines = [...shelfNear, ...this.shiftedStateMemories(mem, `${userText}\n${assistantText}`, place(), new Set(shelfNear))].map((m, i) => { const tag = `m${i + 1}`; shelfTagMap.set(tag, m); return `[${tag}] (${m.kind}) ${m.summary}`; });
     // 옛 비밀 · 속사정 가운데 이번 교환에 얽힌 것 — 누가 새로 알게 됐는지 함께 묻는다 (손으로 아는 사람을 고친 기억은 올리지 않는다)
     const tieOn = cfg.tieNotes !== false;   // 인연 읽기 · 전환점을 함께 받는다
     const guard = cfg.guardSecrets !== false, hayLower = low(`${userText}\n${assistantText}`), privTagMap = new Map<string, MemItem>();
@@ -434,7 +452,7 @@ export const part2: Part2 & ThisType<MemoryApi> = {
       const rank = (c: CastCard) => (castNamed(c) ? 3e6 : 0) + (c.locked && !c.disabled ? 2e6 : 0) + (c.disabled ? 0 : 1e6) + (c.updated ?? c.first ?? 0);
       const keep = new Set([...mem.cast].sort((x, y) => rank(y) - rank(x)).slice(0, 40)); return mem.cast.filter(c => keep.has(c));
     })();
-    const filedCast = tracking ? castPick.map(c => `${c.name}${c.locked ? ' [LOCKED]' : ''}${!c.core && !c.locked && !c.disabled ? ' [no core yet]' : ''}`) : null;
+    const filedCast = tracking ? castPick.map(c => `${c.name}${c.locked ? ' [LOCKED]' : ''}${!c.core && !c.locked && !c.disabled ? ' [no core yet]' : ''}${wantsTraits(c) ? ' [no traits yet]' : ''}${!c.locked && !c.disabled && c.growth?.length && castNamed(c) ? ` [last change: ${cleanStr(c.growth[c.growth.length - 1].text, 90)}]` : ''}`) : null;
     const lockedNote = tracking && mem.cast.some(c => c.locked) ? ' Cards marked [LOCKED] are fixed by the user: never restate or revise their name, age, role, occupation, looks, core, voice, or traits — for them file relationship changes and a spoken "line" only.' : '';
     const castLine = !tracking ? '' : filedCast!.length
       ? `Cast already on file: ${filedCast!.join(', ')}. Anyone present in this exchange who is NOT on this list — the leads included — gets a card now, and so does anyone absent but spoken of in a way that sets who they are to the cast (a missing sister, an old master, the rival everyone fears) — a name merely dropped in passing does not; for those already listed, file only meaningful changes. Spell every one of these names EXACTLY as written here (same script, same characters) everywhere you use them this turn: cast names, status "entity" and "owner", and memories "entities". A name respelled (romanized, translated, or abbreviated) opens a second record for the same person, and the two then hold different versions of where they are and how they feel.${lockedNote}\n`
@@ -957,7 +975,7 @@ export const part2: Part2 & ThisType<MemoryApi> = {
   upsertCast(mem, c, turn, msgId = '') {
     const name = cleanStr(c?.name, 60); if (!name) return null;
     const aka = list(c.aka ?? c.aliases).map(a => cleanStr(a, 60)).filter(Boolean), findCard: (n: string) => CastCard | undefined = n => mem.cast.find(x => ekey(x.name) === ekey(n) || (x.aka || []).some(a => ekey(a) === ekey(n)));   // 다른 칸들과 같은 이름 맞추기 — 전각 · 반각, 띄어쓰기만 다른 이름이 카드를 둘 열지 않게
-    const val: (k: string) => string = k => typeof c[k] === 'string' ? na(c[k]) : '', line = val('line'), growth = val('growth'), core = val('core'), traits = list(c.traits).map(t => cleanStr(t, 40)).filter(Boolean);
+    const val: (k: string) => string = k => typeof c[k] === 'string' ? na(c[k]) : '', line = val('line'), growthRaw = val('growth'), carries = /^\s*=/.test(growthRaw), growth = growthRaw.replace(/^\s*=+\s*/, '').trim(), core = val('core'), traits = list(c.traits).map(t => cleanStr(t, 40)).filter(Boolean);
     const rels = list(c.relationships).map(r => ({ target: cleanStr(r?.target, 60), relation: cleanStr(r?.relation, 80) })).filter(r => r.target && r.relation);
     let card = findCard(name);
     // 정체 공개: 새 카드가 aka 로 기존 카드(옛 호칭)를 가리키면 그 카드를 본명으로 올린다. 고정된 카드는 이름도 사용자가 정한 그대로
@@ -971,6 +989,7 @@ export const part2: Part2 & ThisType<MemoryApi> = {
       card = { id: uid(), name, provisional: c.provisional === true, core, coreTurn: core ? turn : null, coreMsgId: core ? msgId : '', lines: [], growth: growth ? [msgId ? { text: growth, turn, msgId } : { text: growth, turn }] : [], traits: mergeTraits([], traits, 10), relationships: rels.slice(0, 10),
         aka: aka.filter(a => low(a) !== low(name)).slice(0, 6), first: turn, updated: turn, disabled: false, manual: false, locked: c.locked === true, prev: null, prevTurn: null, msgId, firstMsgId: msgId };
       for (const k of ['role', 'age', 'occupation', 'appearance', 'voice']) if (val(k)) card[k] = val(k);
+      if (val('appearance')) card.lookTurn = turn;
       if (line && this.keepsLinesFor(mem, card)) this.addCharacterLine(card, line, turn, msgId);
       mem.cast.push(card);
       return card;
@@ -980,19 +999,28 @@ export const part2: Part2 & ThisType<MemoryApi> = {
       if (aka.length) card.aka = [...new Set([...(card.aka || []), ...aka])].filter(a => low(a) !== low(card.name)).slice(0, 6);
       if (card.provisional && c.provisional !== true) card.provisional = false;
       // 실제로 내용이 바뀌는지 먼저 본다 — 재확인(변화 없음)이면 이전 값 이력을 건드리지 않는다
-      const scalarChanged = ['role', 'age', 'occupation', 'appearance', 'voice'].some(k => val(k) && val(k) !== card[k]), incoming = traits.filter(t => !(card.traits || []).some(x => sameTrait(x, t)));
+      const scalarChanged = ['role', 'age', 'occupation', 'appearance', 'voice'].some(k => val(k) && val(k) !== card[k]), 
+        // 특성은 카드를 채울 때 한 번만 받는다 — 이미 선 카드에 장면마다 덧붙이면 같은 성격의 다른 말만 쌓여 인물이 굳는다. 새로 드러난 면은 「달라진 점」으로 간다
+        incoming = wantsTraits(card) ? traits.filter(t => !(card.traits || []).some(x => sameTrait(x, t))) : [];
       if (scalarChanged || incoming.length) {   // 이 턴이 지워지면 되돌릴 수 있게, 바뀌기 직전 값을 한 단계만 남겨 둔다
         card.prev = { role: card.role, age: card.age, occupation: card.occupation, appearance: card.appearance, voice: card.voice, traits: card.traits ? [...card.traits] : [] };
         card.prevTurn = card.updated; card.prevBy = msgId;
       }
+      if (val('appearance') && val('appearance') !== card.appearance) card.lookTurn = turn;
       for (const k of ['role', 'age', 'occupation', 'appearance', 'voice']) if (val(k)) card[k] = val(k);
-      if (traits.length) card.traits = capTraits(mergeTraits(card.traits, traits, 99));   // 넘치면 처음 셋과 최근 것들 — 새로 드러난 특성이 들어올 자리
+      if (incoming.length) card.traits = capTraits(mergeTraits(card.traits, incoming, 99)).slice(0, TRAITS_FIRST_MAX);
       // 바탕은 한 번 적히면 사서가 다시 쓰지 못한다 — 장면 하나가 사람을 새로 규정하지 못하게.
       // 바꾸는 길은 사용자의 직접 수정뿐이고, 달라진 점은 growth 에 원인과 함께 따로 쌓인다
       if (core && !card.core) { card.core = core; card.coreTurn = turn; card.coreMsgId = msgId; }
       if (growth) {
         const notes = Array.isArray(card.growth) ? card.growth : (card.growth = []);
-        if (!notes.some(g => overlap(g.text, growth) >= 0.7)) notes.push(msgId ? { text: growth, turn, msgId } : { text: growth, turn });
+        // "=" 로 시작하면 마지막 줄과 같은 변화가 더 나아간 것 — 옆에 쌓지 않고 그 줄을 갈아 끼운다 (그 답을 지우면 옛 줄로 돌아간다). 직접 적은 줄(턴 0)은 갈아 끼우지 않는다
+        const last = notes[notes.length - 1], fresh = msgId ? { text: growth, turn, msgId } : { text: growth, turn };
+        if (notes.some(g => overlap(g.text, growth) >= 0.7)) { /* 이미 적힌 말 */ }
+        else if (last && last.turn !== 0 && (carries || overlap(last.text, growth) >= 0.45)) {
+          const same = msgId ? last.msgId === msgId : last.turn === turn;
+          notes[notes.length - 1] = { ...fresh, was: same ? (last.was || null) : { text: last.text, turn: last.turn, ...(last.msgId ? { msgId: last.msgId } : {}), was: null } };
+        } else notes.push(fresh);
         card.growth = notes.slice(-CHARACTER_GROWTH_MAX);
       }
       if (c.locked === true) card.locked = true;
@@ -1107,6 +1135,25 @@ export const part2: Part2 & ThisType<MemoryApi> = {
 
   // ════════ 요약 · 연대기 · 서고 정리 ════════
   /** 턴이 쌓이면: 묶음 요약(WHEN/PLOT/SHIFTS/OPEN) → 서고 정리 + 묶음을 사건별로 다시 묶기 → 연대기 정리 → 옛 이야기 접기. 반환: 새로 만든 묶음 수 */
+  /**
+   * 요약이 새로 적힐 때, 최근 답변 여러 개에 되풀이된 표현이 새로 보이면 한 번 알린다 — 모델을 부르지 않고 센다.
+   * 알린 표현은 다시 알리지 않는다. 삼갈 표현에 넣을지는 설정의 「되풀이 표현 찾기」에서 직접 고른다 (인물의 말투일 수 있어 알아서 넣지 않는다)
+   */
+  nudgeEchoes(chat, mem, msgs) {
+    const replies: string[] = [], all = msgs || [];
+    for (let i = all.length - 1; i >= 0 && replies.length < 16; i--) { const m = all[i]; if (!m || m.role !== 'assistant' || m.hidden) continue; const text = visibleProse(msgText(m) || ''); if (text.trim()) replies.push(text); }
+    if (replies.length < 8) return 0;
+    let me = ''; try { me = chat ? S.persona(chat)?.name || '' : ''; } catch { /* 페르소나가 없어도 된다 */ }
+    const names = [me, ...(chat?.charIds || []).map(id => S.get('chars', id)?.name || ''), ...mem.cast.flatMap(c => [c.name, ...(c.aka || [])])].filter(Boolean);
+    const skip = new Set([...this.bannedPhrases(), ...(mem.echoSeen || [])].map(p => low(p)));
+    const found = findRepeatedPhrases(replies, { names, minShare: 0.35, minReplies: 5, max: 6 }).filter(f => !skip.has(low(f.phrase)));
+    if (!found.length) return 0;
+    mem.echoSeen = [...(mem.echoSeen || []), ...found.map(f => f.phrase)].slice(-80);
+    const shown = found.slice(0, 3).map(f => `「${cleanStr(f.phrase, 24)}」`).join(' ');
+    this.logActivity('summary', tr('memoria.engine.log.echoes', { n: found.length, list: shown }));
+    emit('memory:echoes', { chat, n: found.length, list: shown });
+    return found.length;
+  },
   async housekeeping(chat, mem, signal, msgs, { deferGapFill = false } = {}) {
     const before = mem.chunks.length + mem.arcs.length;
     const made = await this.maybeSummarizeChunk(chat, mem, { signal, msgs, deferGapFill });
@@ -1114,7 +1161,10 @@ export const part2: Part2 & ThisType<MemoryApi> = {
     await this.maybeConsolidateArcs(chat, mem, signal);
     await this.maybeFoldEras(chat, mem, signal);
     await this.maybeSweepPledges(chat, mem, signal);
-    if (mem.chunks.length + mem.arcs.length !== before) this.logActivity('summary', tr('memoria.engine.log.summaryUpdated'));
+    if (mem.chunks.length + mem.arcs.length !== before) {
+      this.logActivity('summary', tr('memoria.engine.log.summaryUpdated'));
+      try { this.nudgeEchoes(chat, mem, msgs); } catch (e) { console.warn('[memoria] 되풀이 알림', e); }
+    }
     await this.save(mem);
     return made;
   },

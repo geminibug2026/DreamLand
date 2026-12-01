@@ -2,7 +2,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Btn } from '../../kit';
 import type { ChatM, Mem } from '../types';
-import { BundleBar, Grid, Ico, M, Note, Num, SX, SearchBox, Sel, Tb, Tog, Txt, applySearch, bundleDefaults, bundleOwner, get, openRepeatFinder, openSideSorter, put, reinject, searchInput, useNative } from './ConfigParts';
+import { BundleBar, Grid, Ico, M, Note, Num, SX, SearchBox, Sel, Shelves, Tb, Tog, Txt, applySearch, bundleDefaults, bundleOwner, get, openRepeatFinder, openSideSorter, put, reinject, searchInput, useNative } from './ConfigParts';
 import { Sec, busyBtn, chatTitle, confirmList, ensureCfg, persistMsgs, review, saveCfg, useBump, type St, type StOpen } from './parts';
 import { S } from '../../lib/core';
 import { confirmBox, toast } from '../../ui';
@@ -227,6 +227,11 @@ export function Config({ st }: { st: St }) {
         </Grid>
       </Sec>
 
+      <Sec title={t('memoria.config.shelves.title')} desc={t('memoria.config.shelves.desc')}><Grid>
+        <Shelves after={re} />
+        <Tog k="skipCardPeople" label={t('memoria.config.shelves.skipCardPeople.label')} hint={t('memoria.config.shelves.skipCardPeople.hint')} after={re} /></Grid>
+      </Sec>
+
       <Sec title={t('memoria.config.budget.title')} desc={t('memoria.config.budget.desc')}>
         {budgetPresets}
         <Grid>
@@ -413,6 +418,11 @@ export function Config({ st }: { st: St }) {
         <small className="hint">{t('memoria.config.voice.banned.hint')}<b>{t('memoria.config.voice.banned.hintBold')}</b></small></div>
       <Tog k="banInChat" label={t('memoria.config.voice.banInChat.label')} hint={t('memoria.config.voice.banInChat.hint')} />
       <Tog k="banTell" label={t('memoria.config.voice.banTell.label')} hint={t('memoria.config.voice.banTell.hint')} after={re} /></Grid>
+    </Sec>
+
+    <Sec title={t('memoria.config.shelves.title')} desc={t('memoria.config.shelves.desc')}><Grid>
+      <Shelves after={re} />
+      <Tog k="skipCardPeople" label={t('memoria.config.shelves.skipCardPeople.label')} hint={t('memoria.config.shelves.skipCardPeople.hint')} after={re} /></Grid>
     </Sec>
 
     <Sec title={t('memoria.config.speed.title')} desc={t('memoria.config.speed.desc')}><Grid>

@@ -1,1 +1,0 @@
-export{Nb as go,Pb as pageNames}from"./boot-BTKSvp3H.js";
