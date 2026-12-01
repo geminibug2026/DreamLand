@@ -581,8 +581,8 @@ export const part4: Part4 & ThisType<MemoryApi> = {
     if (recall.length) {
       // 먼 과거 회상: 이야기 속에서 오래된 기억이 실릴 때만 다루는 법을 일러 준다
       lines.push(P.storyAges && recall.some(m => (P.storyAges!.get(m.turn!) ?? 0) >= 30)
-        ? '## Recalled Moments (background relevant to now — bring one onto the page only where the scene calls for it, and once is enough. Entries marked "ago in-story" are the distant past, not the present scene)'
-        : '## Recalled Moments (background relevant to now — bring one onto the page only where the scene calls for it, and once is enough)');
+        ? '## Recalled Moments (background relevant to now — bring one onto the page only where the scene calls for it, and once is enough: do not keep citing the same one as the reason for a worry or a piece of advice, and when it is asked about again, answer just that without retelling the story behind it. Entries marked "ago in-story" are the distant past, not the present scene)'
+        : '## Recalled Moments (background relevant to now — bring one onto the page only where the scene calls for it, and once is enough: do not keep citing the same one as the reason for a worry or a piece of advice, and when it is asked about again, answer just that without retelling the story behind it)');
       // 인용은 위쪽 회상부터 채운다 — 예산이 빠듯할 때 전부 떼는 대신 가장 잘 맞는 몇 줄만 남긴다
       // 가운데 놓인 글은 모델이 잘 놓친다 — 가장 맞는 기억을 맨 앞과 맨 끝에, 나머지를 가운데에 둔다. 인용은 원래 순위대로 위쪽 기억부터 준다
       bookendOrder(recall.map((m, i) => ({ m, i }))).forEach(({ m, i }) => lines.push(this.formatMemoryLine(m, quotesOn && i < excerptLimit, lineOpt)));
