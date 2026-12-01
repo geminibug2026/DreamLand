@@ -697,8 +697,8 @@ export const part3: Part3 & ThisType<MemoryApi> = {
   recalibrateStoryClock(chat, mem, opts) { return this.recalClock(chat, mem, opts); },
   /**
    * 자동 숨김이 숨길 마지막 메시지 번호 (-1 = 숨길 것 없음).
-   * 요약이 다룬 것을 다 숨기지 않는다 — 최근 keepTurns 개 답변은 늘 원문으로 두고, 그보다 오래된 답변을 hideUnit 개씩 묶어서 숨긴다
-   * (기본 20 · 20: 40개면 20개, 60개면 40개를 숨겨 보이는 답변이 20~39개 사이를 오간다. 답변마다 숨김이 바뀌지 않아 프롬프트 캐시도 덜 깨진다).
+   * 요약이 다룬 것을 다 숨기지 않는다 — 최근 keepTurns 개 메시지(내 말 · 답 모두)는 늘 원문으로 두고, 그보다 오래된 메시지를 hideUnit 개씩 묶어서 숨긴다
+   * (기본 20 · 20: 메시지 40개면 20개, 60개면 40개를 숨겨 보이는 메시지가 20~39개 사이를 오간다. 답변마다 숨김이 바뀌지 않아 프롬프트 캐시도 덜 깨진다).
    * 요약이 덮은 것을 전부 숨기면 모델이 최근 몇 개와 요약에만 기대게 되고, 요약이 흔들리면(다시 색인했을 때처럼) 이야기를 통째로 잃고 시작 설정으로 돌아간다.
    * 요약이 아직 다루지 않은 것과 끝의 preserveRecent 개는 숨기지 않는다
    */
@@ -737,11 +737,14 @@ export const part3: Part3 & ThisType<MemoryApi> = {
     const cfg = this.cfg();
     const safe = this.summarizedMsgIndices(mem, msgs); if (!safe.size) return -1;
     let last = -1; for (const i of safe) if (i > last) last = i;
-    const replies: number[] = []; msgs.forEach((m, i) => { if (m && m.role === 'assistant' && !this.isSideMessage(m) && (!m.hidden || m.memHidden)) replies.push(i); });
+    // 메시지 수로 센다 — 내 말과 답을 모두 (직접 숨긴 것은 빼고, 이 기능이 숨긴 것은 넣고)
+    const shown: number[] = []; msgs.forEach((m, i) => { if (m && (!m.hidden || m.memHidden)) shown.push(i); });
     const keep = Math.max(1, Math.round(Number(cfg.keepTurns) || 20)), unit = Math.max(1, Math.round(Number(cfg.hideUnit) || 20));
-    const hideTurns = replies.length > keep ? Math.floor((replies.length - keep) / unit) * unit : 0; if (!hideTurns) return -1;
+    const hideCount = shown.length > keep ? Math.floor((shown.length - keep) / unit) * unit : 0; if (!hideCount) return -1;
+    // 내 말만 숨기고 그 답은 남기는 식으로 짝을 가르지 않는다 — 경계가 내 말이면 그 앞의 답까지만
+    let end = shown[hideCount - 1]; while (end >= 0 && msgs[end]?.role === 'user') end--;
     const keepFrom = msgs.length - Math.max(1, +cfg.preserveRecent || 6);
-    return Math.min(replies[hideTurns - 1], last, keepFrom - 1);
+    return Math.min(end, last, keepFrom - 1);
   },
   /** 자동 숨김을 맞춘다: 실제로 기록되고 요약이 덮은 범위만 숨기고, 그 밖인데 이 기능이 숨겨 둔 것은 되돌린다 (예전 규칙으로 더 많이 숨겼거나 · 요약이 걷혔거나 · 설정을 줄였을 때).
    *  고정한 메시지와 직접 숨긴 메시지, 기록 · 요약이 없는 앞부분 메시지는 건드리지 않는다. 반환: 바꾼 수(숨김 + 되돌림) — 저장은 부른 쪽이 */
