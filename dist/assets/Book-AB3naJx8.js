@@ -1,0 +1,1 @@
+export{t as openDiary}from"./Book-B-Cg8EM3.js";

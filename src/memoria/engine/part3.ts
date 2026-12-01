@@ -1547,6 +1547,24 @@ export const part3: Part3 & ThisType<MemoryApi> = {
     } else for (let i = cands.length - 1; i >= 0; i--) if (cands[i].situationalLasting && cands[i].score < cfg.minScore) { out.trace.delete(cands[i].m.id); cands.splice(i, 1); }
     // 바뀐 사실의 앞뒤 잇기 — 사서가 옛 사실을 물릴 때 남긴 표시(물린 턴)로 짝을 찾는다.
     // "처음엔 · 예전엔"을 물었는데 새 사실만 잡혔으면 그것이 밀어낸 옛 사실을, 지금을 물었는데 옛 사실만 잡혔으면 그 뒤의 새 사실을 바로 위에 올린다
+    // 지금을 묻는 말: 같은 사람의 일로, 옛 기록의 낱말을 들고 "바뀌었다"고 적은 뒤의 기록이 있으면 그것이 답이다 —
+    // 옛 기록은 물음의 낱말("알바 · job")을 그대로 들고 있어 점수가 높고, 바뀐 뒤의 기록("편의점을 그만두고 빵집에서 일한다")은 그 낱말이 없어 밀렸다
+    if (cands.length > 1 && latestQ && !earlyQ && !(earlyRaw && latestRaw)) {
+      cands.sort((x, y) => y.score - x.score);
+      const plainWords = (id: string) => [...(lexW.docs.get(id)?.words || [])].filter(w => !w.startsWith('~') && [...w].length >= 2 && !LEX_FUNC_LOW.has(w) && !koCommon(w) && !enStop(w) && !cjkStop(w) && !knownNames.includes(w));
+      for (const old of cands.slice(0, 3)) {
+        if (!old.topicHit || old.m.retired || !(old.m.entities || []).length) continue;
+        const oldWords = new Set(plainWords(old.m.id));
+        const next = cands.filter(n => n !== old && !n.m.retired && (n.m.turn ?? 0) > (old.m.turn ?? 0) && n.score < old.score && n.score >= old.score * 0.3
+          && (n.m.entities || []).some(e => (old.m.entities || []).some(f => keyOf(e) === keyOf(f))) && CHANGED_RE.test(String(n.m.summary || '')) && plainWords(n.m.id).some(w => oldWords.has(w)))
+          .sort((x, y) => (y.m.turn ?? 0) - (x.m.turn ?? 0))[0];
+        if (!next) continue;
+        next.score = old.score + 0.01; next.topicHit = true;
+        const t = out.trace.get(next.m.id); if (t) t.score = next.score;
+        break;
+      }
+      cands.sort((x, y) => y.score - x.score);
+    }
     if (cands.length && (earlyQ || latestQ || intent === 'current')) {
       const sameWho = (x: MemItem, y: MemItem) => (x.entities || []).some(e => (y.entities || []).some(f => keyOf(e) === keyOf(f)));
       bySc();

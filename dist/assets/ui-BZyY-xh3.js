@@ -1,1 +1,0 @@
-export{n as PersonPanel}from"./ui-CMITr0XN.js";

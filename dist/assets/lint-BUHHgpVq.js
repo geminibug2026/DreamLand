@@ -1,0 +1,1 @@
+export{r as similar}from"./lint-Dpg5Y-bj.js";
