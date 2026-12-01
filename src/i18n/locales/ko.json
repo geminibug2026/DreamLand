@@ -12726,5 +12726,7 @@
   "scenebook.bubble.sfxOwn": "표시한 자리",
   "scenebook.bubble.sfxDrop": "이 자리 빼기",
   "scenebook.bubble.sfxMark": "효과음 자리 직접 표시",
-  "scenebook.bubble.sfxMarkHint": "아래 그림에서 효과음 글자를 감싸도록 끌어서 네모를 그리세요. 글자보다 조금 넉넉하게 잡으면 깨끗이 지워져요."
+  "scenebook.bubble.sfxMarkHint": "아래 그림에서 효과음 글자를 감싸도록 끌어서 네모를 그리세요. 글자보다 조금 넉넉하게 잡으면 깨끗이 지워져요.",
+  "scenebook.retouch.more": "프롬프트 · 세부 설정",
+  "scenebook.retouch.clearShort": "비우기"
 }

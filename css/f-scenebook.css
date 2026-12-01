@@ -374,12 +374,33 @@
 .sb-quick-romance .sb-chips { margin-top: 2px; }
 .sb-quick-pose { align-items: center; gap: 6px 10px; margin-top: 6px; } .sb-quick-pose .btn { min-height: 32px; padding: 3px 11px; font-size: .86em; }
 /* 그림 손보기: 그림 위에 칠한 곳(마스크)을 겹쳐 본다. 크기는 화면에 맞춰 픽셀로 정한다 (휴대폰에서 높이 0 으로 줄지 않게) */
-.sb-retouch { gap: 10px; }
-.sb-retouch-stage { position: relative; flex: none; margin: 0 auto; max-width: 100%; min-height: 120px; overflow: hidden; background: var(--surface2); border: 1px solid var(--ink-line); user-select: none; -webkit-user-select: none; }
+/* 그림 손보기 — 휴대폰은 화면을 가득 채우고, 그림이 남는 자리를 다 쓴다. 아래에 도구 한 줄 · 붓 크기 한 줄, 프롬프트 · 강도는 접어 둔다 */
+.modal:has(.sb-retouch) { height: min(94vh, 100%); max-height: none; }
+.modal:has(.sb-retouch) > .modal-head { padding: 8px 8px 4px 16px; } .modal:has(.sb-retouch) > .modal-head h2 { font-size: 1em; }
+.modal:has(.sb-retouch) > .modal-body { flex: 1; min-height: 0; padding: 0 12px; overflow: hidden; display: flex; }
+.modal:has(.sb-retouch) > .modal-foot { padding: 8px 12px calc(10px + env(safe-area-inset-bottom, 0px)); } .modal:has(.sb-retouch) > .modal-foot .btn { flex: 1; min-height: 42px; justify-content: center; }
+.sb-retouch { flex: 1; min-width: 0; display: flex; }
+.sb-rt { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; overflow-y: auto; overscroll-behavior: contain; }
+.sb-rt-area { flex: 1 0 auto; min-height: 40vh; display: grid; place-items: center; overflow: hidden; }
+.sb-retouch-stage { position: relative; flex: none; max-width: 100%; overflow: hidden; background: var(--surface2); border: 1px solid var(--ink-line); user-select: none; -webkit-user-select: none; }
 .sb-retouch-stage > img { display: block; width: 100%; height: 100%; object-fit: contain; pointer-events: none; }
 .sb-retouch-mask { position: absolute; inset: 0; width: 100%; height: 100%; opacity: .5; touch-action: none; cursor: crosshair; }
 .sb-retouch-cursor { position: absolute; z-index: 1; border-radius: 50%; border: 1.5px solid #fff; box-shadow: 0 0 0 1px #0009; transform: translate(-50%, -50%); pointer-events: none; }
-.sb-retouch-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; } .sb-retouch-tools .btn { min-height: 34px; padding: 4px 11px; font-size: .86em; }
+.sb-rt-tools { flex: none; display: flex; justify-content: center; gap: 4px; }
+.sb-rt-tool { flex: 1 1 0; min-width: 0; max-width: 120px; min-height: 50px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; padding: 0 2px; border: 1px solid transparent; border-radius: 8px; background: none; color: var(--text); font: inherit; font-size: 12px; line-height: 1.1; white-space: nowrap; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+.sb-rt-tool > span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.sb-rt-tool.on { background: var(--text); color: var(--bg); }
+.sb-rt-tool:not(.on):active { background: var(--surface2); } @media (hover: hover) { .sb-rt-tool:not(.on):hover { background: var(--surface2); } }
+.sb-rt-size { flex: none; display: flex; align-items: center; gap: 10px; font-size: 12.5px; color: var(--muted, var(--faint)); } .sb-rt-size > span { flex: none; } .sb-rt-size > .range { flex: 1; min-width: 0; } .sb-rt-size input[type=range] { outline: none; box-shadow: none; }
+.sb-rt-note { flex: none; margin: 0; font-size: 12px; line-height: 1.4; color: var(--muted, var(--faint)); }
+.sb-rt-more { flex: none; border-top: 1px solid var(--line); } .sb-rt-more > summary { padding: 9px 2px; font-size: 13px; cursor: pointer; }
+.sb-rt-form { display: grid; gap: 10px; padding: 2px 2px 10px; }
+@media (max-width: 899px) {
+  .modal-wrap:has(.sb-retouch) { padding: 0; }
+  .modal:has(.sb-retouch) { width: 100%; max-width: none; height: 100%; border: 0; border-radius: 0; box-shadow: none; }
+  .modal:has(.sb-retouch)::before, .modal:has(.sb-retouch)::after { display: none; }
+  .modal:has(.sb-retouch) > .modal-head { padding-top: calc(6px + env(safe-area-inset-top, 0px)); }
+}
 /* 프리셋에 담긴 것 (빠른 선택 아래 · 접어 둠) */
 .sb-preset-what { margin-top: 8px; }
 .sb-preset-lines { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 5px 12px; font-size: .86em; }

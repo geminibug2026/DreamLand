@@ -1,1 +1,0 @@
-export{vt as cfg,Tt as translate}from"./boot-Cf4F_CJ1.js";

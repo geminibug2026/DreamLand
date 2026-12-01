@@ -12726,5 +12726,7 @@
   "scenebook.bubble.sfxOwn": "标出的位置",
   "scenebook.bubble.sfxDrop": "去掉这个位置",
   "scenebook.bubble.sfxMark": "手动标出拟声词位置",
-  "scenebook.bubble.sfxMarkHint": "在下面的图上拖出一个方框，把拟声词文字框住。比文字稍大一些，擦得更干净。"
+  "scenebook.bubble.sfxMarkHint": "在下面的图上拖出一个方框，把拟声词文字框住。比文字稍大一些，擦得更干净。",
+  "scenebook.retouch.more": "提示词 · 详细设置",
+  "scenebook.retouch.clearShort": "清空"
 }

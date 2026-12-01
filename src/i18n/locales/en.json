@@ -12836,5 +12836,7 @@
   "scenebook.bubble.sfxOwn": "Marked place",
   "scenebook.bubble.sfxDrop": "Remove this place",
   "scenebook.bubble.sfxMark": "Mark a sound-effect place by hand",
-  "scenebook.bubble.sfxMarkHint": "Drag a box around the sound-effect lettering on the picture below. A box a little larger than the letters wipes them cleanly."
+  "scenebook.bubble.sfxMarkHint": "Drag a box around the sound-effect lettering on the picture below. A box a little larger than the letters wipes them cleanly.",
+  "scenebook.retouch.more": "Prompt · details",
+  "scenebook.retouch.clearShort": "Clear"
 }
