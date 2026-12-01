@@ -1,1 +1,0 @@
-export{r as similar}from"./lint-BMFYVN4N.js";
