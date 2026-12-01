@@ -137,6 +137,11 @@
 /* 그림만 보기: 줄을 접는다 (닫기 단추만 흐리게 남는다) */
 .sb-vw.bare .sb-vw-top, .sb-vw.bare .sb-vw-bot { display: none; }
 .sb-vw .sb-vw-float { position: absolute; z-index: 2; top: calc(4px + env(safe-area-inset-top, 0px)); right: max(6px, env(safe-area-inset-right, 0px)); width: 40px; height: 40px; display: grid; place-items: center; border-radius: 50%; background: rgba(0, 0, 0, .35); opacity: .55; }
+/* 넓은 화면(PC): 화면을 다 덮지 않고 가운데 큰 창으로 */
+@media (min-width: 900px) {
+  .modal-wrap:has(.sb-viewer) { padding: 28px; background: color-mix(in srgb, #0b0a0c 72%, transparent); }
+  .modal:has(.sb-viewer) { width: min(1120px, 100%); height: min(92vh, 100%); border-radius: 12px; box-shadow: 0 24px 80px rgba(0, 0, 0, .5); animation: pop .22s var(--ease); }
+}
 @media (min-width: 900px) { .sb-vw-top { height: 48px; padding-left: 12px; padding-right: 12px; } .sb-vw-count, .sb-vw-title { font-size: 14px; } .sb-vw .sb-vw-act { flex: 0 0 auto; min-width: 76px; padding: 0 10px; font-size: 12px; } .sb-vw .sb-vw-sub { font-size: 12.5px; } }
 /* 그림체 프리셋 빠른 선택 · 적용 중 */
 .sb-quickpreset { padding: 10px 12px; margin-bottom: 4px; border: 1px solid var(--ink-line); background: var(--surface2); }
