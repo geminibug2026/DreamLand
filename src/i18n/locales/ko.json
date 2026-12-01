@@ -12707,7 +12707,6 @@
   "memoria.config.shelves.voices.hint": "인물이 실제로 했던 대사 몇 줄",
   "memoria.config.shelves.skipCardPeople.label": "카드에 적힌 성격은 빼기",
   "memoria.config.shelves.skipCardPeople.hint": "캐릭터 카드 · 페르소나가 이미 프롬프트에 있는 사람은 성격 · 말투를 또 싣지 않습니다. 달라진 점과 관계는 그대로 실립니다.",
-  "memoria.feat.echoes": "최근 답변에 되풀이되는 표현이 있어요: {list} (모두 {n}개) — 장기기억 설정의 「되풀이 표현 찾기」에서 살펴보세요",
   "memoria.engine.log.echoes": "되풀이되는 표현 {n}개: {list}",
   "memoria.world.cast.traitsPastTitle": "요약할 때 이야기가 뒤집은 특성으로 보아 내렸습니다 (장부에 실리지 않습니다) — 누르면 되살립니다",
   "memoria.world.canon.reviveTitle": "요약할 때 이야기가 뒤집었거나 끝난 사정으로 보아 주입에서 뺐습니다. 이야기에서 다시 적히면 돌아옵니다 — 누르면 바로 되살립니다.",

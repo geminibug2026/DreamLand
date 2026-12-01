@@ -1,5 +1,5 @@
 // memory.js 865–1335 줄을 그대로 옮긴 것. 본문은 고치지 않고 타입(Part2)만 붙인다
-import { S, uid, now, msgText, emit } from '../../lib/core';
+import { S, uid, now, msgText } from '../../lib/core';
 import { activeBooks } from '../../lib/engine';
 import type { Char as CharM } from '../../lib/types';
 import type { MemoryApi } from './api';
@@ -1137,8 +1137,8 @@ export const part2: Part2 & ThisType<MemoryApi> = {
   // ════════ 요약 · 연대기 · 서고 정리 ════════
   /** 턴이 쌓이면: 묶음 요약(WHEN/PLOT/SHIFTS/OPEN) → 서고 정리 + 묶음을 사건별로 다시 묶기 → 연대기 정리 → 옛 이야기 접기. 반환: 새로 만든 묶음 수 */
   /**
-   * 요약이 새로 적힐 때, 최근 답변 여러 개에 되풀이된 표현이 새로 보이면 한 번 알린다 — 모델을 부르지 않고 센다.
-   * 알린 표현은 다시 알리지 않는다. 삼갈 표현에 넣을지는 설정의 「되풀이 표현 찾기」에서 직접 고른다 (인물의 말투일 수 있어 알아서 넣지 않는다)
+   * 요약이 새로 적힐 때, 최근 답변 여러 개에 되풀이된 표현이 새로 보이면 사서 일지에 한 번 적는다 — 모델을 부르지 않고 센다 (알림은 띄우지 않는다: 답을 읽는 중에 뜨면 거슬린다).
+   * 적은 표현은 다시 적지 않는다. 삼갈 표현에 넣을지는 설정의 「되풀이 표현 찾기」에서 직접 고른다 (인물의 말투일 수 있어 알아서 넣지 않는다)
    */
   nudgeEchoes(chat, mem, msgs) {
     const replies: string[] = [], all = msgs || [];
@@ -1152,7 +1152,6 @@ export const part2: Part2 & ThisType<MemoryApi> = {
     mem.echoSeen = [...(mem.echoSeen || []), ...found.map(f => f.phrase)].slice(-80);
     const shown = found.slice(0, 3).map(f => `「${cleanStr(f.phrase, 24)}」`).join(' ');
     this.logActivity('summary', tr('memoria.engine.log.echoes', { n: found.length, list: shown }));
-    emit('memory:echoes', { chat, n: found.length, list: shown });
     return found.length;
   },
   async housekeeping(chat, mem, signal, msgs, { deferGapFill = false } = {}) {

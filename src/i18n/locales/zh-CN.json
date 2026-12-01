@@ -12707,7 +12707,6 @@
   "memoria.config.shelves.voices.hint": "人物实际说过的几句台词",
   "memoria.config.shelves.skipCardPeople.label": "省略卡片中已写的性格",
   "memoria.config.shelves.skipCardPeople.hint": "角色卡 · 人设已在提示词中的人物，不再重复载入性格与语气。变化之处和关系照常载入。",
-  "memoria.feat.echoes": "最近的回复中有反复出现的表达：{list}（共 {n} 个）— 请在长期记忆设置的“查找重复表达”中查看",
   "memoria.engine.log.echoes": "反复出现的表达 {n} 个：{list}",
   "memoria.world.cast.traitsPastTitle": "摘要时判断为已被故事推翻的特性，已从卡片上撤下（不载入账簿）— 点击即可恢复",
   "memoria.world.canon.reviveTitle": "摘要时判断为已被故事推翻或情况已结束，因此不再载入。故事中再次写到时会恢复 — 点击可立即恢复。",

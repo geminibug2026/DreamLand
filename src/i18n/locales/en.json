@@ -12817,7 +12817,6 @@
   "memoria.config.shelves.voices.hint": "A few lines the person actually said",
   "memoria.config.shelves.skipCardPeople.label": "Leave out what the card already says",
   "memoria.config.shelves.skipCardPeople.hint": "For people whose character card or persona is already in the prompt, temperament and voice are not sent again. What has changed and their relationships still are.",
-  "memoria.feat.echoes": "Recent replies keep repeating some phrases: {list} ({n} in all) — review them under \"Find repeated phrases\" in the memory settings",
   "memoria.engine.log.echoes": "{n} repeated phrases: {list}",
   "memoria.world.cast.traitsPastTitle": "Taken off the card at summary time because the story reversed it (not sent in the ledger) — click to restore",
   "memoria.world.canon.reviveTitle": "Left out of the ledger at summary time because the story overturned it or the situation ended. It returns when the story states it again — click to restore now.",

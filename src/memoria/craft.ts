@@ -772,6 +772,8 @@ export function findRepeatedPhrases(replies: unknown[] | null | undefined, { min
     if (docs.length < minReplies) return [];
     const need = Math.max(minReplies, Math.ceil(docs.length * minShare));
     const nameSet = new Set(names.map(n => String(n || '').toLowerCase()).filter(Boolean));
+    // 성을 뗀 이름으로도 부른다 — 카드에 "차도겸"만 있고 다른 이름이 없어도 글 속의 "도겸은 · 도겸의"는 이름이다 ("도겸은 시온의"가 말버릇으로 잡히던 것)
+    for (const n of [...nameSet]) if (/^[가-힣]{3}$/.test(n)) nameSet.add(n.slice(1));
     const isName = (w: string) => {
         const lw = w.toLowerCase();
         if (nameSet.has(lw)) return true;
@@ -813,6 +815,10 @@ export function findRepeatedPhrases(replies: unknown[] | null | undefined, { min
         }
     }
     let rows = [...counts.values()].filter(r => r.docs >= need);
+    // 조사만 붙은 이름씨 한 낱말("목소리가 · 눈동자를 · 손가락이")은 표현이 아니라 그냥 낱말이다 — 삼갈 표현에 넣을 수도 없다.
+    // 그 낱말이 든 굳은 표현("목소리가 낮게 가라앉았다")은 여러 낱말 조각으로 따로 잡힌다. 풀이말 · 꾸밈말 한 낱말("움찔했다 · 천천히")은 그대로 둔다
+    const bareNoun = (w: string) => /[가-힣]$/.test(w) && KO_PARTICLES.some(p => [...w].length - p.length >= 2 && w.endsWith(p));
+    rows = rows.filter(r => !(r.words === 1 && bareNoun(r.phrase.toLowerCase())));
     // 더 긴 표현이 거의 같은 횟수로 나오면 짧은 조각은 그 일부일 뿐이다
     rows.sort((a, b) => b.words - a.words || b.docs - a.docs);
     const kept: typeof rows = [];
