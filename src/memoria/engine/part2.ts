@@ -257,14 +257,14 @@ export const part2: Part2 & ThisType<MemoryApi> = {
     // 서약 자동 해소: 프롬프트에 준 [p1] 꼬리표 목록에서 이번 턴에 해소된 것. "p1" 또는 {"tag":"p1","how":"어떻게 풀렸는지"} — 복선은 어떻게 회수됐는지가 기록의 절반이다
     out.settledHow = {}; out.settledSaid = {}; out.settledOutcome = {};
     out.settledPledges = arr(raw?.settled).map(t => {
-      const obj = t && typeof t === 'object', tag = String((obj ? t.tag : t) || '').trim().toLowerCase(), how = obj ? cleanStr(t.how, 200) : '', said = obj ? cleanStr(t.said, 120) : '', end = obj ? normOutcome(t.outcome) : null;
+      const obj = t && typeof t === 'object', tag = String((obj ? t.tag : t) || '').replace(/[[\]\s]/g, '').toLowerCase(), how = obj ? cleanStr(t.how, 200) : '', said = obj ? cleanStr(t.said, 120) : '', end = obj ? normOutcome(t.outcome) : null;
       if (tag && how) out.settledHow[tag] = how; if (tag && said) out.settledSaid![tag] = said; if (tag && end) out.settledOutcome![tag] = end; return tag;
     }).filter(Boolean).slice(0, 8);
     // 진전: 아직 열려 있지만 이번 교환에서 움직인 떡밥 — "지금은 어디까지 왔는지" 한 구절, 또는 이번에 생긴 기한
-    out.movedPledges = arr(raw?.moved).map(t => ({ tag: String(t?.tag || '').trim().toLowerCase(), now: cleanStr(t?.now, 160), dueIn: parseDurationDays(t?.due) })).filter(t => /^p\d{1,2}$/.test(t.tag) && (t.now || t.dueIn > 0)).slice(0, 6);
+    out.movedPledges = arr(raw?.moved).map(t => ({ tag: String(t?.tag || '').replace(/[[\]\s]/g, '').toLowerCase(), now: cleanStr(t?.now, 160), dueIn: parseDurationDays(t?.due) })).filter(t => /^p\d{1,2}$/.test(t.tag) && (t.now || t.dueIn > 0)).slice(0, 6);
     // 지나간 기억: "지금은 어떤지" 한 구절이 없는 항목은 받지 않는다 — 근거 없이 기억을 물리지 않는다
-    out.outdated = arr(raw?.outdated).map(o => ({ tag: String(o?.tag || '').trim().toLowerCase(), now: cleanStr(o?.now, 160), said: cleanStr(o?.said, 120) })).filter(o => /^m\d{1,2}$/.test(o.tag) && o.now).slice(0, 6);
-    out.learned = arr(raw?.learned).map(o => ({ tag: String(o?.tag || '').trim().toLowerCase(), who: cleanStr(o?.who, 60), guess: o?.guess === true, said: cleanStr(o?.said, 120) })).filter(o => /^k\d{1,2}$/.test(o.tag) && o.who).slice(0, 6);
+    out.outdated = arr(raw?.outdated).map(o => ({ tag: String(o?.tag || '').replace(/[[\]\s]/g, '').toLowerCase(), now: cleanStr(o?.now, 160), said: cleanStr(o?.said, 120) })).filter(o => /^m\d{1,2}$/.test(o.tag) && o.now).slice(0, 6);
+    out.learned = arr(raw?.learned).map(o => ({ tag: String(o?.tag || '').replace(/[[\]\s]/g, '').toLowerCase(), who: cleanStr(o?.who, 60), guess: o?.guess === true, said: cleanStr(o?.said, 120) })).filter(o => /^k\d{1,2}$/.test(o.tag) && o.who).slice(0, 6);
     {   // 장소의 생김새 — 이름과 짧은 구절 몇 개 (없으면 null)
       const p = raw?.place as Record<string, unknown> | null | undefined, none = /^(null|none|n\/a|unknown|없음)$/i;
       const name = p && typeof p === 'object' && !Array.isArray(p) ? cleanStr(p.name ?? p.place ?? p.where, 60) : '';
@@ -281,7 +281,7 @@ export const part2: Part2 & ThisType<MemoryApi> = {
     for (const s of (Array.isArray(raw?.status) ? raw.status : arr(raw?.entity_states)).slice(0, 10)) {
       const entity = cleanStr(s?.entity, 60), slot = canonSlot(toSnake(s?.slot)), value = cleanStr(s?.value, 200); if (!entity || !slot || !value) continue;
       if (normWhen(s?.when)) { out.offPresent = (out.offPresent || 0) + 1; continue; }   // 회상 · 꿈 · 전해 들은 이야기는 지금 상태를 바꾸지 않는다
-      out.entityStates.push({ entity, slot, value, claim: s?.claim === 'belief' ? 'belief' : 'objective', owner: na(cleanStr(s?.owner, 60)), said: cleanStr(s?.said, 160) });
+      out.entityStates.push({ entity, slot, value, claim: String(s?.claim || '').trim().toLowerCase() === 'belief' ? 'belief' : 'objective', owner: na(cleanStr(s?.owner, 60)), said: cleanStr(s?.said, 160) });
     }
     for (const l of (Array.isArray(raw?.pledges) ? raw.pledges : arr(raw?.locks)).slice(0, 8)) {
       const summary = cleanStr(l?.summary, 200); if (!summary) continue;

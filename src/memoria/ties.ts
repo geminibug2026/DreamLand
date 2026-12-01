@@ -269,7 +269,7 @@ export function liftMem(mem: { bonds?: unknown[]; shifts?: unknown; pivots?: unk
 
 // ════════ 지금 사이 ════════
 /** 장면에 함께 있는 두 사람 사이의 지금 한 줄의 재료 */
-export interface StandRow { from: string; to: string; read: TieRead; way?: string; was?: string; now?: string; why?: string; turn: number; /** 그 사이의 지금 말씨 (표본이 모였을 때만) */ speech?: 'polite' | 'casual' }
+export interface StandRow { from: string; to: string; read: TieRead; way?: string; was?: string; now?: string; why?: string; turn: number; /** 가장 새 전환점의 턴 */ pt?: number; /** 그 사이의 지금 말씨 (표본이 모였을 때만) */ speech?: 'polite' | 'casual' }
 interface StandPivot { way: string; who: string; with?: string; was?: string; now: string; why?: string; turn?: number }
 interface StandBond { from: string; to: string; read: TieRead; turn?: number }
 /**
@@ -285,8 +285,9 @@ export function standingRows(pivots: StandPivot[], bonds: StandBond[], inScene: 
   for (const p of pivots || []) {
     if (!HEARTFELT.has(p.way) || !p.with || !p.now || !inScene(p.who) || !inScene(p.with)) continue;
     const k = pair(p.who, p.with), old = rows.get(k), turn = p.turn ?? -1;
-    if (old?.now && (old.turn ?? -1) > turn) continue;
-    rows.set(k, { from: old?.from || p.who, to: old?.to || p.with, read: old?.read || {}, way: p.way, was: p.was || '', now: p.now, why: p.why || '', turn: Math.max(turn, old?.turn ?? -1) });
+    // 전환점끼리만 견준다 — 인연 읽기의 턴과 섞어 견주면 첫 전환점이 그 턴을 물려받아, 뒤에 오는 더 새 전환점이 밀려난다
+    if (old?.now && (old.pt ?? -1) > turn) continue;
+    rows.set(k, { from: old?.from || p.who, to: old?.to || p.with, read: old?.read || {}, way: p.way, was: p.was || '', now: p.now, why: p.why || '', pt: turn, turn: Math.max(turn, old?.turn ?? -1) });
   }
   return [...rows.values()].sort((a, b) => b.turn - a.turn || a.from.localeCompare(b.from) || a.to.localeCompare(b.to)).slice(0, Math.max(0, max));
 }

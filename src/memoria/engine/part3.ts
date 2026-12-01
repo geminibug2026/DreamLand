@@ -112,7 +112,7 @@ function looksBack(text: string): boolean {
  * 말끝(-ㄹ래 · -줘)으로 가리던 것을 이것으로 바꿨다: 말끝으로 가리면 평서문("소파가 푹신하네")은 그대로 뚫리고,
  * 정작 떠올라야 할 것("복숭아 깎아 줄래?"의 알레르기, "문 잠그고 들어가자"의 금기)이 막혔다.
  */
-const INTIMATE_RE = /성기|음경|귀두|고환|사정했|사정하|사정시|사정을|사정 |정액|쿠퍼액|삽입|피스톤|추삽|구강성교|펠라|성교|성관계|섹스|자위|수음|애무|유두|젖꼭지|엉덩이|항문|후장|전립선|질내|질 안|보지|자지|발기|절정|오르가|신음|알몸|나체|속옷|브래지어|팬티|벗기|벗게|벗겨|핥|빨아|결박|\b(?:sex|cock|dick|penis|pussy|vagina|anal|orgasm|cum|came inside|ejaculat|blowjob|handjob|nipple|naked|nude|underwear|panties|thrust|moan|masturbat|erection|foreplay)\w*|セックス|性器|射精|挿入|愛撫|乳首|喘|全裸|下着|絶頂|自慰|勃起|性交|阴茎|插入|爱抚|乳头|呻吟|裸体|内衣|高潮/i;
+const INTIMATE_RE = /성기|음경|귀두|고환|사정했|사정할|사정하[고며려자]|사정시|사정감|정액|쿠퍼액|삽입|피스톤|추삽|구강성교|펠라|성교|성관계|섹스|자위|수음|애무|유두|젖꼭지|엉덩이|항문|후장|전립선|질내|질 안|(?<![가-힣])(?:보지|자지)[가를에는도의로이]?(?![가-힣])(?!\s*(?:못|않|말|마))|발기|절정|오르가|신음|알몸|나체|속옷|브래지어|팬티|벗기|벗게|벗겨|핥|빨아(?:들|올|당|댔|대[며고는])|결박|\b(?:sex|cock|dick|penis|pussy|vagina|anal|orgasm|cum|came inside|ejaculat|blowjob|handjob|nipple|naked|nude|underwear|panties|thrust|moan|masturbat|erection|foreplay)\w*|セックス|性器|射精|挿入|愛撫|乳首|喘|全裸|下着|絶頂|自慰|勃起|性交|阴茎|插入|爱抚|乳头|呻吟|裸体|内衣|高潮/i;
 /** 기록이 있는 턴 번호 — 요약 둘이 이어져 있는지 볼 때 쓴다 */
 const recorded = (mem: Mem) => mem.turns.map((_, i) => i);
 /** 인물 한 줄 — brief: 장면 밖 인물 · sceneNow: 지금 장면에 있다 */
@@ -1606,7 +1606,7 @@ export const part3: Part3 & ThisType<MemoryApi> = {
       for (let i = 0; i < pool.length; i++) {
         const x = pool[i]; if ((!x.state && !x.lastingKeep && (perKind[x.m.kind] || 0) >= cfg.maxPerKind) || (perTurn[tk(x.m)] || 0) >= cfg.maxPerTurn) continue;
         let maxSim = 0, dupe = false;
-        for (const p of picked) { const cs = cos(x.v, p.v), ts = tokenSim(lexW, x.m.id, p.m.id), s = ts >= 0.5 ? Math.max(cs, ts) : cs; maxSim = Math.max(maxSim, s); if (tk(p.m) === tk(x.m) && (s > 0.82 || (!x.m.manual && (p.m.tags || []).includes('episode_raw') !== (x.m.tags || []).includes('episode_raw')))) { dupe = true; break; } }   // 턴 기록에서 만든 기억은 그 턴을 통째로 줄인 것이고 사서의 기억은 그 조각이다 — 같은 턴의 것은 한쪽만   // 같은 턴의 사실상 같은 기억(원문 발췌 vs 사서의 사건 기억)은 하나만
+        for (const p of picked) { const cs = cos(x.v, p.v), ts = tokenSim(lexW, x.m.id, p.m.id), s = ts >= 0.5 ? Math.max(cs, ts) : cs; if (!stillSeen(p.m)) maxSim = Math.max(maxSim, s);   /* 화면에 보여 싣지 않을 기억과 닮았다고 깎지 않는다 */ if (tk(p.m) === tk(x.m) && (s > 0.82 || (!x.m.manual && (p.m.tags || []).includes('episode_raw') !== (x.m.tags || []).includes('episode_raw')))) { dupe = true; break; } }   // 턴 기록에서 만든 기억은 그 턴을 통째로 줄인 것이고 사서의 기억은 그 조각이다 — 같은 턴의 것은 한쪽만   // 같은 턴의 사실상 같은 기억(원문 발췌 vs 사서의 사건 기억)은 하나만
         if (dupe) continue;
         const val = lam * x.score - (1 - lam) * maxSim; if (val > bestV) { bestV = val; best = i; }
       }
@@ -1615,8 +1615,9 @@ export const part3: Part3 & ThisType<MemoryApi> = {
       taken++; perKind[x.m.kind] = (perKind[x.m.kind] || 0) + 1; perTurn[tk(x.m)] = (perTurn[tk(x.m)] || 0) + 1;
     }
     // 또렷이 맞은 기억이 있으면, 그에 한참 못 미치는 군더더기(이름만 겹친 기억 등)는 자리가 남아도 싣지 않는다 (물은 갈래 · 이어 적힌 · 늘 따라붙는 기억은 그대로)
-    const lead = picked[0]?.score || 0;
-    if (lead >= 0.5) for (let i = picked.length - 1; i >= 1; i--) { const x = picked[i]; if (x.state || x.linked || x.lastingKeep) continue; if (x.score < lead * (x.topicHit ? 0.42 : RECALL_KEEP_RATIO)) picked.splice(i, 1); }
+    // 기준은 실을 기억 가운데 으뜸 — 화면에 보여 어차피 빼는 기억이 기준이 되면 그 점수에 눌려 화면 밖 옛 기억이 다 잘린다
+    const leadAt = picked.findIndex(x => !stillSeen(x.m)), lead = leadAt >= 0 ? picked[leadAt].score : 0;
+    if (lead >= 0.5) for (let i = picked.length - 1; i > leadAt; i--) { const x = picked[i]; if (x.state || x.linked || x.lastingKeep || stillSeen(x.m)) continue; if (x.score < lead * (x.topicHit ? 0.42 : RECALL_KEEP_RATIO)) picked.splice(i, 1); }
     out.selected = picked.map(x => x.m);
     return out;
   },
