@@ -1,0 +1,1 @@
+export{r as similar}from"./lint-DK_cHWKi.js";

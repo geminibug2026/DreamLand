@@ -698,7 +698,7 @@ export const part3: Part3 & ThisType<MemoryApi> = {
   /**
    * 자동 숨김이 숨길 마지막 메시지 번호 (-1 = 숨길 것 없음).
    * 요약이 다룬 것을 다 숨기지 않는다 — 최근 keepTurns 개 답변은 늘 원문으로 두고, 그보다 오래된 답변을 hideUnit 개씩 묶어서 숨긴다
-   * (기본 40 · 20: 60개면 20개, 80개면 40개를 숨겨 보이는 답변이 40~59개 사이를 오간다. 답변마다 숨김이 바뀌지 않아 프롬프트 캐시도 덜 깨진다).
+   * (기본 20 · 20: 40개면 20개, 60개면 40개를 숨겨 보이는 답변이 20~39개 사이를 오간다. 답변마다 숨김이 바뀌지 않아 프롬프트 캐시도 덜 깨진다).
    * 요약이 덮은 것을 전부 숨기면 모델이 최근 몇 개와 요약에만 기대게 되고, 요약이 흔들리면(다시 색인했을 때처럼) 이야기를 통째로 잃고 시작 설정으로 돌아간다.
    * 요약이 아직 다루지 않은 것과 끝의 preserveRecent 개는 숨기지 않는다
    */
@@ -738,7 +738,7 @@ export const part3: Part3 & ThisType<MemoryApi> = {
     const safe = this.summarizedMsgIndices(mem, msgs); if (!safe.size) return -1;
     let last = -1; for (const i of safe) if (i > last) last = i;
     const replies: number[] = []; msgs.forEach((m, i) => { if (m && m.role === 'assistant' && !this.isSideMessage(m) && (!m.hidden || m.memHidden)) replies.push(i); });
-    const keep = Math.max(1, Math.round(Number(cfg.keepTurns) || 40)), unit = Math.max(1, Math.round(Number(cfg.hideUnit) || 20));
+    const keep = Math.max(1, Math.round(Number(cfg.keepTurns) || 20)), unit = Math.max(1, Math.round(Number(cfg.hideUnit) || 20));
     const hideTurns = replies.length > keep ? Math.floor((replies.length - keep) / unit) * unit : 0; if (!hideTurns) return -1;
     const keepFrom = msgs.length - Math.max(1, +cfg.preserveRecent || 6);
     return Math.min(replies[hideTurns - 1], last, keepFrom - 1);

@@ -219,6 +219,8 @@ export const part1: Part1 & ThisType<MemoryApi> = {
     if ((s.settingsRev || 1) < 5) { if (s.rawRecall === 'auto') s.rawRecall = 'off'; if (s.sceneCards === 1) s.sceneCards = 0; if (s.mindLines === 2) s.mindLines = 0; s.settingsRev = 5; }
     // rev 6: 주입 예산 기본값 8000 → 20000 (옛 기본값 그대로인 것만 · 직접 바꾼 값은 둔다)
     if ((s.settingsRev || 1) < 6) { if (s.tokenBudget === 8000) s.tokenBudget = MEMORY_DEFAULTS.tokenBudget; s.settingsRev = 6; }
+    // rev 7: 자동 숨김 때 늘 보이게 둘 답변 40 → 20 (40개면 20개 숨기고 20개 보인다 · 옛 기본값 그대로인 것만)
+    if ((s.settingsRev || 1) < 7) { if (s.keepTurns === 40 && (s.hideUnit ?? 20) === 20) s.keepTurns = 20; s.settingsRev = 7; }
     return true;
   },
   /** 기본 프롬프트 글 (key: archivist · supervisor · chunk · arc) */
