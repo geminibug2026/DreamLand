@@ -324,8 +324,8 @@ export const part3: Part3 & ThisType<MemoryApi> = {
         ...mem.memories.filter(x => x.misbelief && !x.retired && !x.disabled && !x.pinned && x.turn != null && x.turn < from)
           .sort((a, b) => ((a.checkedTurn ?? -1) - (b.checkedTurn ?? -1)) || ((a.turn || 0) - (b.turn || 0))).slice(0, 3),
         ...mem.memories.filter(x => STANDING_KINDS.has(x.kind) && !x.misbelief && !x.retired && !x.disabled && !x.manual && !x.pinned && (x.shown || 0) >= 3 && x.turn != null && x.turn < from)
-          .sort((a, b) => (b.shown || 0) - (a.shown || 0)).slice(0, 6),
-      ], x => (x.misbelief ? `mistaken belief of ${x.owner || 'someone'} — ${x.summary}${x.truth ? ` (in truth: ${x.truth})` : ''}` : `memory (${x.kind}) — ${x.summary}`), x => { x.retired = { turn: to, now: '' }; }, x => { if (x.misbelief) x.checkedTurn = to; }),
+          .sort((a, b) => ((a.checkedTurn ?? -1) - (b.checkedTurn ?? -1)) || ((b.shown || 0) - (a.shown || 0))).slice(0, 6),   // 오래 살펴보지 않은 것부터 — 많이 실린 여섯이 매번 자리를 독점하지 않게
+      ], x => (x.misbelief ? `mistaken belief of ${x.owner || 'someone'} — ${x.summary}${x.truth ? ` (in truth: ${x.truth})` : ''}` : `memory (${x.kind}) — ${x.summary}`), x => { x.retired = { turn: to, now: '' }; }, x => { x.checkedTurn = to; }),
       // 인물 카드의 특성: 특성은 카드를 채울 때 한 번만 받으니, 이야기가 뒤집은 것("이성애자 · 결벽적")이 영영 남는다 — 오래 살펴보지 않은 카드, 특성이 많이 쌓인 카드부터.
       // 뒤집힌 특성은 카드에서 내려 「지나간 특성」에 둔다 — 장부에 안 실리고, 세계 탭에서 눌러 되살릴 수 있다
       // 직접 고친 카드도 본다 — 한 번 손댄 카드는 내내 점검에서 빠져 뒤집힌 특성이 남았다 (건드리지 말아야 할 카드는 잠그면 된다). 꼬리표는 p — t 는 턴 기록의 꼬리표([t12])와 겹친다
@@ -1189,7 +1189,7 @@ export const part3: Part3 & ThisType<MemoryApi> = {
     const earlyRaw = /(?:처음|초반|첫날|첫\s*만남|맨\s*처음|원래|예전|옛날|이전에|전에는|한때|at first|first time|originally|in the beginning|used to|back then|formerly|最初|当初|以前|昔|第一次|从前|原来)/i.test(ql);
     // 끝이 어떻게 됐는지를 묻는 말("결국 어떻게 됐더라 · 그래서 어떻게 됐어") — 그 일의 나중 쪽 기록이 답이다. "예전에 보냈던"의 '예전'에 끌려 처음 쪽을 앞세우면 안 된다
     const outcomeAsk = /결국|어떻게\s*(?:됐|되었|된)|그래서\s*어떻게|끝내\s|in the end|what became of|how did (?:it|that) (?:end|turn out)|結局|どうなった|后来|最后怎么/i.test(ql);
-    const latestRaw = /(?:가장\s*최근|제일\s*최근|지금|현재|요즘|방금|최근에|아직도|여전히|이제는|이젠|이제\s*와서|still\b|anymore|any longer|most recent|latest|right now|currently|nowadays|最近|现在|今)/i.test(ql);
+    const latestRaw = /(?:가장\s*최근|제일\s*최근|지금|현재|요즘|방금|최근에|아직도|여전히|이제는|이젠|이제\s*와서|(?:^|[^가-힣])이제(?=\s|$)|still\b|anymore|any longer|most recent|latest|right now|currently|nowadays|最近|现在|今)/i.test(ql);
     // 예전과 지금을 함께 말하면("이제 단 커피도 마셔? 예전엔 아메리카노만 마시더니") 견주는 말이다 — 어느 쪽도 앞세우지 않는다 (물린 옛 사실보다 지금 사실이 앞선다)
     const earlyQ = earlyRaw && !latestRaw && !outcomeAsk, latestQ = latestRaw || outcomeAsk;   // 견주는 말은 지금 쪽을 묻는 것이다 — 옛 사실은 그 뒤에 온다
     const continuing = inp.continuing === true;
@@ -1380,7 +1380,7 @@ export const part3: Part3 & ThisType<MemoryApi> = {
       const rec = pastQ || earlyQ ? 0.55 : rare ? Math.max(0.55, powerDecay * fossil) : Math.min(1, powerDecay * fossil + echoLift);
       // 때를 묻는 말: "처음 · 초반"은 앞 턴을, "지금 · 최근"은 최신 턴을 앞세운다
       const posRatio = Math.max(0, Math.min(1, ((m.turn ?? -1) + 1) / Math.max(1, T)));
-      const temporalBias = earlyQ ? (1 - posRatio) * 0.11 : latestQ ? posRatio * 0.11 : 0;
+      const temporalBias = earlyQ ? (1 - posRatio) * 0.11 : (earlyRaw && latestRaw) ? posRatio * 0.18 : latestQ ? posRatio * 0.11 : 0;   // 예전과 지금을 견주는 말은 지금 쪽을 더 세게 앞세운다
       const cool = coolHistory.length && !rare ? recallCooldown(coolHistory, m.id, { before: coolBefore, direct: direct || pastQ, echoed: (m.echoes || 0) > 0 && !((m.coldRun || 0) > 0) }) : 1;
       // 그때의 일(회상 · 꿈 · 들은 말)은 지금 형편을 물을 때 덜 앞세운다. 꿈은 따로 꺼내지 않으면 조금 뒤로. 자세한 사실을 물으면 원문 인용이 있는 기억을 조금 앞세운다
       const era = m.when ? (intent === 'current' ? 0.85 : m.when === 'dream' && intent !== 'history' && !direct ? 0.92 : 1) : 1, quoteBonus = intent === 'detail' && m.quote ? 0.03 : 0;

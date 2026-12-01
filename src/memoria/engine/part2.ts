@@ -632,7 +632,9 @@ export const part2: Part2 & ThisType<MemoryApi> = {
     if (ext.beats?.length) {
       turn.beats = ext.beats.map(b => { const s = whoSaid(b.quote, b.by, b.to), w = [...new Set(b.with.map(n => this.canonName(mem, n)).filter(Boolean))]; return { text: b.text, ...(b.major ? { major: true } : {}), ...(w.length ? { with: w } : {}), ...(b.quote ? { q: b.quote } : {}), ...(s.by ? { by: s.by } : {}), ...(s.to ? { to: s.to } : {}) } as Beat; });
     }
-    const rows: ExtMemory[] = [{ kind: 'event', summary: episodeSummary, excerpt: rawEpisode === episodeSummary ? null : rawEpisode, importance: Math.max(0.25, ext.importance - 0.1), entities: hostCard ? [] : [charLabel], tags: ['episode_raw'], visibility: 'public', owner: null }, ...ext.memories];
+    // 사서가 이 턴의 줄거리를 공개 기억으로 이미 적었으면(글이 꽤 겹치면) 턴 기록으로 만든 기억을 따로 쌓지 않는다 — 같은 일이 두 겹으로 저장됐다 (턴 기록 자체는 그대로 남는다)
+    const coveredByMine = ext.memories.some(x => (x.visibility || 'public') === 'public' && overlap(episodeSummary, x.summary || '') >= 0.4);
+    const rows: ExtMemory[] = [...(coveredByMine ? [] : [{ kind: 'event', summary: episodeSummary, excerpt: rawEpisode === episodeSummary ? null : rawEpisode, importance: Math.max(0.25, ext.importance - 0.1), entities: hostCard ? [] : [charLabel], tags: ['episode_raw'], visibility: 'public', owner: null } as ExtMemory]), ...ext.memories];
     // 요약 언어가 채팅 언어와 다를 때만: 같은 답에서 나온 기억끼리 그 답의 문장을 나눠 갖고 채팅 말 단서를 고른다 (한 턴의 기억들이 같은 단서를 받지 않게)
     const cueCtx = this.cueCtx(chat, mem, msgs);
     for (const [m, cues] of assignTurnCues(ext.memories, { user: userText, reply: assistantText }, cueCtx)) if (cues.length) m.cues = cues;
@@ -882,7 +884,18 @@ export const part2: Part2 & ThisType<MemoryApi> = {
   },
   /** 물건: 이름 기준 병합 — 의미는 새 정보만 채우고 가진 이 · 상태는 최신값으로 */
   upsertItem(mem, it, turn, msgId = '') {
-    const old = mem.items.find(x => low(x.name) === low(it.name));
+    // 소유자 붙임말("윤시온의 · 시온의")만 다르게 적힌 같은 물건은 한 줄로 합친다. 꾸밈말이 다른 것은 합치지 않는다 —
+    // 끝 낱말이 같다고 합치면 "첫 번째 편지 / 두 번째 편지", "토끼 꼬리 플러그 / 여우 꼬리 플러그"가 하나가 된다. 한쪽에 주인이 없을 때("도겸의 반지 / 반지")도 합치지 않는다
+    const owners = (mem.cast || []).flatMap(c => [c.name, ...(c.aka || [])]).map(n => low(n).trim()).filter(n => n.length >= 2).sort((a, b) => b.length - a.length);
+    const parse = (raw: string) => {
+      let s = low(raw).trim().replace(/\s+/g, ' '), owner = '';
+      for (const nm of owners) { const pref = [`${nm}의 `, `${nm} `, `${nm}'s `].find(x => s.startsWith(x)); if (pref) { owner = ekey(this.canonName(mem, nm)); s = s.slice(pref.length).trim(); break; } }
+      if (!owner) { const pm = s.match(/^([가-힣]{2,4})의\s+(.+)$/); if (pm) { owner = pm[1]; s = pm[2].trim(); } }
+      return { owner, core: s };
+    };
+    const sameOwner = (a: string, b: string) => !!a && !!b && (a === b || (a.length >= 2 && b.length >= 2 && (a.endsWith(b) || b.endsWith(a))));
+    const inc = parse(it.name);
+    const old = mem.items.find(x => low(x.name) === low(it.name)) || mem.items.find(x => { const cur = parse(x.name); return !!inc.core && inc.core === cur.core && sameOwner(inc.owner, cur.owner); });
     if (!old) { mem.items.push({ id: uid(), ...it, turn, first: turn, updated: turn, msgId, disabled: false, manual: false }); return; }
     if (it.meaning && !old.meaning) old.meaning = it.meaning; if (it.holder) old.holder = it.holder; if (it.status) old.status = it.status; old.updated = turn;
     delete old.dormant;   // 다시 등장한 물건은 깨운다
