@@ -7085,6 +7085,8 @@
   "memoria.engine.log.castSwallowed": "Removed values that slid in from another box while editing, on {n} person card(s)",
   "memoria.engine.log.forgotUnpinned": "Unpinned {n} memor(ies) that \"Find what was forgotten\" had pinned, and added the question's words as recall cues instead",
   "memoria.world.canon.past": "no longer holds",
+  "memoria.world.status.off": "not in ledger",
+  "memoria.world.status.offTitle": "From an earlier scene, so it is not put in the ledger (the scene changed or the day turned). It returns when the story records it again",
   "memoria.engine.log.ledgerRefrozen": "Re-pinned the ledger ({reason}) — the cache will be rebuilt this turn",
   "memoria.engine.log.recallTimeout": "{count} recalled · {sec}s — embedding took over {wait}s, so built-in search was used",
   "memoria.engine.log.recall": "{count} recalled · ledger {tokens} tokens · {sec}s",

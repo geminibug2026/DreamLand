@@ -16,6 +16,7 @@ export type MemoryViews = MemoryUi & {
   upsertBond(mem: Mem, b: { from: string; to: string; stage: string; basis?: string; calls?: string; unsaid?: string }, turn: number, o?: { manual?: boolean }): Bond | null;
   dossierChars(mem: Mem): number;
   latestStatus?(msgs: Msg[]): { when?: string; place?: string } | null;
+  pastStatus(mem: Mem): (s: Mem['status'][number]) => boolean;
   statusHistory?(msgs: Msg[]): { msgId?: string; mesId?: number; when?: string; place?: string; weather?: string }[];
   summarize(chat: ChatM, mem: Mem, o?: { flush?: boolean; flushGaps?: boolean; msgs?: Msg[] }): Promise<number>;
   summarizedTurnMask?(mem: Mem): boolean[];

@@ -7018,6 +7018,8 @@
   "memoria.engine.log.castSwallowed": "인물 카드 {n}장에서 편집할 때 다른 칸의 글이 잘못 들어간 값을 걷어 냈어요",
   "memoria.engine.log.forgotUnpinned": "「잊은 것 찾기」가 고정해 둔 기억 {n}개의 고정을 풀고, 물음의 낱말을 단서로 달았어요",
   "memoria.world.canon.past": "지나감",
+  "memoria.world.status.off": "장부에 안 실림",
+  "memoria.world.status.offTitle": "지난 장면의 것이라 장부에 싣지 않습니다 (장면이 바뀌었거나 날이 넘어갔습니다). 이야기에서 다시 적히면 실립니다",
   "memoria.engine.log.ledgerRefrozen": "고정 장부를 새로 떴어요 ({reason}) — 이번 턴은 캐시가 새로 잡혀요",
   "memoria.engine.log.recallTimeout": "회상 {count}개 · {sec}초 — 임베딩 응답이 {wait}초를 넘겨 내장 검색으로 진행했어요",
   "memoria.engine.log.recall": "회상 {count}개 · 장부 {tokens}토큰 · {sec}초",

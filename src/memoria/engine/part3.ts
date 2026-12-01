@@ -221,6 +221,8 @@ export interface Part3 {
   dossierPick(mem: Mem, query: string, aux?: string[] | null, max?: number): DossierExcerpt[];
   pickDossierExcerpts(mem: Mem, query: string, aux?: string[] | null, opt?: { max?: number }): DossierExcerpt[];
   scene(mem: Mem): SceneSnapshot;
+  /** 지난 상태를 가리는 잣대 (요약 때 물린 것 · 장면이 바뀌기 전의 휘발성 칸 · 날이 바뀐 옷) — 세계 탭 목록과 스토리 바이블이 쓴다 */
+  pastStatus(mem: Mem): (s: StatusRow) => boolean;
   latestStatus(msgs: Msg[] | null | undefined, before?: number): LatestStatus | null;
   markOutdatedRecall(memories: MemItem[], mem: Mem): Map<string, string>;
   formatMemoryLine(m: MemItem, withExcerpt?: boolean, x?: MemoryLineOpts): string;
@@ -1749,6 +1751,20 @@ export const part3: Part3 & ThisType<MemoryApi> = {
     }
     const mood = moodRow && (moodRow.turn || 0) >= moved ? moodRow.value : '';
     return { location, date, time, present, mood, any: !!(location || date || time || present) };
+  },
+  pastStatus(mem) {
+    const VOL = new Set(['mood', 'outfit', 'holding', 'activity', 'expression', 'condition']);
+    const ages = this.storyAges(mem), total = mem.turns.reduce((a, t) => a + (t.days || 0), 0), dayOf = (t: number) => { const age = ages.get(t); return age == null ? null : Math.floor(total - age + 1e-6); }, today = Math.floor(total + 1e-6);
+    let moved = 0;
+    for (const s of mem.status) if (low(s.entity) === 'scene' && ['location', 'place', 'date', 'time_of_day', 'time'].includes(low(s.slot))) moved = Math.max(moved, s.vt ?? (s.prev != null && s.prevTurn != null ? s.prevTurn + 1 : s.createdTurn ?? s.turn ?? 0));
+    return (s) => {
+      if (s.claim === 'belief') return false;
+      if (s.expired != null) return true;
+      const slot = low(s.slot), at = s.turn || 0, earlier = (dayOf(at) ?? today) < today;
+      if (low(s.entity) === 'scene') return slot === 'mood' && at < moved;
+      if (!VOL.has(slot)) return false;
+      return slot === 'outfit' ? earlier : (at < moved || earlier);
+    };
   },
   /** 대화에서 가장 최근 상태창 (숨긴 메시지도 본다, 막간은 뺀다). before: 이 번호 앞까지만. 반환 { msgId, mesId(메시지 번호), when, place, weather, … } 또는 null */
   latestStatus(msgs, before = msgs?.length || 0) {

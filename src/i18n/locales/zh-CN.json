@@ -7018,6 +7018,8 @@
   "memoria.engine.log.castSwallowed": "清除了 {n} 张人物卡上编辑时从其他栏误入的内容",
   "memoria.engine.log.forgotUnpinned": "解除了「查找遗忘」固定的 {n} 条记忆，改为把问题里的词加为线索",
   "memoria.world.canon.past": "已过去",
+  "memoria.world.status.off": "未载入",
+  "memoria.world.status.offTitle": "属于之前的场景，因此不载入账簿（场景已变或已过一天）。故事再次记录时会重新载入",
   "memoria.engine.log.ledgerRefrozen": "已重新生成固定账本（{reason}）— 本轮缓存将重建",
   "memoria.engine.log.recallTimeout": "回想 {count} 条 · {sec} 秒 — 嵌入响应超过 {wait} 秒，已改用内置搜索",
   "memoria.engine.log.recall": "回想 {count} 条 · 账本 {tokens} 词元 · {sec} 秒",

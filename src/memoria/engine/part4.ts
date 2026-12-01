@@ -57,6 +57,7 @@ export interface PacketVoice { name: string; lines: string[] }
 export type PacketSummary = Summary & { level: string; recalled?: boolean };
 /** 장부의 재료 (buildPacketSections 의 반환) */
 export interface PacketSections {
+  /** 상태 줄 id → 그 줄이 적힌 뒤로 온 AI 답 수 */ stateAge?: Map<string, number>;
   bonds: Bond[]; voices: PacketVoice[]; banned: string[]; styleGuard: boolean; recallQuotes: boolean; banTell: boolean;
   publicRecall: MemItem[]; protectedRecall: MemItem[]; hiddenProtected: number; locks: PacketLock[]; rules: CanonRow[]; scene: PacketScene; states: StatusRow[];
   characters: PacketCast[]; milestones: Milestone[]; items: Item[]; summaries: PacketSummary[]; supervisorPlan: Plan | null; narratorMode: boolean; turnNow: number;
@@ -179,6 +180,9 @@ export const part4: Part4 & ThisType<MemoryApi> = {
     for (const m of recallCandidates) { if (!m.pinned && (!m.manual || m.span) && (T - 1 - (m.turn ?? 0) <= 1 || shown.has(m.turn ?? -1))) continue; (m.visibility === 'public' ? publicRecall : protectedRecall).push(m); }
     // 장부의 장면 · 상태는 몇 답변 늦게 기록된다(묶어 기록 · 기록 지연). 얼마나 늦었는지 알려 "지금"으로 읽지 않게 한다
     const lag = this.recordLag(mem, opt.msgs);
+    // 상태마다 "몇 답 전에 적힌 것인가" — 기록은 몇 답씩 묶여 늦게 적히고 칸마다 적힌 때가 다르다. 한 줄에 나란히 실리면 모두 지금 것으로 읽힌다.
+    // 턴 번호 차이가 아니라(턴 하나가 답 여럿을 묶기도 한다) 그 줄이 적힌 메시지 뒤로 실제 AI 답이 몇 개인지를 센다. 메시지를 못 찾으면 턴 차이에 밀린 기록 수를 더한다
+    const stateAge = new Map<string, number>();
     const notes = this.markOutdatedRecall([...publicRecall, ...protectedRecall], mem);
     // 서약 고르기: 비밀 · 경계 · 제약은 늘 싣고, 떡밥은 지금 장면과 닿아 있거나 최근 것만 (잠든 것은 뺀다) —
     // 무관한 옛 떡밥이 매 턴 자리를 차지하면 모델이 억지로 꺼내 든다 (서고에는 그대로 남는다)
@@ -268,6 +272,17 @@ export const part4: Part4 & ThisType<MemoryApi> = {
         return age <= 40 || s.manual === true || stateInScene(s);   // 오래 그대로인 상태는 그 인물이 장면에 있을 때만 — 자리에 없는 사람의 옛 상태는 다시 등장할 때 돌아온다 (직접 적은 줄은 그대로 싣는다)
       })
       .map(s => ({ s, scene: stateInScene(s) ? 1 : 0 })).sort((a, b) => (b.scene - a.scene) || ((b.s.turn || 0) - (a.s.turn || 0))).slice(0, 12).map(x => x.s);
+    {
+      const pos = new Map<string, number>(), all = opt.msgs || [];
+      all.forEach((m, i) => { if (m?.id) pos.set(m.id, i); });
+      for (const st of states) {
+        if (low(st.entity) === 'scene') continue;
+        const id = st.reMsgId || st.msgId || mem.turns[st.turn]?.msgId, at = id ? pos.get(id) : undefined;
+        if (at == null) { stateAge.set(st.id, Math.max(0, T - 1 - (st.turn || 0) + lag)); continue; }
+        let n = 0; for (let i = at + 1; i < all.length; i++) { const m = all[i]; if (m && m.role === 'assistant' && !this.isSideMessage(m) && msgText(m).trim()) n++; }
+        stateAge.set(st.id, n);
+      }
+    }
     const characters = mem.cast.filter(c => !c.disabled && !(hostLabel && ekey(c.name) === ekey(hostLabel))).map(c => ({ c, scene: inScene(c) ? 1 : 0 })).sort((a, b) => (b.scene - a.scene) || ((b.c.updated || 0) - (a.c.updated || 0))).slice(0, 10).map(x => ({ ...x.c, sceneNow: x.scene === 1, wearStale: wearIsStale(x.c) }));
     // 장면 인물의 지금 모습: 장면에 있는 사람의 상태는 사람마다 한 줄로 묶는다 (믿음은 그 사람의 생각이라 상태 보드에 남긴다)
     const nowIds = new Set(cfg.presentNow !== false ? states.filter(s => low(s.entity) !== 'scene' && s.claim !== 'belief' && stateInScene(s)).map(s => s.id) : []);
@@ -443,7 +458,7 @@ export const part4: Part4 & ThisType<MemoryApi> = {
     const between = standRows(this, mem, new Set([...sceneNames, meKey].filter(Boolean)), Math.max(0, Math.min(6, Math.round(Number(cfg.feelingLines) || 0))));
     for (const f of between) { const b = (mem.bonds || []).find(x => !x.disabled && ekey(x.from) === ekey(f.from) && ekey(x.to) === ekey(f.to)), sp = speechBetween(b?.said); if (sp) f.speech = sp.current; }   // 그 사이의 지금 말씨 (고정 장부에서는 관계선이 얼어 있어 여기에 함께 싣는다)
     const parts: PacketSections = { between, absent, cards, minds, misbeliefs, plans, milestoneRoots: new Set(rootMiles.map(e => e.id)), trackerLine, returning, driftNotes: driftNoteLines(mem, opt.msgs, cfg.driftNote !== false), voice: String(cfg.recallVoice || 'natural'), pace: String(cfg.storyPace || 'normal'), bonds, voices, banned, styleGuard: cfg.styleGuard !== false, recallQuotes: cfg.recallQuotes !== false, banTell: cfg.banTell === true,
-      lag, publicRecall: publicRecallDeduped, protectedRecall, hiddenProtected: r.hidden, locks, rules, scene, states, characters, milestones, items, summaries, supervisorPlan, narratorMode, turnNow: T, storyAges, storyTotalDays, storyDay, storyNow,
+      stateAge, lag, publicRecall: publicRecallDeduped, protectedRecall, hiddenProtected: r.hidden, locks, rules, scene, states, characters, milestones, items, summaries, supervisorPlan, narratorMode, turnNow: T, storyAges, storyTotalDays, storyDay, storyNow,
       sources: this.dossierPick(mem, query, recallContext), recallCandidates, trace: r.trace, recallIntent: r.intent || '', recallShort: !!r.shortQ, recallCentered: !!r.centered, notes, recent, unaware, deadlines, nowIds, address, transcript,
       broken: mem.pledges.filter(l => l.status === 'resolved' && l.outcome === 'broken' && !l.disabled && T - 1 - (l.resolvedTurn ?? -999) <= 120).sort((a, b) => (b.resolvedTurn ?? 0) - (a.resolvedTurn ?? 0)).slice(0, 3) };
     // 장부에 싣는 것 — 끈 갈래는 기록은 그대로 쌓이고 답변에 실리지만 않는다
@@ -617,13 +632,26 @@ export const part4: Part4 & ThisType<MemoryApi> = {
       }
     }
     const states = takeFirst(P.states, stateLimit);   // 장면에 닿는 것 · 최근 것이 앞에 온다 — 예산이 모자라면 뒤쪽(덜 급한 것)부터 뺀다
+    // 칸이 언제 것인지 — 휘발성 칸(하던 일 · 들고 있는 것 · 기분 · 몸 상태)은 세 답 넘게 뒤처졌으면 "N개 답 전 기준"을 붙여 덜 믿게 하고,
+    // 다친 곳은 날이 넘어갔을 때 "어제부터 / N일 전부터"만 적는다 (며칠 가는 것이 정상이라 의심하라는 뜻이 아니다). 옷은 날이 바뀌면 장부에서 빠지니 붙이지 않는다
+    const ageNote = (s: StatusRow) => {
+      if (s.claim === 'belief') return '';
+      const slot = canonSlot(s.slot);
+      if (VOLATILE.has(slot) && slot !== 'outfit') { const n = P.stateAge?.get(s.id) ?? 0; return n >= 3 ? `(as of ${n} replies ago)` : ''; }
+      if (slot === 'injury') {
+        const since = s.vt ?? s.createdTurn ?? s.turn, age = P.storyAges?.get(since as number);
+        if (age != null) { const gone = Math.floor((P.storyTotalDays || 0) + 1e-6) - Math.floor((P.storyTotalDays || 0) - age + 1e-6); if (gone >= 1) return gone === 1 ? '(since yesterday)' : `(since ${gone} days ago in-story)`; }
+      }
+      return '';
+    };
     const changeNote = (s: StatusRow) => {
       // "(was: 앞의 값)"은 방금 바뀌었다는 표시다 — 앞의 값이 다른 날 · 한참 전의 것이면 지난 장면의 모습을 도로 싣는 꼴이 된다 (이틀 전 "식탁 모서리에 밀어붙여짐"이 지금 방에 누운 사람 옆에 실리던 것)
       const dayOfTurn = (t: number) => { const age = P.storyAges?.get(t); return age == null ? null : Math.floor((P.storyTotalDays || 0) - age + 1e-6); };
       const prevNear = s.prevTurn == null || ((s.turn || 0) - s.prevTurn <= 6 && (dayOfTurn(s.prevTurn) == null || dayOfTurn(s.prevTurn) === dayOfTurn(s.turn)));
       const freshChange = s.prev != null && P.turnNow - 1 - (s.turn || 0) <= 6 && prevNear, staleDays = P.storyAges?.get(s.turn) ?? 0;
       // 글이 "다 나았다"고 바꿔 주지 않았을 뿐 시간은 흐른다 — 며칠째 그대로인지 보여 주면 모델이 스스로 짚고 넘어갈 수 있다
-      return freshChange ? `(was: ${s.prev})` : staleDays >= 3 ? `(unchanged for ~${ago(staleDays)} in-story — consider whether this should still hold)` : '';
+      const own = ageNote(s);
+      return [freshChange ? `(was: ${s.prev})` : '', own || (freshChange || canonSlot(s.slot) === 'injury' ? '' : staleDays >= 3 ? `(unchanged for ~${ago(staleDays)} in-story — consider whether this should still hold)` : '')].filter(Boolean).join(' ');
     };
     // 장면 인물의 지금 모습 — 장면에 있는 사람은 위치 · 하는 일 · 옷차림 · 다친 곳 · 가진 것 · 기분을 한 줄로. 같은 사람의 칸이 흩어지면 모델이 한 사람의 모습으로 읽지 못한다
     const people = P.nowIds?.size ? states.filter(s => P.nowIds!.has(s.id)) : [], board = states.filter(s => !people.includes(s));
