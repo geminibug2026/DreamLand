@@ -11,7 +11,7 @@ export type Msg = LibMsg & { memCheck?: MemCheck; /** 글(해시)마다 맡아 �
 /** 대화방 (공용 꼴) */
 export type ChatM = Chat;
 
-export interface Turn { msgId: string; /** 끊긴 답변을 담은 기록 (연결이 끊기거나 멈춘 답변 — 끝 문장은 사실로 적지 않았다) */ cut?: boolean; /** 사서가 적은 이야기의 며칠째 (첫날 = 1) */ day?: number; /** 사서가 적은 "지금이 언제인지" 한 줄 */ now?: string; /** 이 기록에 든 다른 메시지(내 말 · 묶음의 앞 답장)의 [id, 해시] — 그 가운데 하나라도 고쳐지거나 지워지면 다시 기록한다 (없으면 옛 기록: 마지막 답장만 본다) */ parts?: [string, string][]; /** 이 턴이 끝난 날의 작중 날짜 (YYYY-MM-DD — 상태창에서 읽었거나 직접 고친 것) */ date?: string; /** 기록할 때 장면에 있던 사람들 (정식 이름) */ present?: string[]; /** 장면 카드 — 이 턴에서 있었던 일을 순서대로, 원문 대사와 함께 (옛 묶음을 떠올릴 때 펼친다) */ beats?: Beat[]; /** 이 기록이 덮는 답변 수 (묶음 기록 · 없으면 1) */ span?: number; weight?: number; when?: string; where?: string; hash?: string; digest?: string; days?: number; failed?: boolean; error?: string; at?: number; /** 숨긴 메시지를 일부러 기록했다 (색인의 「숨겨진 메시지도 포함」) — 숨김을 이유로 걷어 내지 않는다 */ hid?: boolean; /** 중요 장면으로 표시한 답변의 기록 */ star?: boolean; [k: string]: unknown }
+export interface Turn { msgId: string; /** 끊긴 답변을 담은 기록 (연결이 끊기거나 멈춘 답변 — 끝 문장은 사실로 적지 않았다) */ cut?: boolean; /** 사서가 적은 이야기의 며칠째 (첫날 = 1) */ day?: number; /** 사서가 적은 "지금이 언제인지" 한 줄 */ now?: string; /** 이 기록에 든 다른 메시지(내 말 · 묶음의 앞 답장)의 [id, 해시] — 그 가운데 하나라도 고쳐지거나 지워지면 다시 기록한다 (없으면 옛 기록: 마지막 답장만 본다) */ parts?: [string, string][]; /** 이 턴이 끝난 날의 작중 날짜 (YYYY-MM-DD — 상태창에서 읽었거나 직접 고친 것) */ date?: string; /** 기록할 때 장면에 있던 사람들 (정식 이름) */ present?: string[]; /** 장면 카드 — 이 턴에서 있었던 일을 순서대로, 원문 대사와 함께 (옛 묶음을 떠올릴 때 펼친다) */ beats?: Beat[]; /** 이 턴이 보여 준 장소의 생김새 (장소 이름 · 짧은 구절들) */ place?: { name: string; look: string[] }; /** 이 기록이 덮는 답변 수 (묶음 기록 · 없으면 1) */ span?: number; weight?: number; when?: string; where?: string; hash?: string; digest?: string; days?: number; failed?: boolean; error?: string; at?: number; /** 숨긴 메시지를 일부러 기록했다 (색인의 「숨겨진 메시지도 포함」) — 숨김을 이유로 걷어 내지 않는다 */ hid?: boolean; /** 중요 장면으로 표시한 답변의 기록 */ star?: boolean; [k: string]: unknown }
 export interface MemItem {
   id: string; kind: string; summary: string; quote?: string; importance: number; entities?: string[]; tags?: string[]; hints?: string[];
   visibility?: string; owner?: string; trigger?: string; pinned?: boolean; disabled?: boolean; manual?: boolean;
@@ -203,7 +203,7 @@ export interface Cfg {
   fossil: { settling: number; fossilized: number; deep: number }; language: string;
   cast: boolean; lockEdited: boolean; items: boolean; milestones: boolean; storyClock: boolean; refProfile: boolean; refLore: boolean;
   /** 회상 · 꿈 · 전해 들은 이야기를 표시해 지금 상태를 바꾸지 않게 · 중요한 기록의 근거 글귀를 원문과 맞춰 보기 */
-  timeRoles?: boolean; evidence?: boolean;
+  timeRoles?: boolean; evidence?: boolean; /** 장소의 생김새를 기록해 그 장소에 있을 때만 장부에 한 줄 싣는다 */ placeNotes?: boolean;
   /** 회상 다듬기 — 짧은 입력에 직전 장면 섞기 · 질문 종류별 비중 · 흔한 결 거르기 */ recallTune?: boolean; /** 임베딩 평균을 빼고 견주기 (recallTune 이 켜져 있을 때) */ embedCenter?: boolean;
   trim: boolean; keepRecent: number; /** 자동 숨김: 늘 원문으로 둘 최근 답변 수 · 그보다 옛것을 몇 개씩 묶어 숨기나 */ keepTurns: number; hideUnit: number; /** 묶음을 기다리지 않고 요약된 것은 바로 숨긴다 */ hideAtOnce: boolean; /** 옛 묶음 떠올리기 (기본 끔) */ chapterRecall: boolean; autoHide: boolean; preserveRecent: number;
   supervisor: boolean; associative: boolean; authorizePrivate: boolean; perspective: string; audit: boolean; reasoningHeadroom: number;

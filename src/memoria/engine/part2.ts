@@ -13,7 +13,7 @@ import { mainScript } from './base';
 import { attributeQuote, speechRegistersIn, type AddressPerson } from '../stage';
 import { parseStoryDate, syncDaysToDates } from '../calendar';
 import * as MP from '../prompts';
-import { KNOW_DIRECTIVE, LEARN_DIRECTIVE, BEATS_DIRECTIVE, FEELING_DIRECTIVE, WHEN_DIRECTIVE, EVIDENCE_DIRECTIVE, MISBELIEF_DIRECTIVE } from '../directives';
+import { PLACE_DIRECTIVE, KNOW_DIRECTIVE, LEARN_DIRECTIVE, BEATS_DIRECTIVE, FEELING_DIRECTIVE, WHEN_DIRECTIVE, EVIDENCE_DIRECTIVE, MISBELIEF_DIRECTIVE } from '../directives';
 import { chunkTurnsOf, repliesOf, startsWithFieldLabel, looksLikeAlias, looksLikeAge, mergeTraits, sameTrait, capTraits, wantsTraits, TRAITS_FIRST_MAX } from './base';
 import { snapUndo, diffUndo, trimUndo, mergeUndo, type Undo } from './undo';
 import { t as tr } from '../../i18n';
@@ -27,7 +27,7 @@ import { TIES_DIRECTIVE, formatGuard, formatHelp, CUT_NOTE, CUT_MARK, hostRecord
 export interface RawExtraction {
   digest?: unknown; turn_summary?: unknown; weight?: unknown; importance?: unknown; time_passed?: unknown; clock?: { day?: unknown; now?: unknown } | null; memories?: unknown; settled?: unknown;
   canon?: unknown; world_rules?: unknown; status?: unknown; entity_states?: unknown; pledges?: unknown; locks?: unknown; cast?: unknown; characters?: unknown;
-  bonds?: unknown; milestones?: unknown; items?: unknown; outdated?: unknown; moved?: unknown; learned?: unknown; beats?: unknown; misbeliefs?: unknown; misreadings?: unknown; cue_fill?: unknown; cueFill?: unknown; cuefill?: unknown;
+  bonds?: unknown; milestones?: unknown; items?: unknown; outdated?: unknown; moved?: unknown; learned?: unknown; beats?: unknown; place?: unknown; misbeliefs?: unknown; misreadings?: unknown; cue_fill?: unknown; cueFill?: unknown; cuefill?: unknown;
 }
 /** 정제한 사서의 답 (sanitizeExtraction) */
 export interface ExtMemory { /** 채팅 말 단서 (요약 언어 ≠ 채팅 언어) · 이 교환 안에서 매듭지어진 일 */ cues?: string[]; closed?: boolean; /** 사람에게 늘 따라붙는 조건 · 정하거나 바꾸는 상태의 갈래 · 이어 가는 옛 기억 꼬리표([m1]) */ lasting?: boolean; aspect?: string | null; follows?: string[]; kind: string; summary: string; excerpt: string | null; importance: number; entities: string[]; tags: string[]; hints?: string[]; visibility: string; owner: string | null; knowers?: string[]; /** 짐작만 하는 사람 */ guessers?: string[]; /** 온전히 기억하지 못하는 사람 */ dim?: MemDim[]; /** 인용한 말을 한 사람 · 들은 사람 (사서가 적은 것 — 규칙으로 다시 가린다) */ by?: string | null; to?: string | null;
@@ -76,6 +76,8 @@ export interface Extraction {
   learned?: { tag: string; who: string; guess: boolean; said: string }[];
   /** 장면 카드: 이번 교환에서 있었던 일을 순서대로 */
   beats?: ExtBeat[];
+  /** 장소의 생김새 */
+  place?: { name: string; look: string[] } | null;
   /** 인물의 오해 · 착각 (misbeliefTracking 이 켜져 있을 때만) */
   misbeliefs?: { who: string; about: string; believes: string; truth: string; said: string }[];
   /** 옛 기억에 붙일 단서 ([c1] 꼬리표별 — 단서 없이 적힌 기억을 기록 호출에 함께 보여 준 것) */
@@ -263,6 +265,13 @@ export const part2: Part2 & ThisType<MemoryApi> = {
     // 지나간 기억: "지금은 어떤지" 한 구절이 없는 항목은 받지 않는다 — 근거 없이 기억을 물리지 않는다
     out.outdated = arr(raw?.outdated).map(o => ({ tag: String(o?.tag || '').trim().toLowerCase(), now: cleanStr(o?.now, 160), said: cleanStr(o?.said, 120) })).filter(o => /^m\d{1,2}$/.test(o.tag) && o.now).slice(0, 6);
     out.learned = arr(raw?.learned).map(o => ({ tag: String(o?.tag || '').trim().toLowerCase(), who: cleanStr(o?.who, 60), guess: o?.guess === true, said: cleanStr(o?.said, 120) })).filter(o => /^k\d{1,2}$/.test(o.tag) && o.who).slice(0, 6);
+    {   // 장소의 생김새 — 이름과 짧은 구절 몇 개 (없으면 null)
+      const p = raw?.place as Record<string, unknown> | null | undefined, none = /^(null|none|n\/a|unknown|없음)$/i;
+      const name = p && typeof p === 'object' && !Array.isArray(p) ? cleanStr(p.name ?? p.place ?? p.where, 60) : '';
+      const src = p && typeof p === 'object' ? (p.look ?? p.features ?? p.details) : null;
+      const look = (Array.isArray(src) ? src : typeof src === 'string' ? [src] : []).map(x => clipStr(x, 60)).filter(x => x && !none.test(x)).slice(0, 4);
+      out.place = name && look.length && !none.test(name) ? { name, look } : null;
+    }
     out.beats = arr(raw?.beats).slice(0, 8).map(b => ({ text: clipStr(b?.text, 240), major: b?.major === true, with: arr(b?.with).map(e => cleanStr(e, 60)).filter(Boolean).slice(0, 8), quote: this.validExcerpt(b?.quote, userText, assistantText), by: na(cleanStr(b?.by, 60)) || null, to: na(cleanStr(b?.to, 60)) || null })).filter(b => b.text);
     out.misbeliefs = arr(raw?.misbeliefs ?? raw?.misreadings).map(mb => ({ who: cleanStr(mb?.who ?? mb?.owner ?? mb?.holder, 60), about: cleanStr(mb?.about ?? mb?.target ?? mb?.topic, 80), believes: clipStr(mb?.believes ?? mb?.belief ?? mb?.summary ?? mb?.assumption, 240), truth: na(clipStr(mb?.truth, 200)), said: cleanStr(mb?.said, 160) })).filter(mb => mb.who && mb.believes).slice(0, 2);   // 지시문의 머리말(MISREADINGS)을 열쇠로 쓴 답 · 다른 이름의 칸도 받는다. 「null」 사실은 비운다
     for (const r of (Array.isArray(raw?.canon) ? raw.canon : arr(raw?.world_rules)).slice(0, 8)) {
@@ -441,7 +450,7 @@ export const part2: Part2 & ThisType<MemoryApi> = {
     const cueFillLines = mem.memories.filter(m => wantsCues(m) && (m.cueAsk || 0) < 2).slice(0, ride).map((m, i) => { const tag = `c${i + 1}`; cueFillMap.set(tag, m); return `[${tag}] (${m.kind || 'event'}) ${m.summary}`; });
     const cueFillDirective = cueFillLines.length ? MP.CUE_FILL_DIRECTIVE : '';
     const timeRoles = cfg.timeRoles !== false, evidenceOn = cfg.evidence !== false;   // 회상 · 꿈 표시 · 중요 기록의 근거 글귀
-    const extraDirective = `${guard ? KNOW_DIRECTIVE : ''}${privLines.length ? LEARN_DIRECTIVE : ''}${(Number(cfg.sceneCards) || 0) > 0 ? BEATS_DIRECTIVE : ''}${FEELING_DIRECTIVE}${timeRoles ? WHEN_DIRECTIVE : ''}${evidenceOn ? EVIDENCE_DIRECTIVE : ''}${tieOn ? TIES_DIRECTIVE : ''}${cfg.misbeliefTracking === true ? MISBELIEF_DIRECTIVE : ''}`;
+    const extraDirective = `${guard ? KNOW_DIRECTIVE : ''}${privLines.length ? LEARN_DIRECTIVE : ''}${(Number(cfg.sceneCards) || 0) > 0 ? BEATS_DIRECTIVE : ''}${FEELING_DIRECTIVE}${timeRoles ? WHEN_DIRECTIVE : ''}${evidenceOn ? EVIDENCE_DIRECTIVE : ''}${tieOn ? TIES_DIRECTIVE : ''}${cfg.misbeliefTracking === true ? MISBELIEF_DIRECTIVE : ''}${cfg.placeNotes !== false ? PLACE_DIRECTIVE : ''}`;
     const shelfDirective = shelfLines.length ? '\n\nSHELF CHECK: the file below lists earlier memories with tags like [m1] that touch the same people or things. If this exchange shows ON-SCREEN that one no longer holds — the object was used up, lost, handed over or destroyed; the plan was carried out or dropped; the fact was overturned; the taste or the tie changed — include a top-level array "outdated" naming the tag, what is true instead in one clause, and "said": a short phrase copied character for character from the exchange that shows the change, e.g. "outdated":[{"tag":"m2","now":"Mina threw the key into the river","said":"the key sank out of sight"}]. A memory that is merely not mentioned, or still true, is NOT outdated. What happened stays happened: only a standing matter can go out of date. Most exchanges outdate nothing.' : '';
     // 인물 명단 — 누가 아직 카드가 없는지 사서가 추측하지 않게 한다. 명단에 없는 등장인물(주역 포함)은 이번 턴에 바로 카드를 연다.
     // 쓰지 않는 카드도 올린다 — 사용자가 치운 인물을 사서가 새 카드로 되살리지 못하게
@@ -629,6 +638,7 @@ export const part2: Part2 & ThisType<MemoryApi> = {
       const by = r.by || knownPerson(by0), to = r.to || knownPerson(to0);
       return { by, to: to && ekey(to) !== ekey(by) ? to : '' };
     };
+    if (ext.place) turn.place = ext.place; else delete turn.place;
     if (ext.beats?.length) {
       turn.beats = ext.beats.map(b => { const s = whoSaid(b.quote, b.by, b.to), w = [...new Set(b.with.map(n => this.canonName(mem, n)).filter(Boolean))]; return { text: b.text, ...(b.major ? { major: true } : {}), ...(w.length ? { with: w } : {}), ...(b.quote ? { q: b.quote } : {}), ...(s.by ? { by: s.by } : {}), ...(s.to ? { to: s.to } : {}) } as Beat; });
     }

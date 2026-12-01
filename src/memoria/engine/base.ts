@@ -63,7 +63,7 @@ export const MEMORY_DEFAULTS: Cfg = {
   enabled: false, auto: true, recordDelay: 0, tokenBudget: 20000, topK: 10, minScore: 0.12, minCosine: 0.08, mmrLambda: 0.74, maxPerKind: 3, maxPerTurn: 2, multiQueryRecent: 3,
   chunkTurns: 30, chunkTurnsTalk: 0, talkBatch: 10, rpBatch: 4, arcMergeAt: 6, consolidateEvery: 30, arcConsolidateEvery: 100, maxMemories: 400, responseTokens: 24000, summaryContextCount: 3, fossil: { settling: 12, fossilized: 40, deep: 120 }, language: 'auto',
   cast: true, lockEdited: true, items: false, milestones: false, storyClock: true, refProfile: true, refLore: false,
-  timeRoles: true, evidence: true, recallTune: true, embedCenter: true,   // 회상 · 꿈 · 들은 이야기는 지금 상태를 바꾸지 않는다 · 상태 변화 · 비밀 · 무거운 기억은 원문 근거 글귀가 맞아야 받는다
+  placeNotes: true, timeRoles: true, evidence: true, recallTune: true, embedCenter: true,   // 회상 · 꿈 · 들은 이야기는 지금 상태를 바꾸지 않는다 · 상태 변화 · 비밀 · 무거운 기억은 원문 근거 글귀가 맞아야 받는다
   trim: false, keepRecent: 20, autoHide: true, preserveRecent: 20, keepTurns: 30, hideUnit: 20, hideAtOnce: false, chapterRecall: false,   // 자동 숨김: 최근 메시지 30개(내 말 · 답 모두)는 늘 원문, 그 앞은 20개씩 묶어 숨긴다 · 옛 묶음 떠올리기는 기본 끔
     // 요약된 옛 메시지는 기본으로 AI 에게서 숨긴다 (요약이 대신한다 — 긴 대화의 프롬프트가 일정하게 유지된다)
   supervisor: false, associative: true, authorizePrivate: true, perspective: '', audit: true, reasoningHeadroom: 8000,
@@ -390,6 +390,26 @@ export const indexText: (m: Pick<MemItem, 'summary' | 'entities' | 'tags' | 'hin
   return `${m.summary} ${(m.entities || []).join(' ')} ${(m.tags || []).join(' ')} ${(m.hints || []).join(' ')}${cues}${differs ? ` ${m.quote}` : ''}`;
 };
 export const vecOf: (m: Pick<MemItem, 'id' | 'summary' | 'quote' | 'entities' | 'tags' | 'hints' | 'cues'>) => VecPair = m => { const it = indexText(m), c = cueText(m), k = m.id + ':' + hash(it + '|' + c); if (!vcache.has(k)) { if (vcache.size > 6000) vcache.clear(); vcache.set(k, { sum: vec(it), cue: c.length >= 4 ? vec(c) : null }); } return vcache.get(k)!; };
+/** 장소 이름을 견주는 꼴 — 띄어쓰기 · 문장부호 · 대소문자를 뺀다 */
+export const placeKey = (s: unknown) => String(s || '').normalize('NFKC').toLowerCase().replace(/[\s.,!?'"“”‘’·~\-_()[\]:;/]/g, '');
+/**
+ * 지금 장소의 생김새 — 턴 기록에 붙여 둔 구절을 장소 이름으로 모은다 (턴이 걷히면 함께 걷히고, 따로 맞춰 둘 장부가 없다).
+ * 이름이 같거나 한쪽이 다른 쪽을 품을 때만 같은 곳으로 본다. 여럿이 맞으면 이름이 꼭 같은 것, 그다음 긴 이름
+ */
+export function placeLookFor(mem: Pick<Mem, 'turns'>, where: unknown): { name: string; look: string[] } | null {
+  const key = placeKey(where); if (key.length < 2) return null;
+  const hit = new Map<string, { name: string; look: string[] }>();
+  for (const t of mem.turns || []) {
+    const p = t.place; if (t.failed || !p?.name || !Array.isArray(p.look) || !p.look.length) continue;
+    const k = placeKey(p.name); if (k.length < 2 || !(k === key || key.includes(k) || k.includes(key))) continue;
+    const row = hit.get(k) || { name: p.name, look: [] };
+    for (const l of p.look) { const lk = placeKey(l), at = row.look.findIndex(x => placeKey(x) === lk); if (at >= 0) row.look.splice(at, 1); row.look.push(l); }
+    hit.set(k, row);
+  }
+  if (!hit.size) return null;
+  const best = [...hit.entries()].sort((a, b) => (Number(b[0] === key) - Number(a[0] === key)) || b[0].length - a[0].length)[0][1];
+  return { name: best.name, look: best.look.slice(-6) };
+}
 export const cleanMultiline = (s: unknown, max = 2000) => { const t = String(s ?? '').replace(/\r/g, '').replace(/[ \t]+/g, ' ').replace(/\n{3,}/g, '\n\n').trim(); return cutWhole(t, roomFor(t, max)); };
 /** 같은 등급 · 같은 소유자의 기억인가 — 서고 정리와 연상 회상은 이 경계를 넘지 않는다 */
 export const normScope: (v: unknown) => string = v => String(v ?? '').normalize('NFKC').trim().toLowerCase();

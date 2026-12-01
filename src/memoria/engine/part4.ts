@@ -22,7 +22,7 @@ import type { StandRow } from '../ties';
 import { typesText } from '../tieprompts';
 import type { FreezeMark, StableEntry as StableLine, TranscriptHit } from '../craft';
 import { cardNamedIn, compactChronicle, keepRootsAndRecent, nameIn } from './lexicon';
-import { VOICE_HEARD_SPAN, BREATHY_LINE_RX } from './base';
+import { VOICE_HEARD_SPAN, BREATHY_LINE_RX, placeLookFor, clipStr } from './base';
 
 /** 장부를 지을 때의 옵션 (회상 옵션 + 주입 옵션) */
 export interface PacketOpts extends RecallOpts {
@@ -61,7 +61,7 @@ export interface PacketSections {
   bonds: Bond[]; voices: PacketVoice[]; banned: string[]; styleGuard: boolean; recallQuotes: boolean; banTell: boolean;
   publicRecall: MemItem[]; protectedRecall: MemItem[]; hiddenProtected: number; locks: PacketLock[]; rules: CanonRow[]; scene: PacketScene; states: StatusRow[];
   characters: PacketCast[]; milestones: Milestone[]; items: Item[]; summaries: PacketSummary[]; supervisorPlan: Plan | null; narratorMode: boolean; turnNow: number;
-  storyAges: Map<number, number> | null; storyTotalDays: number; storyDay?: number; storyNow?: string; lag?: number; sources: DossierExcerpt[]; recallCandidates: MemItem[]; trace: Map<string, RecallTrace>; recallIntent?: string; recallShort?: boolean; recallCentered?: boolean;
+  storyAges: Map<number, number> | null; storyTotalDays: number; storyDay?: number; storyNow?: string; lag?: number; placeLook?: { name: string; look: string[] } | null; sources: DossierExcerpt[]; recallCandidates: MemItem[]; trace: Map<string, RecallTrace>; recallIntent?: string; recallShort?: boolean; recallCentered?: boolean;
   notes: Map<string, string>; recent: string[];
   /** 자리가 모자라도 지킬 전환점 (직접 고정한 것의 id) */
   milestoneRoots?: Set<string>;
@@ -458,6 +458,7 @@ export const part4: Part4 & ThisType<MemoryApi> = {
     const between = standRows(this, mem, new Set([...sceneNames, meKey].filter(Boolean)), Math.max(0, Math.min(6, Math.round(Number(cfg.feelingLines) || 0))));
     for (const f of between) { const b = (mem.bonds || []).find(x => !x.disabled && ekey(x.from) === ekey(f.from) && ekey(x.to) === ekey(f.to)), sp = speechBetween(b?.said); if (sp) f.speech = sp.current; }   // 그 사이의 지금 말씨 (고정 장부에서는 관계선이 얼어 있어 여기에 함께 싣는다)
     const parts: PacketSections = { between, absent, cards, minds, misbeliefs, plans, milestoneRoots: new Set(rootMiles.map(e => e.id)), trackerLine, returning, driftNotes: driftNoteLines(mem, opt.msgs, cfg.driftNote !== false), voice: String(cfg.recallVoice || 'natural'), pace: String(cfg.storyPace || 'normal'), bonds, voices, banned, styleGuard: cfg.styleGuard !== false, recallQuotes: cfg.recallQuotes !== false, banTell: cfg.banTell === true,
+      placeLook: cfg.placeNotes !== false ? placeLookFor(mem, scene.status?.place || scene.location) : null,
       stateAge, lag, publicRecall: publicRecallDeduped, protectedRecall, hiddenProtected: r.hidden, locks, rules, scene, states, characters, milestones, items, summaries, supervisorPlan, narratorMode, turnNow: T, storyAges, storyTotalDays, storyDay, storyNow,
       sources: this.dossierPick(mem, query, recallContext), recallCandidates, trace: r.trace, recallIntent: r.intent || '', recallShort: !!r.shortQ, recallCentered: !!r.centered, notes, recent, unaware, deadlines, nowIds, address, transcript,
       broken: mem.pledges.filter(l => l.status === 'resolved' && l.outcome === 'broken' && !l.disabled && T - 1 - (l.resolvedTurn ?? -999) <= 120).sort((a, b) => (b.resolvedTurn ?? 0) - (a.resolvedTurn ?? 0)).slice(0, 3) };
@@ -618,6 +619,8 @@ export const part4: Part4 & ThisType<MemoryApi> = {
       if ((P.storyTotalDays || 0) >= 1) bits.push(`story clock: ~${ago(P.storyTotalDays)} since the story began`);
       if ((P.lag || 0) >= 1) bits.push(`recorded ${P.lag} ${P.lag === 1 ? 'reply' : 'replies'} ago — the latest replies in the chat are newer and win where they differ`);
       lines.push(`## Scene Now — ${bits.join(' · ')}`);
+      // 이 장소의 생김새 — 그곳에 있을 때만 한 줄. 없으면 모델이 방 구조와 가구를 갈 때마다 새로 지어낸다
+      if (P.placeLook?.look?.length) lines.push(`(This place as the story has shown it — ${P.placeLook.name}: ${clipStr(P.placeLook.look.join(' · '), 200)}. It stays this way unless the story changes it; bring in only what the scene touches.)`);
       // 시간이 흐른 이야기: 옛 메시지의 "사흘 전" 같은 말은 그때 기준이다 — 지금 기준으로 다시 세게 한다
       if ((P.storyTotalDays || 0) >= 1) lines.push('(Time has moved on: the "~N ago in-story" marks in this archive are counted back from NOW. Phrases like "yesterday" or "three days ago" in older chat messages were true when written — when you mention those events, say how long ago they are now, and let people, outfits and situations reflect the time that has passed.)');
     }

@@ -12073,6 +12073,8 @@
   "memoria.config.aid.recallTune.hint": "For short inputs like \"yeah\" or \"and then?\" the last scene is read too, and the weight on recent memories and word matches shifts a little depending on whether you ask about now, the past, or a specific detail.",
   "memoria.config.aid.timeRoles.label": "Tell flashbacks, dreams and reports apart",
   "memoria.config.aid.timeRoles.hint": "Records flashbacks and dreams as 'back then' without changing anyone's current location, state or ties — so an old scene isn't mistaken for now. No extra calls",
+  "memoria.config.aid.placeNotes.label": "Remember what places look like",
+  "memoria.config.aid.placeNotes.hint": "Records what will still be true next time — a room's layout, furniture, the view from its windows — and adds one line to the ledger only while the story is in that place, so the same room is not reinvented on every visit. No extra calls (a few lines are added to the recording instructions).",
   "memoria.config.aid.evidence.label": "Check evidence for key records",
   "memoria.config.aid.evidence.hint": "Status changes, secrets and weighty memories come with a short quote from the source; if the quote isn't there, the record is dropped. Stops made-up facts. Record answers get slightly longer",
   "guide.kind.chats": "Chat",

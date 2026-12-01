@@ -130,7 +130,7 @@ function mustHaveRead(kind: keyof typeof READERS, id: string, ...refKeys: string
 export const MEM_SETTINGS: Record<string, 'b' | 's' | [number, number] | string[]> = Object.fromEntries(Object.entries({
   supervisor: 'b', autoHide: 'b', hideAtOnce: 'b', keepTurns: [1, 1000], hideUnit: [1, 500], preserveRecent: [1, 500], recordDelay: [0, 20], trim: 'b', keepRecent: [2, 2000], summaryContextCount: [-1, 50],
   associative: 'b', audit: 'b', refProfile: 'b', refLore: 'b', cast: 'b', lockEdited: 'b', items: 'b', milestones: 'b', storyClock: 'b',
-  skipOoc: 'b', dueDates: 'b', presentNow: 'b', guardSecrets: 'b', timeRoles: 'b', evidence: 'b', recallTune: 'b', storyDates: 'b', sceneCards: [0, 2], mindLines: [0, 3], chapterRecall: 'b',
+  skipOoc: 'b', dueDates: 'b', presentNow: 'b', guardSecrets: 'b', timeRoles: 'b', placeNotes: 'b', evidence: 'b', recallTune: 'b', storyDates: 'b', sceneCards: [0, 2], mindLines: [0, 3], chapterRecall: 'b',
   responseTokens: [256, 65536], reasoningHeadroom: [0, 32768],
   tokenBudget: [200, 40000], position: ['split', 'chat', 'before'], depth: [0, 10000], topK: [1, 30], chunkTurns: [3, 200], chunkTurnsTalk: [0, 200], rpBatch: [1, 50], talkBatch: [1, 50],
   maxMemories: [50, 2000], consolidateEvery: [0, 200], arcConsolidateEvery: [0, 500], threadSleepTurns: [0, 1000], pledgeSweepTurns: [0, 1000], eraKeep: [3, 50],

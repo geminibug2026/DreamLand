@@ -11980,6 +11980,8 @@
   "memoria.config.aid.recallTune.hint": "对“嗯”“然后呢？”这类短输入会一并参考上一段场景，并根据你问的是现在的状况、过去的事还是具体细节，略微调整近期记忆和词语匹配的比重。",
   "memoria.config.aid.timeRoles.label": "区分回忆·梦境·转述",
   "memoria.config.aid.timeRoles.hint": "把回忆和梦记作“当时的事”，不改变当前的位置·状态·关系，避免把旧场景误当成现在。无额外调用",
+  "memoria.config.aid.placeNotes.label": "记住地点的样子",
+  "memoria.config.aid.placeNotes.hint": "记录下次去时仍然不变的东西——房间的布局、家具、窗外的景色——只在故事处于该地点时往账本里加一行，避免同一个房间每次都被重新编造。不增加调用（记录指令会多几行）。",
   "memoria.config.aid.evidence.label": "重要记录核对原文依据",
   "memoria.config.aid.evidence.hint": "状态变化、秘密和重要记忆需附上原文短句，原文中没有就丢弃该记录，防止编造的事实混入。记录回复会稍长",
   "guide.kind.chats": "对话",

@@ -319,6 +319,7 @@ export function Config({ st }: { st: St }) {
       <Tog k="dueDates" label={t('memoria.config.aid.dueDates.label')} hint={t('memoria.config.aid.dueDates.hint')} after={re} />
       <Tog k="presentNow" label={t('memoria.config.aid.presentNow.label')} hint={t('memoria.config.aid.presentNow.hint')} after={re} />
       <Tog k="guardSecrets" label={t('memoria.config.aid.guardSecrets.label')} hint={t('memoria.config.aid.guardSecrets.hint')} after={re} />
+      <Tog k="placeNotes" label={t('memoria.config.aid.placeNotes.label')} hint={t('memoria.config.aid.placeNotes.hint')} />
       <Tog k="timeRoles" label={t('memoria.config.aid.timeRoles.label')} hint={t('memoria.config.aid.timeRoles.hint')} />
       <Tog k="evidence" label={t('memoria.config.aid.evidence.label')} hint={t('memoria.config.aid.evidence.hint')} />
       <Tog k="recallTune" label={t('memoria.config.aid.recallTune.label')} hint={t('memoria.config.aid.recallTune.hint')} after={re} />

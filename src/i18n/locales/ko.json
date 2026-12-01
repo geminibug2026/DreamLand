@@ -11980,6 +11980,8 @@
   "memoria.config.aid.recallTune.hint": "\"응\", \"그래서?\" 같은 짧은 입력엔 직전 장면을 함께 보고, 지금 형편 · 지난 일 · 자세한 사실 중 무엇을 묻는지에 따라 최근 기억 · 낱말 일치에 주는 비중을 조금씩 바꿔요.",
   "memoria.config.aid.timeRoles.label": "회상 · 꿈 · 들은 이야기 가려 적기",
   "memoria.config.aid.timeRoles.hint": "회상 장면이나 꿈은 '그때 일'로 기록하고, 지금 위치 · 상태 · 관계를 바꾸지 않아요. 옛 장면을 지금처럼 착각해 이야기가 뒤로 돌아가는 일을 막아요. 추가 호출 없음",
+  "memoria.config.aid.placeNotes.label": "장소의 생김새 기억하기",
+  "memoria.config.aid.placeNotes.hint": "방의 배치 · 가구 · 창밖 풍경처럼 다음에 가도 그대로일 것을 기록해 두고, 이야기가 그 장소에 있을 때만 장부에 한 줄로 실어요. 같은 방의 구조를 갈 때마다 새로 지어내는 일을 막아요. 추가 호출 없음 (기록 지시에 몇 줄이 붙어요).",
   "memoria.config.aid.evidence.label": "중요한 기록은 원문 근거 확인",
   "memoria.config.aid.evidence.hint": "상태 변화 · 비밀 · 무거운 기억에 원문에서 옮긴 짧은 글귀를 함께 받아, 원문에 없으면 그 기록을 버려요. 사서가 지어낸 사실이 들어오는 것을 막아요. 기록 답이 조금 길어져요",
   "guide.kind.chats": "대화방",
