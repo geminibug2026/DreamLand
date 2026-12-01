@@ -318,14 +318,14 @@ export const part3: Part3 & ThisType<MemoryApi> = {
     const tagStale = <X,>(prefix: string, rows: X[], line: (x: X) => string, retire: (x: X) => void, seen?: (x: X) => void) => rows.map((x, i) => { const tag = `${prefix}${i + 1}`; staleTags.set(tag, () => retire(x)); if (seen) staleSeen.push(() => seen(x)); return `[${tag}] ${line(x)}`; });
     const staleLines = !threads ? [] : [
       ...tagStale('s', mem.status.filter(x => x.claim !== 'belief' && x.expired == null && !x.manual && !VOLATILE.has(canonSlot(x.slot)) && !isEndedValue(x.value) && low(x.entity) !== 'scene' && (x.turn || 0) < from)
-        .sort((a, b) => (a.turn || 0) - (b.turn || 0)).slice(0, 8), x => `status — ${x.entity}.${x.slot} = ${x.value}`, x => { x.expired = to; }),
+        .sort((a, b) => ((a.checkedTurn ?? -1) - (b.checkedTurn ?? -1)) || ((a.turn || 0) - (b.turn || 0))).slice(0, 8), x => `status — ${x.entity}.${x.slot} = ${x.value}`, x => { x.expired = to; }, x => { x.checkedTurn = to; }),   // 오래 살펴보지 않은 것부터 돌아가며
       ...tagStale('i', (cfg.items ? mem.items : []).filter(x => !x.disabled && !x.manual && x.dormant == null && (x.updated ?? x.first ?? x.turn ?? 0) < from)
-        .sort((a, b) => (a.updated ?? a.first ?? a.turn ?? 0) - (b.updated ?? b.first ?? b.turn ?? 0)).slice(0, 4), x => `item — ${x.name}${x.holder ? ` (held by ${x.holder})` : ''}${x.status ? ` [${x.status}]` : ''}`, x => { x.dormant = to; }),
+        .sort((a, b) => ((a.checkedTurn ?? -1) - (b.checkedTurn ?? -1)) || ((a.updated ?? a.first ?? a.turn ?? 0) - (b.updated ?? b.first ?? b.turn ?? 0))).slice(0, 4), x => `item — ${x.name}${x.holder ? ` (held by ${x.holder})` : ''}${x.status ? ` [${x.status}]` : ''}`, x => { x.dormant = to; }, x => { x.checkedTurn = to; }),
       // 착각 · 오해는 몇 번 실렸든 올린다 — 풀린 오해가 기록할 때 한 번 놓치면 영영 "아직 그렇게 안다"로 남았다 (오래 살펴보지 않은 것부터)
       ...tagStale('m', [
         ...mem.memories.filter(x => x.misbelief && !x.retired && !x.disabled && !x.pinned && x.turn != null && x.turn < from)
           .sort((a, b) => ((a.checkedTurn ?? -1) - (b.checkedTurn ?? -1)) || ((a.turn || 0) - (b.turn || 0))).slice(0, 3),
-        ...mem.memories.filter(x => STANDING_KINDS.has(x.kind) && !x.misbelief && !x.retired && !x.disabled && !x.manual && !x.pinned && (x.shown || 0) >= 3 && x.turn != null && x.turn < from)
+        ...mem.memories.filter(x => STANDING_KINDS.has(x.kind) && !x.misbelief && !x.retired && !x.disabled && !x.manual && !x.pinned && ((x.shown || 0) >= 1 || (x.importance ?? 0) >= 0.7 || x.lasting) && x.turn != null && x.turn < from)
           .sort((a, b) => ((a.checkedTurn ?? -1) - (b.checkedTurn ?? -1)) || ((b.shown || 0) - (a.shown || 0))).slice(0, 6),   // 오래 살펴보지 않은 것부터 — 많이 실린 여섯이 매번 자리를 독점하지 않게
       ], x => (x.misbelief ? `mistaken belief of ${x.owner || 'someone'} — ${x.summary}${x.truth ? ` (in truth: ${x.truth})` : ''}` : `memory (${x.kind}) — ${x.summary}`), x => { x.retired = { turn: to, now: '' }; }, x => { x.checkedTurn = to; }),
       // 인물 카드의 특성: 특성은 카드를 채울 때 한 번만 받으니, 이야기가 뒤집은 것("이성애자 · 결벽적")이 영영 남는다 — 오래 살펴보지 않은 카드, 특성이 많이 쌓인 카드부터.
@@ -617,7 +617,10 @@ export const part3: Part3 & ThisType<MemoryApi> = {
   consolidationCandidates(mem) {
     const T = mem.turns.length, scopes: MemItem[][] = [];
     for (const m of mem.memories.filter(m => !m.pinned && !m.manual && !m.disabled && !m.retired && T - 1 - (m.turn ?? T) >= 4)) { const group = scopes.find(rows => sameKnowledgeScope(rows[0], m)); if (group) group.push(m); else scopes.push([m]); }
-    return (scopes.sort((a, b) => b.length - a.length)[0] || []).slice(0, 120);
+    // 늘 가장 큰 묶음의 맨 앞 120개만 보면 그 뒤의 기억과 비공개 기억은 영영 정리받지 못한다 — 가장 오래 정리받지 못한 묶음, 그 안에서도 오래 정리받지 못한 것부터
+    const waited = (rows: MemItem[]) => Math.min(...rows.map(m => m.curatedTurn ?? -1));
+    const pick = scopes.filter(rows => rows.length >= 12).sort((a, b) => (waited(a) - waited(b)) || (b.length - a.length))[0] || scopes.sort((a, b) => b.length - a.length)[0] || [];
+    return [...pick].sort((a, b) => ((a.curatedTurn ?? -1) - (b.curatedTurn ?? -1)) || ((a.turn || 0) - (b.turn || 0))).slice(0, 120).sort((a, b) => (a.turn || 0) - (b.turn || 0));
   },
   /**
    * 서고 정리 (기억 통합 — 중복 병합 · 소음 제거 · 중요도 재조정). 건네받은 서고(mem)를 바로 고친다 — 검토가 필요하면 부르는 쪽이 초안(snapshot)을 넘기고 diff 로 비교한다.
@@ -633,6 +636,7 @@ export const part3: Part3 & ThisType<MemoryApi> = {
       throw new Error(head ? tr('memoria.engine.err.curatorJson') : tr('memoria.engine.err.curatorEmpty'));
     }
     const stats = { merged: 0, dropped: 0, reweighted: 0 }, removeIds = new Set<string>(), mergedKeepIds = new Set<string>(), tagOf: (t: unknown) => MemItem | undefined = t => idMap.get(String(t || '').trim());
+    for (const m of candidates) m.curatedTurn = mem.turns.length;   // 이번에 살펴본 것 — 다음에는 다른 기억 차례
     for (const mg of list(plan.merge).slice(0, 20) as CuratorMerge[]) {
       const keep = tagOf(mg?.keep), absorb = [...new Set(list(mg?.absorb))].map(tagOf).filter(m => m && m !== keep && !removeIds.has(m.id) && sameKnowledgeScope(keep || {}, m)) as MemItem[];
       if (!keep || removeIds.has(keep.id) || !absorb.length) continue;
@@ -642,6 +646,8 @@ export const part3: Part3 & ThisType<MemoryApi> = {
       for (const a of absorb) {   // 흡수되는 기억의 인물 · 태그 · 단서를 합치고, 중요도는 최댓값
         keep.entities = [...new Set([...(keep.entities || []), ...(a.entities || [])])].slice(0, 8); keep.tags = [...new Set([...(keep.tags || []), ...(a.tags || [])])].slice(0, 8); keep.hints = [...new Set([...(keep.hints || []), ...(a.hints || [])])].slice(0, 12);
         keep.importance = Math.max(keep.importance, a.importance); removeIds.add(a.id);
+        if (a.lasting) keep.lasting = true; if (!keep.aspect && a.aspect) keep.aspect = a.aspect; if (!keep.excerpt && a.excerpt) keep.excerpt = a.excerpt;   // 합쳐지는 기억이 들고 있던 것도 잇는다
+        if (a.knowers?.length) keep.knowers = [...new Set([...(keep.knowers || []), ...a.knowers])].slice(0, 6);
       }
       delete keep.av; delete keep.acv;   // 임베딩은 다음 계산 때 다시
       stats.merged += absorb.length;

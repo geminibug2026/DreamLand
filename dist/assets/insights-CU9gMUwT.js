@@ -1,1 +1,0 @@
-export{n as openInsights}from"./insights-C2_3iT_3.js";

@@ -1,1 +1,0 @@
-export{n as PersonPanel}from"./ui-Dvgn9dnX.js";

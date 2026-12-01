@@ -18,7 +18,7 @@ export interface MemItem {
   turn?: number | null; msgId?: string; av?: unknown; acv?: unknown; avm?: string; knowers?: string[];
   /** 회상 반영 채점 (received) */
   shown?: number; echoes?: number; coldRun?: number; ts?: number;
-  /** 낡은 기록 점검에 마지막으로 올린 턴 (착각 · 오해) */ checkedTurn?: number;
+  /** 낡은 기록 점검에 마지막으로 올린 턴 (착각 · 오해) */ checkedTurn?: number; /** 서고 정리가 마지막으로 살펴본 턴 */ curatedTurn?: number;
   /** 지나간 기억 — 이야기가 흘러 더는 맞지 않게 됐다 (지우지 않는다: 평소 회상에서만 빠진다). turn = 물린 턴(0부터, 직접 물렸으면 -1), now = 지금은 어떤지, msgId = 물린 답변(사서가 기록하며 물렸을 때), manual = 직접 물림 */
   retired?: { turn: number; now: string; msgId?: string; manual?: boolean } | null;
   /** 공개된 사건을 그 자리에서 본 사람들 (정식 이름). 없으면 따지지 않는다 */
@@ -107,7 +107,7 @@ export interface Pivot { id: string; way: string; who: string; with?: string; wa
 /** 캐논 · 상태 줄이 함께 갖는 이력 칸 (upsertRow) */
 export interface RowHistory { id: string; turn: number; createdTurn?: number; /** 지금 값이 처음 적힌 턴 (다시 확인만 한 턴은 turn 에) */ vt?: number; prev?: string | null; prevTurn?: number | null; prevMsgId?: string; msgId?: string; reMsgId?: string; manual?: boolean }
 export interface CanonRow extends RowHistory { key: string; value: string; scope: string; scopeName?: string; /** 요약 때 "뒤집혔다 · 끝났다"고 본 턴 (다시 적히면 지워진다) */ expired?: number | null; /** 낡은 기록 점검에 마지막으로 올린 턴 */ checkedTurn?: number; [k: string]: unknown }
-export interface StatusRow extends RowHistory { entity: string; slot: string; value: string; claim?: string; owner?: string; /** 요약 때 "더는 맞지 않는다"고 본 턴 (다시 적히면 지워진다) */ expired?: number | null; [k: string]: unknown }
+export interface StatusRow extends RowHistory { /** 낡은 기록 점검에 마지막으로 올린 턴 */ checkedTurn?: number; entity: string; slot: string; value: string; claim?: string; owner?: string; /** 요약 때 "더는 맞지 않는다"고 본 턴 (다시 적히면 지워진다) */ expired?: number | null; [k: string]: unknown }
 export interface Pledge { id: string; kind: string; summary: string; status: string; turn?: number; msgId?: string; manual?: boolean; resolvedTurn?: number | null; resolution?: string | null; priority?: number; owner?: string; createdTurn?: number; created?: number; suggestResolved?: boolean; suggestTurn?: number | null; suggestBy?: string; resolvedBy?: string; updMsgId?: string; reMsgId?: string; prev?: { summary: string; status: string; priority?: number; owner?: string } | null; prevTurn?: number | null; /** prev 문구를 적은 답변 (처음 문구면 빈칸) · 그보다 앞선 문구들 (분기 · 되감기 때 그 시점으로) */ prevBy?: string; hist?: { summary: string; status: string; priority?: number; owner?: string; turn: number | null; by?: string }[]; sleptTurn?: number | null;
   /** 사서가 "풀린 듯"이라며 적은 경위 (근거가 모자라 닫지 않았을 때 — ✔로 확정하면 해소 경위가 된다) */
   suggestHow?: string | null;
@@ -135,7 +135,7 @@ export interface PledgeDue { turn: number; in: number; msgId?: string; was?: Ple
 /** 연대기로 합치기 전 묶음의 경계 (되살릴 때 쓴다) */
 export interface SummarySrc { from: number; to: number; text: string }
 export interface Summary { id: string; from: number; to: number; text: string; carried?: boolean; carriedFrom?: string; saga?: boolean; src?: SummarySrc[]; av?: unknown; avm?: string; /** 검수에서 걸린 곳 — 원문에서 찾지 못한 숫자, 빠진 전환점(★tN) */ unverified?: string[]; [k: string]: unknown }
-export interface Item { id: string; name: string; holder?: string; meaning?: string; status?: string; disabled?: boolean; turn?: number; first?: number; updated?: number; msgId?: string; manual?: boolean; /** 요약 때 "더는 의미 없다"고 본 턴 (본문에 다시 나오면 지워진다) */ dormant?: number | null; [k: string]: unknown }
+export interface Item { /** 낡은 기록 점검에 마지막으로 올린 턴 */ checkedTurn?: number; id: string; name: string; holder?: string; meaning?: string; status?: string; disabled?: boolean; turn?: number; first?: number; updated?: number; msgId?: string; manual?: boolean; /** 요약 때 "더는 의미 없다"고 본 턴 (본문에 다시 나오면 지워진다) */ dormant?: number | null; [k: string]: unknown }
 export interface Milestone { id: string; title: string; summary?: string; participants?: string[]; turn?: number | null; msgId?: string; grade?: string; /** 직접 고정 — 오래돼도 장부에 늘 싣는다 */ pinned?: boolean; [k: string]: unknown }
 export interface DossierDoc { id: string; name?: string; title?: string; chunks: string[]; disabled?: boolean; [k: string]: unknown }
 export interface Plan { remember?: unknown[]; scene_goal?: unknown; ideas?: unknown[]; avoid?: unknown[]; tension?: unknown; /** 옛 이름 */ scene_mandate?: unknown; forbidden_moves?: unknown; next_beats?: unknown; pressure?: unknown }

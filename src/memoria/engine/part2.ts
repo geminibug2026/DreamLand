@@ -348,13 +348,17 @@ export const part2: Part2 & ThisType<MemoryApi> = {
       return Math.max(w.length ? w.filter(x => words.has(x)).length / w.length : 0, g.size >= 8 ? [...g].filter(x => grams.has(x)).length / g.size : 0);
     };
     const chat = S.get('chats', mem.id), ctx0 = { cast: mem.cast, leads: leadNames(chat) };
-    return mem.memories.filter(m => (STANDING_KINDS.has(m.kind) || m.misbelief) && !m.retired && !m.disabled && !m.manual && !m.pinned && m.turn != null && m.turn < beforeTurn && !(m.tags || []).includes('episode_raw'))
+    // 이 교환에 나온 사람이 품고 있는 오해는 낱말이 안 겹쳐도 올린다 — 오해를 푸는 말은 그 오해의 낱말을 되풀이하지 않는다
+    const held = mem.memories.filter(m => m.misbelief && !m.retired && !m.disabled && !m.manual && !m.pinned && m.turn != null && m.turn < beforeTurn && m.owner && String(m.owner).length >= 2 && nameIn(hay, low(m.owner)))
+      .sort((a, b) => ((a.checkedTurn ?? -1) - (b.checkedTurn ?? -1)) || ((b.turn || 0) - (a.turn || 0))).slice(0, 4);
+    const near = mem.memories.filter(m => (STANDING_KINDS.has(m.kind) || m.misbelief) && !m.retired && !m.disabled && !m.manual && !m.pinned && m.turn != null && m.turn < beforeTurn && !(m.tags || []).includes('episode_raw'))
       // 요약 언어가 채팅과 다른 기억은 채팅 말 단서 · 회상 단서 · 원문 인용으로도 겹침을 본다 (영어 요약은 한국어 장면과 낱말로 닿지 않는다)
       .map(m => ({ m, near: Math.max(cover(m.summary), hayScript && summaryScriptWithoutNames(m.summary, cueNameList(m, ctx0), hayScript) !== hayScript
         ? cover([...(m.cues || []), ...(m.hints || []), ...(m.quote ? [m.quote] : [])].filter(x => mainScript(x) === hayScript).join(' ')) : 0),
         named: (m.entities || []).some(e => String(e).length >= 2 && nameIn(hay, low(e))) }))
       .filter(x => x.near >= (x.named ? 0.34 : 0.5))   // 이름만 같다고 올리지 않는다 — 내용이 닿아야 한다 (이름이 겹치면 문턱을 조금 낮춘다)
       .sort((a, b) => (b.near + (b.m.shown || 0) * 0.02) - (a.near + (a.m.shown || 0) * 0.02)).slice(0, cap).map(x => x.m);
+    return [...held, ...near.filter(m => !held.includes(m))].slice(0, cap);
   },
   /**
    * 색인을 시작하기 전에 얼마나 들지 어림한다 — 긴 대화를 처음 색인하면 생각보다 많이 든다. todo: pending() 이 돌려준 답변들(묶음 기록이면 묶음이 끝나는 자리).
@@ -643,7 +647,9 @@ export const part2: Part2 & ThisType<MemoryApi> = {
       turn.beats = ext.beats.map(b => { const s = whoSaid(b.quote, b.by, b.to), w = [...new Set(b.with.map(n => this.canonName(mem, n)).filter(Boolean))]; return { text: b.text, ...(b.major ? { major: true } : {}), ...(w.length ? { with: w } : {}), ...(b.quote ? { q: b.quote } : {}), ...(s.by ? { by: s.by } : {}), ...(s.to ? { to: s.to } : {}) } as Beat; });
     }
     // 사서가 이 턴의 줄거리를 공개 기억으로 이미 적었으면(글이 꽤 겹치면) 턴 기록으로 만든 기억을 따로 쌓지 않는다 — 같은 일이 두 겹으로 저장됐다 (턴 기록 자체는 그대로 남는다)
-    const coveredByMine = ext.memories.some(x => (x.visibility || 'public') === 'public' && overlap(episodeSummary, x.summary || '') >= 0.4);
+    // 하나하나와만 견주면, 사서가 그 턴을 기억 여럿으로 나눠 적었을 때 어느 것과도 덜 닮아 턴 기록이 한 겹 더 쌓인다 — 공개 기억을 모은 글이 턴 기록의 절반을 덮으면 그것으로 친다
+    const openMine = ext.memories.filter(x => (x.visibility || 'public') === 'public');
+    const coveredByMine = openMine.some(x => overlap(episodeSummary, x.summary || '') >= 0.4) || (openMine.length >= 2 && overlap(episodeSummary, openMine.map(x => x.summary || '').join(' ')) >= 0.5);
     const rows: ExtMemory[] = [...(coveredByMine ? [] : [{ kind: 'event', summary: episodeSummary, excerpt: rawEpisode === episodeSummary ? null : rawEpisode, importance: Math.max(0.25, ext.importance - 0.1), entities: hostCard ? [] : [charLabel], tags: ['episode_raw'], visibility: 'public', owner: null } as ExtMemory]), ...ext.memories];
     // 요약 언어가 채팅 언어와 다를 때만: 같은 답에서 나온 기억끼리 그 답의 문장을 나눠 갖고 채팅 말 단서를 고른다 (한 턴의 기억들이 같은 단서를 받지 않게)
     const cueCtx = this.cueCtx(chat, mem, msgs);

@@ -207,7 +207,14 @@ export const part4: Part4 & ThisType<MemoryApi> = {
     }
     const plans = mem.pledges.filter(l => normLockKind(l.kind) === 'author_plan' && l.status === 'active' && l.veil).slice(-4).map(l => ({ id: l.id, veil: String(l.veil) }));
     // 요약 때 "뒤집혔다 · 끝났다"고 본 세계관 줄은 싣지 않는다 (서고에는 남고, 다시 적히면 돌아온다)
-    const rules = mem.canon.filter(r => r.expired == null).slice(-8), scene: PacketScene = this.scene(mem);
+    // 세계관 줄 여덟 — 뒤에서 여덟만 자르면 나중에 붙은 잔 설정이 첫머리의 뼈대 설정을 밀어낸다. 직접 적은 줄과 가장 먼저 선 셋은 지키고, 나머지를 최근에 확인된 줄로 채운다
+    const rules = (() => {
+      const live = mem.canon.filter(r => r.expired == null); if (live.length <= 8) return live;
+      const keep = new Set(live.filter(r => r.manual).slice(-8)), born = (r: typeof live[number]) => r.createdTurn ?? r.turn ?? 0;
+      for (const r of [...live].sort((a, b) => born(a) - born(b)).slice(0, 3)) if (keep.size < 8) keep.add(r);
+      for (const r of [...live].sort((a, b) => (b.turn || 0) - (a.turn || 0))) { if (keep.size >= 8) break; keep.add(r); }
+      return live.filter(r => keep.has(r));
+    })(), scene: PacketScene = this.scene(mem);
     // 가장 최근 상태창 — 옛 답변이 숨겨지거나 막간이 끼어도 시간 · 날짜 · 장소가 이어지게. 다시 생성하는 중이면 지금 다시 쓰는 답변의 상태창은 빼고 그 앞의 것을 알려준다
     if (cfg.statusInject !== false && Array.isArray(opt.msgs)) {
       const rewriting = (opt.type === 'regen' || opt.type === 'swipe') && opt.msgs[opt.msgs.length - 1]?.role === 'assistant';
