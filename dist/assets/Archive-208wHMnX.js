@@ -1,1 +1,0 @@
-export{a as openArchive}from"./Archive-D564Hc3T.js";

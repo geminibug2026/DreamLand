@@ -1559,14 +1559,20 @@ export const part3: Part3 & ThisType<MemoryApi> = {
       bySc();
     }
     // 이어진 기억: 먼저 잡힌 기억에서 꼬리표 · 단서 · 요약 속 낱말을 타고 한두 다리 건너간다 (같은 앎의 범위 안에서만). 어렴풋이 걸린 기억에서는 건너가지 않는다 — 건너간 기억까지 줄줄이 엉뚱해진다
-    if (cfg.associative !== false && (cands[0]?.score || 0) >= 0.45) {
+    // 건너가기는 옛일을 짚거나 묻는 말일 때만 — 지금 눈앞의 것을 말한 것("이 토스트 맛있다")에는 그 낱말의 기억 하나면 되고, 거기서 이어진 딴 장면까지 실을 까닭이 없다
+    if (cfg.associative !== false && (backAsk || earlyQ || latestQ) && (cands[0]?.score || 0) >= 0.45) {
       // 아직 원문으로 보이는 기억에서는 건너가지 않는다 — 그 일은 눈앞의 글에 있고, 거기서 낱말 몇 개로 이어진 옛 기억만 장부에 남아 엉뚱해 보인다
       const seeds = cands.filter(x => !stillSeen(x.m) && x.score >= Math.max(0.18, (cands[0]?.score || 0) * 0.75)).slice(0, 3);
       const graphQuery = new Set([...topicForms, ...qConcepts].filter(t => t && !LEX_FUNC_LOW.has(t) && !isTemporalMeta(t)));
       // 요약 속 낱말로 잇는 것은 먼저 잡힌 기억이 또렷이 맞았을 때만
       const subjects = (cands[0]?.score || 0) >= 0.5 ? subjectWords(eligible) : null;
+      const directFloor = cands.filter(c => c.topicHit && !c.linked).slice(0, 4).reduce((mn, c) => Math.min(mn, c.score), Infinity);
       for (const link of this.findAssociations(mem, eligible.filter(m => !m.retired), seeds, { limit: 3, maxHops: 2, canonicalName: keyOf, queryTokens: graphQuery, docTermsOf: id => lexW.docs.get(id)?.words || null, extraCuesOf: subjects ? (m => summaryLinks(m, subjects)) : null })) {
         if (out.triggered.some(m => m.id === link.m.id) || steppedOut.has(link.m.id)) continue;
+        // 살을 맞대는 장면의 기억은 건너가서도 싣지 않는다 (지금이 그런 장면이거나 옛일을 짚는 · 묻는 말일 때만)
+        if (!heatedNow && !backAsk && !earlyQ && !link.m.lasting && INTIMATE_RE.test(String(link.m.summary || ''))) continue;
+        // 건너가서 닿은 기억은 물음의 내용과 직접 맞은 기억보다 앞서지 않는다
+        if (Number.isFinite(directFloor)) link.score = Math.min(link.score, directFloor - 0.005);
         const ex = findC(link.m.id); if (ex && ex.score >= link.score) continue;
         if (ex) { ex.score = link.score; ex.linked = true; } else cands.push({ m: link.m, score: link.score, v: vecOf(link.m).sum, linked: true, topicHit: true });
         out.trace.set(link.m.id, { reason: tr(link.hops === 2 ? 'memoria.engine.why.link2' : 'memoria.engine.why.link', { cues: link.cues.join(', ') }), mode: 'association', via: link.via, score: link.score, hops: link.hops, tags: [link.hops === 2 ? 'graph-2hop' : 'graph-1hop'] });
@@ -1584,7 +1590,7 @@ export const part3: Part3 & ThisType<MemoryApi> = {
       for (let i = 0; i < pool.length; i++) {
         const x = pool[i]; if ((!x.state && !x.lastingKeep && (perKind[x.m.kind] || 0) >= cfg.maxPerKind) || (perTurn[tk(x.m)] || 0) >= cfg.maxPerTurn) continue;
         let maxSim = 0, dupe = false;
-        for (const p of picked) { const cs = cos(x.v, p.v), ts = tokenSim(lexW, x.m.id, p.m.id), s = ts >= 0.5 ? Math.max(cs, ts) : cs; maxSim = Math.max(maxSim, s); if (tk(p.m) === tk(x.m) && (s > 0.82 || (ts >= 0.3 && (p.m.tags || []).includes('episode_raw') !== (x.m.tags || []).includes('episode_raw')))) { dupe = true; break; } }   // 턴 기록에서 만든 기억과 사서가 따로 적은 기억은 같은 일을 말만 바꿔 적는다 — 하나만   // 같은 턴의 사실상 같은 기억(원문 발췌 vs 사서의 사건 기억)은 하나만
+        for (const p of picked) { const cs = cos(x.v, p.v), ts = tokenSim(lexW, x.m.id, p.m.id), s = ts >= 0.5 ? Math.max(cs, ts) : cs; maxSim = Math.max(maxSim, s); if (tk(p.m) === tk(x.m) && (s > 0.82 || (!x.m.manual && (p.m.tags || []).includes('episode_raw') !== (x.m.tags || []).includes('episode_raw')))) { dupe = true; break; } }   // 턴 기록에서 만든 기억은 그 턴을 통째로 줄인 것이고 사서의 기억은 그 조각이다 — 같은 턴의 것은 한쪽만   // 같은 턴의 사실상 같은 기억(원문 발췌 vs 사서의 사건 기억)은 하나만
         if (dupe) continue;
         const val = lam * x.score - (1 - lam) * maxSim; if (val > bestV) { bestV = val; best = i; }
       }
