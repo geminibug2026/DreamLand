@@ -457,12 +457,12 @@ export const pledgeId: (mem: Pick<Mem, 'pledges'>) => string = mem => 'p' + (mem
  * msgId = 이 값을 적은 답변, reMsgId = 그 뒤 같은 값을 재확인만 한 답변, createdTurn = 처음 생긴 턴 (스와이프 한 번에 오래 지켜 온 줄이 사라지지 않게)
  */
 export function upsertRow<V extends { value: string }>(rows: HistRow[], idx: number, rec: V, turn: number, msgId?: string): void {
-  if (idx < 0) { rows.push({ id: uid(), ...rec, turn, createdTurn: turn, prev: null, prevTurn: null, msgId }); return; }
+  if (idx < 0) { rows.push({ id: uid(), ...rec, turn, createdTurn: turn, vt: turn, prev: null, prevTurn: null, msgId }); return; }
   const cur = rows[idx], createdTurn = cur.createdTurn ?? cur.turn;
   if ((cur.turn || 0) > turn) return;   // 최신성 보호: 옛 턴 재기록이 새 사실을 덮지 못한다
   if (cur.value === rec.value) { cur.turn = turn; cur.createdTurn = createdTurn; if (msgId && cur.msgId !== msgId) cur.reMsgId = msgId; delete (cur as HistRow & { expired?: number | null }).expired; return; }   // 다시 적혔다는 것은 아직 살아 있는 상태라는 뜻 — "지나간 상태" 표시를 걷는다
-  if (msgId ? cur.msgId === msgId : (cur.turn || 0) === turn) { rows[idx] = { id: cur.id, ...rec, turn, createdTurn, prev: cur.prev ?? null, prevTurn: cur.prevTurn ?? null, prevMsgId: cur.prevMsgId || '', msgId }; return; }   // 같은 턴 안의 중복 — 값만 갱신
-  rows[idx] = { id: cur.id, ...rec, turn, createdTurn, prev: cur.value, prevTurn: cur.turn, prevMsgId: cur.reMsgId || cur.msgId || '', msgId };
+  if (msgId ? cur.msgId === msgId : (cur.turn || 0) === turn) { rows[idx] = { id: cur.id, ...rec, turn, createdTurn, vt: turn, prev: cur.prev ?? null, prevTurn: cur.prevTurn ?? null, prevMsgId: cur.prevMsgId || '', msgId }; return; }   // 같은 턴 안의 중복 — 값만 갱신
+  rows[idx] = { id: cur.id, ...rec, turn, createdTurn, vt: turn, prev: cur.value, prevTurn: cur.turn, prevMsgId: cur.reMsgId || cur.msgId || '', msgId };
 }
 /** 이 답변이 적은 줄을 지우되, 이전 값이 있으면 그 값으로 되돌린다. 재확인만 한 줄은 재확인 이전으로 (직접 적은 줄은 건드리지 않는다) */
 export const rollbackOrDrop = <R extends HistRow>(rows: R[], msgId?: string): R[] => rows.flatMap<R>(r => {

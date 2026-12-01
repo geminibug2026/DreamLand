@@ -1,0 +1,1 @@
+export{r as similar}from"./lint-CCge6JF9.js";

@@ -17,6 +17,10 @@ import { parseStoryDate } from '../calendar';
 import type { Usage } from '../craft';
 import { t } from '../../i18n';
 import { applyUndo } from './undo';
+import { cueFromQuestion } from './forgot';
+
+/** 원본 인물 편집 창의 칸 이름 — 값이 이걸로 시작하면 다른 칸의 줄이 잘못 들어온 것이다 */
+const EDIT_LABEL_RE = /^\s*(?:역할|나이|직업|외모|말투|바탕|별칭|특성|관계|달라진 점|남긴 말)\s*[:：]/;
 import { cutReply, dropTies, hostNoteOf, liftTies, moveTies } from './ties';
 import { on as onEvent } from '../../lib/core';
 
@@ -392,6 +396,33 @@ export const part1: Part1 & ThisType<MemoryApi> = {
     const respoken = this.repairNarratedSpeakers(mem, msgs);
     if (respoken) { this.logActivity('update', t('memoria.engine.log.respoken', { n: respoken })); changed = true; }
     if ((mem.castRev || 0) < 2) { const cleaned = this.cleanCastFields(mem); mem.castRev = 2; changed = true; if (cleaned) this.logActivity('update', t('memoria.engine.log.castCleaned', { n: cleaned })); }
+    // 서고 v2.31.7: 원본(실리태번 확장)의 인물 편집 창에서 빈 칸이 다음 줄을 삼켜 생긴 값("별칭: 특성: 능청스러움, 단호함 …") — 가져온 서고에 남아 있으면 걷는다 (직접 고친 카드에만 생기는 것이라 그런 카드도 본다)
+    if ((mem.castRev || 0) < 3) {
+      let cleaned = 0;
+      for (const c of mem.cast || []) {
+        let hit = false;
+        for (const f of ['role', 'age', 'occupation', 'appearance', 'voice', 'core'] as const) if (c[f] && EDIT_LABEL_RE.test(String(c[f]))) { delete c[f]; hit = true; }
+        const at = (c.aka || []).findIndex(a => EDIT_LABEL_RE.test(String(a)));
+        if (at >= 0) { c.aka = c.aka!.slice(0, at); hit = true; }   // 그 뒤의 것도 삼킨 줄을 쉼표로 쪼갠 조각이다
+        const tr2 = (c.traits || []).filter(x => !EDIT_LABEL_RE.test(String(x)));
+        if (tr2.length !== (c.traits || []).length) { c.traits = tr2; hit = true; }
+        if (hit) cleaned++;
+      }
+      mem.castRev = 3; changed = true;
+      if (cleaned) this.logActivity('update', t('memoria.engine.log.castSwallowed', { n: cleaned }));
+    }
+    // 서고 v2.31.8: 예전 판은 「잊은 것 찾기」에서 안 떠오른 기억을 메울 때 그 기억을 고정했다 (무슨 말에든 답마다 실렸다) — 고정을 풀고 단서로 바꾼다
+    if (mem.forgot && (mem.forgot.fixRev || 0) < 1) {
+      let undone = 0;
+      for (const h of mem.forgot.holes || []) {
+        if (h.done !== 'pinned') continue;
+        const m = h.src?.kind === 'memory' ? mem.memories.find(x => x.id === (h.src as { id: string }).id) : null;
+        if (m && m.pinned) { m.pinned = false; cueFromQuestion(mem, m, h); undone++; }
+        h.done = 'cued';
+      }
+      mem.forgot.fixRev = 1; changed = true;
+      if (undone) this.logActivity('update', t('memoria.engine.log.forgotUnpinned', { n: undone }));
+    }
     return changed;
   },
   reconcileWithChat(mem, msgs) { return this.reconcile(mem, msgs); },

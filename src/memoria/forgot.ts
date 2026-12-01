@@ -6,11 +6,11 @@ const clip = (s: unknown, n: number) => String(s ?? '').replace(/\s+/g, ' ').tri
 
 /** 잊은 까닭 — 까닭마다 고치는 길이 하나씩 있다 (글은 memoria.audit.forgot.cause.* · tip.*) */
 export type ForgotCause = 'unfiled' | 'dropped' | 'unrecalled' | 'misread';
-export type ForgotFix = 'file' | 'pin' | 'edit';
+export type ForgotFix = 'file' | 'cue' | 'edit';
 export const FORGOT_CAUSE: Readonly<Record<ForgotCause, { fix: ForgotFix }>> = Object.freeze({
   unfiled: { fix: 'file' },      // 그 장면을 기록할 때 빠졌다 — 그 장면의 기억으로 적는다
   dropped: { fix: 'file' },      // 턴 기록에는 있었는데 요약으로 합쳐지며 빠졌다 — 따로 기억으로 적는다
-  unrecalled: { fix: 'pin' },    // 기억은 있는데 물었을 때 떠오르지 않았다 — 늘 장부에 싣는다
+  unrecalled: { fix: 'cue' },    // 기억은 있는데 물었을 때 떠오르지 않았다 — 물음의 낱말을 단서로 단다 (고정하면 무슨 말에든 답마다 실린다)
   misread: { fix: 'edit' },      // 그 기억이 장부에 올랐는데도 다르게 답했다 — 기억 글을 고친다
 });
 /** 사실의 갈래 → 서고에 적을 기억의 무게 (약속 · 비밀 · 관계는 회상에서 더 무겁게) */
@@ -22,10 +22,10 @@ export type ForgotHeld = 'kept' | 'blurred' | 'wrong' | 'blank';
 /** 잊은 것 한 줄. msgId: 그 장면 턴의 답변 (턴 번호는 그릴 때 다시 찾는다 — 앞 턴이 지워져도 엇갈리지 않게) */
 export interface ForgotHole {
   id: string; msgId: string; fact: string; ask: string; note: string; kind: string; src: ForgotSrc;
-  said: string; held: ForgotHeld; cause: ForgotCause; done: '' | 'filed' | 'pinned' | 'edited' | 'skipped'; again?: boolean;
+  said: string; held: ForgotHeld; cause: ForgotCause; done: '' | 'filed' | 'pinned' | 'cued' | 'edited' | 'skipped'; again?: boolean;
 }
 /** 서고에 함께 저장하는 상태 (mem.forgot). swept: 이미 훑은 장면 턴의 답변 id */
-export interface ForgotState { at: number; last: number; kept: number; mended: number; swept: string[]; holes: ForgotHole[] }
+export interface ForgotState { at: number; last: number; kept: number; mended: number; swept: string[]; holes: ForgotHole[]; /** 예전 판이 고정해 둔 기억을 푼 판 */ fixRev?: number }
 /** 훑을 후보 턴 — turn: 턴 번호(0부터), at: 그 답변의 메시지 자리(0부터) */
 export interface ForgotTurn { turn: number; msgId: string; at: number; importance: number; star: boolean }
 

@@ -618,7 +618,10 @@ export const part4: Part4 & ThisType<MemoryApi> = {
     }
     const states = takeFirst(P.states, stateLimit);   // 장면에 닿는 것 · 최근 것이 앞에 온다 — 예산이 모자라면 뒤쪽(덜 급한 것)부터 뺀다
     const changeNote = (s: StatusRow) => {
-      const freshChange = s.prev != null && P.turnNow - 1 - (s.turn || 0) <= 6, staleDays = P.storyAges?.get(s.turn) ?? 0;
+      // "(was: 앞의 값)"은 방금 바뀌었다는 표시다 — 앞의 값이 다른 날 · 한참 전의 것이면 지난 장면의 모습을 도로 싣는 꼴이 된다 (이틀 전 "식탁 모서리에 밀어붙여짐"이 지금 방에 누운 사람 옆에 실리던 것)
+      const dayOfTurn = (t: number) => { const age = P.storyAges?.get(t); return age == null ? null : Math.floor((P.storyTotalDays || 0) - age + 1e-6); };
+      const prevNear = s.prevTurn == null || ((s.turn || 0) - s.prevTurn <= 6 && (dayOfTurn(s.prevTurn) == null || dayOfTurn(s.prevTurn) === dayOfTurn(s.turn)));
+      const freshChange = s.prev != null && P.turnNow - 1 - (s.turn || 0) <= 6 && prevNear, staleDays = P.storyAges?.get(s.turn) ?? 0;
       // 글이 "다 나았다"고 바꿔 주지 않았을 뿐 시간은 흐른다 — 며칠째 그대로인지 보여 주면 모델이 스스로 짚고 넘어갈 수 있다
       return freshChange ? `(was: ${s.prev})` : staleDays >= 3 ? `(unchanged for ~${ago(staleDays)} in-story — consider whether this should still hold)` : '';
     };

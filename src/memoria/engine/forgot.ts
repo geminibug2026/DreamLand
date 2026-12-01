@@ -6,10 +6,26 @@ import { t as tr, getLang } from '../../i18n';
 import type { ChatM, Mem, MemItem, Msg } from '../types';
 import { Memory } from './memory';
 import { cleanStr, low, normKind, overlap, parseLoose, visibleProse } from './base';
+import { contentWords, looseStem, isStopWord, koCommon } from '../craft';
 import { excerptsFor, turnRanges } from './auditCore';
 import { track } from './audit';
 import { hostNoteOf } from './ties';
 import { FACT_KINDS, FORGOT_CAUSE, forgotCause, pickScenes, readFacts, readJudgments, readReplies, saidBlank, type ForgotHole, type ForgotSrc, type ForgotState, type ForgotTurn } from '../forgot';
+
+/** 물음 · 사실의 낱말 가운데 기억 글에 없는 것을 그 기억의 단서로 단다 (이름 · 흔한 말은 뺀다). 반환: 단 낱말 수 */
+export function cueFromQuestion(mem: Mem, m: MemItem, h: Pick<ForgotHole, 'ask' | 'fact'>): number {
+  const names = new Set((mem.cast || []).flatMap(c => [c.name, ...(c.aka || [])]).map(n => low(n)).filter(Boolean));
+  const isName = (w: string) => [...names].some(n => n.includes(w) || w.startsWith(n) || (n.length === 3 && w.startsWith(n.slice(1))));
+  const have = low(`${m.summary || ''} ${(m.hints || []).join(' ')}`), add: string[] = [];
+  for (const raw of contentWords(`${h.ask || ''} ${h.fact || ''}`)) {
+    const w = looseStem(raw);
+    if ([...w].length < 2 || isName(w) || isStopWord(w) || koCommon(w) || have.includes(w) || add.includes(w)) continue;
+    add.push(w);
+  }
+  const picked = add.sort((a, b) => b.length - a.length).slice(0, 5);
+  if (picked.length) { m.hints = [...(m.hints || []), ...picked].slice(0, 16); delete m.acv; }   // 단서가 바뀌었으니 단서 임베딩은 다시 잡는다 (내장 벡터는 글에서 다시 잰다)
+  return picked.length;
+}
 
 const LANG_NAME: Record<string, string> = { ko: 'Korean', en: 'English', 'zh-CN': 'Simplified Chinese' };
 const sayIn = () => LANG_NAME[getLang()] || 'Korean';
@@ -169,7 +185,8 @@ export const Forgot = {
   /** 메우기 — 까닭에 맞는 일을 한다. text: 「고치기」로 받은 새 기억 글. 반환: 했는가 (저장은 부른 쪽이 한다) */
   mend(mem: Mem, h: ForgotHole, text?: string | null): boolean {
     const m = h.src?.kind === 'memory' ? mem.memories.find(x => x.id === (h.src as { id: string }).id && !x.disabled) : null, fix = FORGOT_CAUSE[h.cause]?.fix;
-    if (fix === 'pin' && m) { m.pinned = true; h.done = 'pinned'; return true; }
+    // 안 떠오른 기억은 고정하지 않는다 — 고정하면 무슨 말에든 그 기억이 답마다 실린다. 물었던 말의 낱말을 단서로 달아, 그 일을 꺼낼 때 떠오르게 한다
+    if (fix === 'cue' && m) { cueFromQuestion(mem, m, h); h.done = 'cued'; return true; }
     if (fix === 'edit' && m) {
       const next = cleanStr(text, 300); if (!next || next === m.summary) return false;
       m.summary = next; m.manual = true; delete m.av; delete m.acv;   // 본문이 바뀌었으니 임베딩은 다시 잡는다 (내장 벡터는 글에서 다시 잰다)
