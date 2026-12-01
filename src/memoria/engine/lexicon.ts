@@ -740,14 +740,17 @@ export function summaryLinks(m: MemItem, subjects: Set<string> | null = null): s
   const had = summaryLinkMemo.get(m);
   if (had && had.s === m.summary && had.sig === sig) return had.v;
   const names = new Set((m.entities || []).map(e => low(e)));
-  const words = wordsOf(m.summary || '').map(w => { const st = looseStem(w); return [...st].length >= 2 ? st : w; });
-  const keep = words.map(w => [...w].length >= 2 && !names.has(w) && !LEX_FUNC_LOW.has(w) && !enStop(w) && !cjkStop(w) && !verbStems(w).length && !(/^[a-z]+$/.test(w) && w.length < 4));
+  const raws = wordsOf(m.summary || ''), words = raws.map(w => { const st = looseStem(w); return [...st].length >= 2 ? st : w; });
+  // 조사를 떼면 한 글자가 남는 이름씨("펜을 · 펜은" → 펜)는 두 낱말 고리의 뒷말로 쓴다 · 꾸미는 꼴("노란 · 깨진")은 움직씨로 풀려도 앞말로 남긴다
+  const lone = raws.map(w => { const st = looseStem(w); return st !== w && /^[가-힣]$/.test(st) ? st : ''; });
+  const adnominal = (w: string) => /^[가-힣]{2,}$/.test(w) && ((w.charCodeAt(w.length - 1) - 0xAC00) % 28) === 4;
+  const keep = words.map(w => [...w].length >= 2 && (!names.has(w) || subjects?.has(w)) && !LEX_FUNC_LOW.has(w) && !enStop(w) && !cjkStop(w) && (!verbStems(w).length || adnominal(w)) && !(/^[a-z]+$/.test(w) && w.length < 4));
   const v: string[] = [];
   for (let i = 0; i < words.length; i++) {
     if (!keep[i]) continue;
     // 두 글자 낱말은 다른 기억의 주어로 나온 것만 (조연 이름 "보람" · "석진") — 아무 두 글자 낱말이나 고리로 쓰면 엉뚱한 기억이 딸려 온다
-    if ([...words[i]].length >= 3 || subjects?.has(words[i])) v.push(words[i]);
-    if (keep[i + 1]) v.push(`${words[i]} ${words[i + 1]}`);
+    if (([...words[i]].length >= 3 || subjects?.has(words[i])) && !(adnominal(words[i]) && verbStems(words[i]).length)) v.push(words[i]);
+    if (keep[i + 1]) v.push(`${words[i]} ${words[i + 1]}`); else if (lone[i + 1]) v.push(`${words[i]} ${lone[i + 1]}`);
   }
   // 성 한 글자에 부르는 말이 붙은 이름 ("맹 노인" · "홍 대감") — 꾸미는 말 · 가리키는 말("그 편지 · 한 사람 · 내 방")은 성이 아니다
   for (let i = 0; i + 1 < words.length; i++) {

@@ -112,6 +112,8 @@ function looksBack(text: string): boolean {
  * 말끝(-ㄹ래 · -줘)으로 가리던 것을 이것으로 바꿨다: 말끝으로 가리면 평서문("소파가 푹신하네")은 그대로 뚫리고,
  * 정작 떠올라야 할 것("복숭아 깎아 줄래?"의 알레르기, "문 잠그고 들어가자"의 금기)이 막혔다.
  */
+/** 바뀌었다고 적은 글 — 지금을 묻는 말에서 같은 일의 옛 기록보다 앞세운다 */
+const CHANGED_RE = /옮겼|옮기|이사했|이사하|바꿨|바꾸었|바뀌었|그만두|그만뒀|관두|떠났|헤어졌|화해했|새로\s|이제는|더는|더 이상|\b(?:now|no longer|moved|left|quit|switched|changed|replaced|made peace|started)\b|辞め|引っ越|替え|変え|始めた|やめ|搬到|搬家|换了|辞职|不再|改成|和好/i;
 const INTIMATE_RE = /성기|음경|귀두|고환|사정했|사정할|사정하[고며려자]|사정시|사정감|정액|쿠퍼액|삽입|피스톤|추삽|구강성교|펠라|성교|성관계|섹스|자위|수음|애무|유두|젖꼭지|엉덩이|항문|후장|전립선|질내|질 안|(?<![가-힣])(?:보지|자지)[가를에는도의로이]?(?![가-힣])(?!\s*(?:못|않|말|마))|발기|절정|오르가|신음|알몸|나체|속옷|브래지어|팬티|벗기|벗게|벗겨|핥|빨아(?:들|올|당|댔|대[며고는])|결박|\b(?:sex|cock|dick|penis|pussy|vagina|anal|orgasm|cum|came inside|ejaculat|blowjob|handjob|nipple|naked|nude|underwear|panties|thrust|moan|masturbat|erection|foreplay)\w*|セックス|性器|射精|挿入|愛撫|乳首|喘|全裸|下着|絶頂|自慰|勃起|性交|阴茎|插入|爱抚|乳头|呻吟|裸体|内衣|高潮/i;
 /** 기록이 있는 턴 번호 — 요약 둘이 이어져 있는지 볼 때 쓴다 */
 const recorded = (mem: Mem) => mem.turns.map((_, i) => i);
@@ -958,7 +960,8 @@ export const part3: Part3 & ThisType<MemoryApi> = {
       const alpha = 0.72, reachedVia = new Map<string, string>(), reachedCues = new Map<string, Set<string>>();
       let p = new Map(prior);
       for (const s of scopeSeeds) reachedVia.set(s.m.id, s.m.id);
-      for (let iter = 0; iter < 4; iter++) {
+      // 한 번 흘릴 때마다 기억 → 고리 → 기억으로 한 다리를 간다. 두 다리까지만 — 네 번 흘리면 서너 다리 건넌 기억까지 섞여 자리를 차지했다
+      for (let iter = 0; iter < Math.max(1, Math.min(2, maxHops)); iter++) {
         const bridgeMass = new Map<string, number>(), bridgeOwner = new Map<string, { mid: string; delta: number }>();
         for (const [mid, mass] of p) {
           if (mass < 1e-4) continue;
@@ -997,7 +1000,8 @@ export const part3: Part3 & ThisType<MemoryApi> = {
         if (seedIds.has(mid) || val < maxWalk * 0.04) continue;
         const m = rowById.get(mid); if (!m || m.pinned) continue;
         const cues = [...(reachedCues.get(mid) || [])]; if (!cues.length) continue;
-        const directShared = cues.filter(t => cueMap.get(topSeed.m.id)?.has(t)), person = (m.entities || []).some(e => seedEntities.has(canonicalName(e)));
+        // 씨앗 어느 하나와 고리를 나눠 가졌으면 한 다리다 — 으뜸 씨앗하고만 견주면, 둘째 씨앗의 바로 이웃이 두 다리로 밀려 떨어진다
+        const directShared = cues.filter(t => scopeSeeds.some(s => cueMap.get(s.m.id)?.has(t))), person = (m.entities || []).some(e => seedEntities.has(canonicalName(e)));
         const relWalk = val / maxWalk, twoHop = directShared.length === 0;
         if (twoHop && maxHops < 2) continue;
         // 먼저 잡힌 1등을 덮어쓰지 않게 늘 그 아래로
@@ -1202,7 +1206,7 @@ export const part3: Part3 & ThisType<MemoryApi> = {
     const earlyRaw = /(?:처음|초반|첫날|첫\s*만남|맨\s*처음|원래|예전|옛날|이전에|전에는|한때|at first|first time|originally|in the beginning|used to|back then|formerly|最初|当初|以前|昔|第一次|从前|原来)/i.test(ql);
     // 끝이 어떻게 됐는지를 묻는 말("결국 어떻게 됐더라 · 그래서 어떻게 됐어") — 그 일의 나중 쪽 기록이 답이다. "예전에 보냈던"의 '예전'에 끌려 처음 쪽을 앞세우면 안 된다
     const outcomeAsk = /결국|어떻게\s*(?:됐|되었|된)|그래서\s*어떻게|끝내\s|in the end|what became of|how did (?:it|that) (?:end|turn out)|結局|どうなった|后来|最后怎么/i.test(ql);
-    const latestRaw = /(?:가장\s*최근|제일\s*최근|지금|현재|요즘|방금|최근에|아직도|여전히|이제는|이젠|이제\s*와서|(?:^|[^가-힣])이제(?=\s|$)|still\b|anymore|any longer|most recent|latest|right now|currently|nowadays|最近|现在|今)/i.test(ql);
+    const latestRaw = /(?:가장\s*최근|제일\s*최근|지금|현재|요즘|방금|최근에|아직도|여전히|이제는|이젠|이제\s*와서|(?:^|[^가-힣])이제(?=\s|$)|still\b|anymore|any longer|most recent|latest|right now|currently|nowadays|these days|lately|at the moment|at present|如今|目前|この頃|近頃|最近|现在|今)/i.test(ql);
     // 예전과 지금을 함께 말하면("이제 단 커피도 마셔? 예전엔 아메리카노만 마시더니") 견주는 말이다 — 어느 쪽도 앞세우지 않는다 (물린 옛 사실보다 지금 사실이 앞선다)
     const earlyQ = earlyRaw && !latestRaw && !outcomeAsk, latestQ = latestRaw || outcomeAsk;   // 견주는 말은 지금 쪽을 묻는 것이다 — 옛 사실은 그 뒤에 온다
     const continuing = inp.continuing === true;
@@ -1422,7 +1426,11 @@ export const part3: Part3 & ThisType<MemoryApi> = {
       // 많이 실린 기억은 조금씩 뒤로 — 연달아 실린 것은 쉬어가기가 미루지만, 몇 턴 건너 한 번씩 계속 불려 나오는 것(센 초반 장면이 비슷한 장면마다 다시 실려 58턴에 열두 번)은 막지 못했다.
       // 네 번째부터 한 번에 4%씩, 많아야 30%. 그 일을 직접 꺼냈거나(드문 낱말 · 단서) 옛일을 묻는 말이면 그대로 둔다
       const worn = (m.shown || 0) > 3 && !m.lasting && !rare && !hintSure && !pastQ && !earlyQ ? 1 - Math.min(0.3, ((m.shown || 0) - 3) * 0.04) : 1;
-      const score = (W.c * Math.max(0, c) + W.lex * lex + W.imp * (m.importance || 0) + W.rec * rec + bonus + quoteBonus + temporalBias) * cool * era * settled * retiredMult * worn;
+      // "요즘 · 지금"을 묻는 말의 최신 가점은 물은 내용에 닿은 기억에만 준다 — 이름만 겹친 딴 이야기의 최신 기억이 그 가점으로 맨 위를 차지했다. 닿은 기억끼리는 뒤의 것, 그중 바뀌었다고 적은 것을 앞세운다
+      const nowAsk = latestQ && !earlyQ && !(earlyRaw && latestRaw);
+      const timeBias = nowAsk ? (topicHit ? posRatio * 0.15 + (CHANGED_RE.test(String(m.summary || '')) ? 0.04 : 0) : 0) : temporalBias;
+      const recUse = nowAsk && entityHit && hasTopic && !topicHit ? Math.min(rec, 0.45) : rec;
+      const score = (W.c * Math.max(0, c) + W.lex * lex + W.imp * (m.importance || 0) + W.rec * recUse + bonus + quoteBonus + timeBias) * cool * era * settled * retiredMult * worn;
       // 상황이 담긴 말("이안, 크림 수프 먹어 봐")에서 불린 사람에게 늘 따라붙는 것 — 점수가 낮아도 후보에 남긴다 (아래에서 자리를 따로 준다)
       const situationalLasting = !!(m.lasting && !m.retired && entityHit && !selfOnly && !casual && !shortQ && !pastQ && !earlyQ && substance >= 2);
       if (score < cfg.minScore && !situationalLasting) continue;

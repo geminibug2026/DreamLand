@@ -1,0 +1,1 @@
+import{Ib as e,Ux as t,zb as n}from"./boot-BuLiZV_u.js";var r=e=>e instanceof Error?e.message:String(e),i=()=>{n.page===`home`?t(`chars`,null):e()};export{i as n,r as t};
