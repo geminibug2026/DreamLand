@@ -12783,5 +12783,20 @@
   "memoria.audit.job.passage": "Filing a passage…",
   "memoria.overview.sec.stillSecret": "Still secret",
   "memoria.overview.sec.updates": "Ledger updates",
-  "memoria.story.tile.dayNo": "Day {n}"
+  "memoria.story.tile.dayNo": "Day {n}",
+  "engine.provider.copilot.note": "Sign in with GitHub to use the models in your Copilot subscription. Works only when Dreamland runs with its server (start.bat · start.sh). If a model isn't in the list, type its ID into the model field.",
+  "engine.err.copilotAuth": "GitHub Copilot authentication failed: {why}",
+  "engine.err.copilotNoKey": "GitHub sign-in is required. Press \"Sign in with GitHub\" in the connection settings.",
+  "engine.err.copilotNeedsServer": "GitHub Copilot can only be connected when Dreamland runs with its server. Start it on a PC with start.bat (or sh start.sh).",
+  "conns.copilot.section": "Sign in with GitHub",
+  "conns.copilot.hint": "Sign in with the GitHub account that has Copilot. Press the button to get a code, then enter it on the GitHub page to connect. Sign in again to switch accounts.",
+  "conns.copilot.login": "Sign in with GitHub",
+  "conns.copilot.relogin": "Sign in again (switch account)",
+  "conns.copilot.code": "Code",
+  "conns.copilot.copied": "Code copied",
+  "conns.copilot.open": "Enter the code on GitHub",
+  "conns.copilot.waiting": "The code has been copied. Enter it on the GitHub page and approve; this screen continues on its own. Waiting…",
+  "conns.copilot.done": "Signed in with GitHub",
+  "conns.copilot.expired": "The code expired. Please sign in again.",
+  "conns.copilot.keyLabel": "GitHub token (filled in automatically when you sign in)"
 }

@@ -46,11 +46,47 @@ function KeyField({ c, def, api }: { c: Conn; def: Provider; api: EditorApi }) {
   // 칸을 떠나거나 Enter 를 누를 때 저장한다 (글자마다가 아니라)
   useEffect(() => { const el = inp.current, on = () => void fn.current(); el?.addEventListener('change', on); return () => el?.removeEventListener('change', on); }, []);
   const where = held ? t('conns.key.whereServer', { hosts: (Secrets.items[c.id]?.apiKey?.hosts || []).join(', ') || t('conns.key.noHost') }) : Secrets.ok ? t('conns.key.whereMoving') : Vault.on ? t('conns.key.whereEncrypted') : t('conns.key.whereBrowser');
-  return <div className="field key-field"><span className="field-label">{def.kind === 'vertex' ? t('conns.key.labelVertex') : def.keyless ? t('conns.key.labelOptional') : t('conns.key.label')}</span>
+  return <div className="field key-field"><span className="field-label">{c.provider === 'copilot' ? t('conns.copilot.keyLabel') : def.kind === 'vertex' ? t('conns.key.labelVertex') : def.keyless ? t('conns.key.labelOptional') : t('conns.key.label')}</span>
     {saved ? <div className="key-state"><Icon name="lock" size={15} /><b>{t('conns.key.savedBadge')}</b><code>{'••••••••' + (keyTail(c) || '')}</code><span className="key-where">{whereTag(held)}</span>
       <Btn label={t('conns.key.clear')} cls="ghost" onClick={async () => { if (!(await confirmBox(t('conns.key.clearConfirm'), t('conns.key.clear'), true))) return; if (held) await Secrets.del(c.id, 'apiKey'); c.apiKey = ''; await api.save(); api.refresh(); }} /></div> : null}
     <input className="inp" ref={inp} type="password" autoComplete="off" spellCheck={false} placeholder={saved ? t('conns.key.replacePh') : t('conns.key.pastePh')} onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); void commit(); } }} />
     <small className="hint">{t('conns.key.hint', { where })}</small>
+  </div>;
+}
+
+/** GitHub Copilot: GitHub 기기 로그인으로 토큰을 받아 키 칸에 넣는다 (받은 토큰은 다른 키와 똑같이 보관한다) */
+function CopilotLogin({ c, def, api }: { c: Conn; def: Provider; api: EditorApi }) {
+  const { Secrets } = core;
+  const [st, setSt] = useState<{ code: string; uri: string } | null>(null), [busy, setBusy] = useState(false), run = useRef(0);
+  useEffect(() => () => { run.current++; }, []);   // 화면을 떠나면 묻기를 멈춘다
+  const stop = () => { run.current++; setSt(null); setBusy(false); };
+  const start = async () => {
+    const me = ++run.current; setBusy(true);
+    try {
+      const d = await engine.copilotLoginStart(); if (me !== run.current) return;
+      setSt({ code: d.user_code, uri: d.verification_uri });
+      try { await navigator.clipboard?.writeText(d.user_code); } catch { /* 복사가 막혀 있으면 화면의 코드를 보고 넣는다 */ }
+      let wait = d.interval; const until = Date.now() + d.expires_in * 1000;
+      for (;;) {
+        await new Promise(r => setTimeout(r, wait * 1000 + 300)); if (me !== run.current) return;
+        if (Date.now() > until) throw new Error(t('conns.copilot.expired'));
+        const r = await engine.copilotLoginPoll(d.device_code); if (me !== run.current) return;
+        if (r.slow) wait += 5;
+        if (!r.token) continue;
+        if (Secrets.is(c.apiKey)) await Secrets.del(c.id, 'apiKey');
+        c.apiKey = Secrets.on ? await Secrets.put(c.id, 'apiKey', r.token, Secrets.hostsFor(c, def.base || ''), c.name) : r.token;
+        engine.copilotForget(c.id); await api.save(); toast(t('conns.copilot.done'), 'ok'); stop(); api.refresh(); return;
+      }
+    } catch (e) { if (me === run.current) { toast(errMsg(e), 'err'); stop(); } }
+  };
+  return <div className="card sa-box"><h3 className="form-sec">{t('conns.copilot.section')}</h3>
+    <p className="hint">{t('conns.copilot.hint')}</p>
+    {st ? <div className="col">
+      <div className="key-state"><b>{t('conns.copilot.code')}</b><code>{st.code}</code>
+        <Btn label={t('common.copy')} ic="copy" cls="ghost" onClick={() => { void navigator.clipboard?.writeText(st.code).then(() => toast(t('conns.copilot.copied'), 'ok')).catch(() => { }); }} /></div>
+      <div className="row wrap"><a className="btn primary" style={{ textDecoration: 'none' }} href={st.uri} target="_blank" rel="noopener noreferrer">{t('conns.copilot.open')}</a><Btn label={t('common.cancel')} cls="ghost" onClick={stop} /></div>
+      <small className="hint">{t('conns.copilot.waiting')}</small>
+    </div> : <div className="row wrap"><Btn label={c.apiKey ? t('conns.copilot.relogin') : t('conns.copilot.login')} ic="plug" cls={c.apiKey ? 'ghost' : 'primary'} onClick={() => { if (!busy) void start(); }} /></div>}
   </div>;
 }
 
@@ -149,6 +185,7 @@ function ConnEditor({ c, api }: { c: Conn; api: EditorApi }) {
     {def.kind === 'tts' ? <TtsConnBody c={c} api={api} keyField={<KeyField c={c} def={def} api={api} />} /> : <>
     {def.note && <p className="hint">{def.note}</p>}
     {def.kind !== 'mock' && <Form obj={c} defs={[{ k: 'baseUrl', label: t('conns.url'), ph: def.base || def.ph || 'https://…/v1', hint: def.base ? t('conns.urlHint') : t('conns.urlRequired') }]} onChange={sv} />}
+    {c.provider === 'copilot' && <CopilotLogin c={c} def={def} api={api} />}
     <KeyField c={c} def={def} api={api} />
     {def.kind === 'vertex' && <div className="card sa-box"><h3 className="form-sec">{t('conns.sa.section')}</h3>
       <p className="hint">{t('conns.sa.sectionHint')}</p>

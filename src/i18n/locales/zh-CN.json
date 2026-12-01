@@ -12673,5 +12673,20 @@
   "memoria.audit.job.passage": "正在记一段…",
   "memoria.overview.sec.stillSecret": "仍要保守的秘密",
   "memoria.overview.sec.updates": "变动的条目",
-  "memoria.story.tile.dayNo": "第 {n} 天"
+  "memoria.story.tile.dayNo": "第 {n} 天",
+  "engine.provider.copilot.note": "使用 GitHub 账号登录后，即可使用所订阅 Copilot 的模型。仅在通过 Dreamland 服务器（start.bat · start.sh）运行时可以连接。列表中没有的模型，可在模型栏中直接填写 ID。",
+  "engine.err.copilotAuth": "GitHub Copilot 认证失败：{why}",
+  "engine.err.copilotNoKey": "需要登录 GitHub。请在连接设置中点击“使用 GitHub 登录”。",
+  "engine.err.copilotNeedsServer": "GitHub Copilot 仅在通过 Dreamland 服务器运行时可以连接。请在电脑上用 start.bat（或 sh start.sh）运行。",
+  "conns.copilot.section": "使用 GitHub 登录",
+  "conns.copilot.hint": "使用已订阅 Copilot 的 GitHub 账号登录。点击按钮后会显示代码，在 GitHub 页面输入该代码即可连接。切换账号时重新登录即可。",
+  "conns.copilot.login": "使用 GitHub 登录",
+  "conns.copilot.relogin": "重新登录（切换账号）",
+  "conns.copilot.code": "代码",
+  "conns.copilot.copied": "已复制代码",
+  "conns.copilot.open": "在 GitHub 输入代码",
+  "conns.copilot.waiting": "代码已复制。在 GitHub 页面输入代码并授权后，这里会自动继续。等待中…",
+  "conns.copilot.done": "GitHub 登录完成",
+  "conns.copilot.expired": "代码已过期，请重新登录。",
+  "conns.copilot.keyLabel": "GitHub 令牌（登录后自动填入）"
 }

@@ -12673,5 +12673,20 @@
   "memoria.audit.job.passage": "대목 적는 중…",
   "memoria.overview.sec.stillSecret": "지킬 비밀",
   "memoria.overview.sec.updates": "달라진 줄",
-  "memoria.story.tile.dayNo": "{n}일째"
+  "memoria.story.tile.dayNo": "{n}일째",
+  "engine.provider.copilot.note": "GitHub 계정으로 로그인하면 구독 중인 Copilot 의 모델을 씁니다. 드림랜드 서버(start.bat · start.sh)로 실행할 때만 연결됩니다. 모델 목록에 없는 모델은 모델 칸에 ID 를 직접 적으면 됩니다.",
+  "engine.err.copilotAuth": "GitHub Copilot 인증 실패: {why}",
+  "engine.err.copilotNoKey": "GitHub 로그인이 필요합니다. 연결 설정에서 \"GitHub 로 로그인\"을 눌러 주세요.",
+  "engine.err.copilotNeedsServer": "GitHub Copilot 은 드림랜드 서버로 실행할 때만 연결할 수 있습니다. PC 에서 start.bat (또는 sh start.sh)으로 실행해 주세요.",
+  "conns.copilot.section": "GitHub 로 로그인",
+  "conns.copilot.hint": "Copilot 을 구독 중인 GitHub 계정으로 로그인합니다. 버튼을 누르면 코드가 나오고, GitHub 페이지에 그 코드를 넣으면 연결됩니다. 다른 계정으로 바꿀 때도 다시 로그인하면 됩니다.",
+  "conns.copilot.login": "GitHub 로 로그인",
+  "conns.copilot.relogin": "다시 로그인 (계정 바꾸기)",
+  "conns.copilot.code": "코드",
+  "conns.copilot.copied": "코드를 복사했습니다",
+  "conns.copilot.open": "GitHub 에서 코드 입력하기",
+  "conns.copilot.waiting": "코드는 복사해 두었습니다. GitHub 페이지에서 코드를 넣고 허용하면 여기로 자동으로 이어집니다. 기다리는 중…",
+  "conns.copilot.done": "GitHub 로그인이 끝났습니다",
+  "conns.copilot.expired": "코드가 만료됐습니다. 다시 로그인해 주세요.",
+  "conns.copilot.keyLabel": "GitHub 토큰 (로그인하면 자동으로 채워집니다)"
 }

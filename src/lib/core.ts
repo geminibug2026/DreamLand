@@ -391,6 +391,7 @@ export const Secrets = {
   hostsFor(conn: Partial<Conn> | null | undefined, fallback = '') {
     const out: string[] = []; for (const u of [...String(conn?.baseUrl || '').split(/[\s,]+/), fallback]) { try { if (u) out.push(new URL(u).hostname); } catch { } }   // 주소가 여럿(중계 여러 개)이면 모두
     if (conn?.provider === 'vertexai' || /aiplatform\.googleapis\.com/.test(fallback)) out.push('googleapis.com');
+    if (conn?.provider === 'copilot') out.push('api.github.com');   // GitHub 토큰은 Copilot 토큰으로 바꾸는 곳에만 보낸다
     return [...new Set(out)];
   },
   /** 브라우저에 남아 있는 키를 서버로 옮긴다. 옮긴 수를 돌려준다 */

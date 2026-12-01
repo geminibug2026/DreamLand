@@ -1096,6 +1096,7 @@ export const PROVIDERS: Record<string, ProviderDef> = {
   anthropic: P('Anthropic (Claude)', '주요', 'https://api.anthropic.com', ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5', 'claude-fable-5-2', 'claude-fable-5-1', 'claude-opus-5', 'claude-sonnet-5', 'claude-opus-4-8', 'claude-opus-4-7', 'claude-opus-4-6', 'claude-sonnet-4-6', 'claude-haiku-4-5'], { kind: 'anthropic' }),
   google: P('Google AI Studio (Gemini)', '주요', 'https://generativelanguage.googleapis.com', ['gemini-4-hydrogen', 'gemini-4-neon', 'gemini-4-carbon', 'gemini-4-argon', 'gemini-3.7-flash', 'gemini-3.6-flash', 'gemini-3.5-flash', 'gemini-3.5-flash-lite', 'gemini-3.1-pro-preview', 'gemini-3.1-flash-lite', 'gemini-3-flash-preview', 'gemini-2.5-pro', 'gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemma-4-31b-it'], { kind: 'google' }),
   openrouter: P('OpenRouter', '주요', 'https://openrouter.ai/api/v1', [], { samplers: true }),
+  copilot: P('GitHub Copilot', '주요', 'https://api.githubcopilot.com', [], { note: 'GitHub 계정으로 로그인하면 구독 중인 Copilot 의 모델을 씁니다. 드림랜드 서버(start.bat · start.sh)로 실행할 때만 연결됩니다.' }),
   // 클라우드
   vertexai: P('Google Vertex AI (익스프레스 키)', '클라우드', 'https://aiplatform.googleapis.com', ['gemini-4-hydrogen', 'gemini-4-neon', 'gemini-4-carbon', 'gemini-4-argon', 'gemini-3.7-flash', 'gemini-3.6-flash', 'gemini-3.5-flash', 'gemini-3.1-pro-preview', 'gemini-3-flash-preview', 'gemini-2.5-pro', 'gemini-2.5-flash', 'claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5'], { kind: 'vertex' }),
   azure: P('Azure OpenAI', '클라우드', '', [], { kind: 'azure', ph: 'https://내리소스.openai.azure.com', note: '모델 칸에는 배포(deployment) 이름을 넣습니다.' }),
@@ -1146,7 +1147,7 @@ export const PROVIDERS: Record<string, ProviderDef> = {
   mock: P('연습용 에코 (키 불필요)', '기타', '', ['echo'], { kind: 'mock', keyless: true }),
 };
 // 화면에 보이는 이름 · 안내 · 자리 표시 글은 부를 때마다 지금 언어로 (group 은 한국어 id 그대로 — 그리는 쪽이 번역한다)
-for (const [id, f, k] of [['vertexai', 'name', 'vertexai.name'], ['azure', 'ph', 'azure.ph'], ['azure', 'note', 'azure.note'], ['workers_ai', 'ph', 'workers_ai.ph'], ['bedrock', 'name', 'bedrock.name'], ['bedrock', 'note', 'bedrock.note'], ['zai_coding', 'name', 'zai_coding.name'],
+for (const [id, f, k] of [['vertexai', 'name', 'vertexai.name'], ['azure', 'ph', 'azure.ph'], ['azure', 'note', 'azure.note'], ['workers_ai', 'ph', 'workers_ai.ph'], ['copilot', 'note', 'copilot.note'], ['bedrock', 'name', 'bedrock.name'], ['bedrock', 'note', 'bedrock.note'], ['zai_coding', 'name', 'zai_coding.name'],
   ['horde', 'note', 'horde.note'], ['novelai', 'name', 'novelai.name'], ['novelai', 'note', 'novelai.note'], ['koboldclassic', 'name', 'koboldclassic.name'], ['textcomp', 'name', 'textcomp.name'], ['textcomp', 'note', 'textcomp.note'], ['custom', 'name', 'custom.name'], ['mock', 'name', 'mock.name']] as const)
   Object.defineProperty(PROVIDERS[id], f, { get: () => tr('engine.provider.' + k), enumerable: true, configurable: true });
 const defOf = (c: Conn) => PROVIDERS[c.provider] || PROVIDERS.custom;
@@ -1157,6 +1158,51 @@ const num = (v: unknown): v is Num => v !== null && v !== '' && v !== undefined 
 const jsonOr = <T extends object>(text: unknown, fallback: T): T => { if (!text || !String(text).trim()) return fallback; try { const j = JSON.parse(text as string); return j && typeof j === 'object' ? j : fallback; } catch { return fallback; } };
 const errMsg = (e: unknown) => (e as { message?: unknown } | null)?.message;
 const errName = (e: unknown) => (e as { name?: unknown } | null)?.name;
+
+// ── GitHub Copilot ──
+// GitHub 로그인 토큰(기기 코드로 받은 것)을 Copilot 용 짧은 토큰으로 바꿔 쓴다. GitHub 쪽은 브라우저에서 바로 부를 수 없어 모두 드림랜드 서버를 거친다
+const COPILOT_CLIENT = 'Iv1.b507a08c87ecfe98';
+const COPILOT_HEADERS: Record<string, string> = { 'Editor-Version': 'vscode/1.104.1', 'Editor-Plugin-Version': 'copilot-chat/0.31.2', 'Copilot-Integration-Id': 'vscode-chat', 'User-Agent': 'GitHubCopilotChat/0.31.2', 'X-GitHub-Api-Version': '2025-04-01' };
+const isCopilot = (c: Conn | null | undefined) => c?.provider === 'copilot';
+const copilotCache = new Map<string, { token: string; api: string; exp: number }>();
+/** GitHub 로 보내는 요청 (서버를 거친다). 서버가 없으면 까닭을 알린다 */
+async function ghFetch(req: { url: string; method?: string; headers?: Record<string, string>; body?: unknown }, signal?: AbortSignal | null): Promise<Response> {
+  if (Server.web && !Server.app) throw new Error(tr('engine.err.copilotNeedsServer'));
+  try { return await Server.proxy(req, signal); }
+  catch (e) { if (errName(e) === 'AbortError') throw e; throw Object.assign(new Error(tr('engine.err.connect', { why: (e as { raw?: string }).raw || errMsg(e) })), { net: true }); }
+}
+interface CopilotTokenJson { token?: string; expires_at?: number; refresh_in?: number; endpoints?: { api?: string }; message?: string; error?: string; error_details?: { message?: string } }
+/** Copilot 용 토큰과 보낼 주소. 토큰은 30분쯤 가므로 끝나기 조금 전까지 들고 쓴다 */
+async function copilotToken(conn: Conn, signal?: AbortSignal | null): Promise<{ token: string; api: string }> {
+  if (!conn.apiKey) throw new Error(tr('engine.err.copilotNoKey'));
+  const key = conn.id + '|' + conn.apiKey, hit = copilotCache.get(key);
+  if (hit && hit.exp > Date.now() + 120000) return hit;
+  const r = await ghFetch({ url: 'https://api.github.com/copilot_internal/v2/token', method: 'GET', headers: { Authorization: 'token ' + conn.apiKey, Accept: 'application/json', ...COPILOT_HEADERS } }, signal);
+  const j: CopilotTokenJson = await r.json().catch(() => ({}));
+  if (!r.ok || !j.token) throw Object.assign(new Error(tr('engine.err.copilotAuth', { why: j.error_details?.message || j.message || j.error || r.status })), { status: r.status });
+  const own = String(conn.baseUrl || '').trim().replace(/\/+$/, '');   // 주소를 직접 적었으면 그곳으로
+  const rec = { token: j.token, api: own || String(j.endpoints?.api || PROVIDERS.copilot.base).replace(/\/+$/, ''), exp: j.expires_at ? j.expires_at * 1000 : Date.now() + 25 * 60000 };
+  copilotForget(conn.id); copilotCache.set(key, rec); return rec;
+}
+/** 다시 로그인했을 때: 들고 있던 Copilot 토큰을 버린다 (다른 계정일 수 있다) */
+export const copilotForget = (id: string) => { for (const k of copilotCache.keys()) if (k.startsWith(id + '|')) copilotCache.delete(k); };
+export interface CopilotLogin { device_code: string; user_code: string; verification_uri: string; interval: number; expires_in: number }
+/** GitHub 기기 로그인 시작: 사용자가 verification_uri 에서 user_code 를 넣는다 */
+export async function copilotLoginStart(): Promise<CopilotLogin> {
+  const r = await ghFetch({ url: 'https://github.com/login/device/code', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: { client_id: COPILOT_CLIENT, scope: 'read:user' } });
+  const j = await r.json().catch(() => ({})) as Partial<CopilotLogin> & { error_description?: string; error?: string };
+  if (!r.ok || !j.device_code || !j.user_code) throw new Error(tr('engine.err.copilotAuth', { why: j.error_description || j.error || r.status }));
+  return { device_code: j.device_code, user_code: j.user_code, verification_uri: j.verification_uri || 'https://github.com/login/device', interval: Math.max(1, +(j.interval || 5)), expires_in: +(j.expires_in || 900) };
+}
+/** 로그인을 마쳤는지 한 번 묻는다. 아직이면 null (slow 는 더 천천히 물으라는 뜻), 끝났으면 토큰 */
+export async function copilotLoginPoll(deviceCode: string): Promise<{ token?: string; slow?: boolean }> {
+  const r = await ghFetch({ url: 'https://github.com/login/oauth/access_token', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: { client_id: COPILOT_CLIENT, device_code: deviceCode, grant_type: 'urn:ietf:params:oauth:grant-type:device_code' } });
+  const j = await r.json().catch(() => ({})) as { access_token?: string; error?: string; error_description?: string };
+  if (j.access_token) return { token: j.access_token };
+  if (j.error === 'authorization_pending') return {};
+  if (j.error === 'slow_down') return { slow: true };
+  throw new Error(tr('engine.err.copilotAuth', { why: j.error_description || j.error || r.status }));
+}
 
 // ── Vertex AI 서비스 계정 ──
 const tokenCache = new Map<string, { token: string; exp: number }>();
@@ -1323,7 +1369,7 @@ async function callOnce(conn: Conn, url: string, { method = 'POST', headers = {}
       if (Server.web || Server.app) throw new Error(tr('engine.err.viaNeedsServer'));
       res = await Server.proxy({ url, method, headers, body, via }, signal);
     }
-    else if (conn.proxy) res = await Server.proxy({ url, method, headers, body }, signal);
+    else if (conn.proxy || isCopilot(conn)) res = await Server.proxy({ url, method, headers, body }, signal);   // Copilot 은 브라우저에서 바로 부를 수 없다
     else res = await fetch(url, { method, headers, body: body ? JSON.stringify(body) : undefined, signal });
   } catch (e) {
     if (errName(e) === 'AbortError') throw e;
@@ -1482,7 +1528,7 @@ function parseThink(text: string, rz: ReasonFmt): { text: string; think: string 
 interface AnthEvent { type?: string; delta?: { type?: string; text?: string; thinking?: string; stop_reason?: string }; usage?: unknown; message?: { usage?: unknown }; error?: { message?: string } }
 interface AnthJson { content?: { type: string; text?: string; thinking?: string; name?: string; input?: unknown }[]; stop_reason?: string; usage?: unknown }
 interface GemJson { error?: { code?: Num; message?: string }; candidates?: { content?: { parts?: { thought?: boolean; text?: string; functionCall?: { name?: string; args?: unknown } }[] }; finishReason?: string }[]; promptFeedback?: { blockReason?: string }; usageMetadata?: unknown }
-interface OaiChoice { text?: string; finish_reason?: string; message?: { content?: string; reasoning_content?: string; reasoning?: string; tool_calls?: { function?: { name?: string; arguments?: string } }[] }; delta?: { content?: unknown; reasoning_content?: string; reasoning?: string } }
+interface OaiChoice { text?: string; finish_reason?: string; message?: { content?: string; reasoning_content?: string; reasoning?: string; reasoning_text?: string; tool_calls?: { function?: { name?: string; arguments?: string } }[] }; delta?: { content?: unknown; reasoning_content?: string; reasoning?: string; reasoning_text?: string } }
 interface OaiJson { error?: { message?: string }; choices?: OaiChoice[]; usage?: unknown }
 export interface StreamOpts { signal?: AbortSignal; onText?: (t: string) => void; onThink?: (t: string) => void; /** 터미널 로그에 적을 호출 이름 */ label?: string }
 export interface StreamResult { text: string; think: string; finish: string | undefined; usage: unknown; /** structured.tool 로 부른 도구의 인자 (JSON 글) */ tool?: string }
@@ -1823,13 +1869,20 @@ async function streamChatRaw(conn: Conn | null | undefined, Pin: Params, message
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
   if (conn.apiKey) { if (kind === 'azure') headers['api-key'] = conn.apiKey; else headers.Authorization = 'Bearer ' + conn.apiKey; }
   if (conn.provider === 'openrouter') { headers['X-Title'] = 'Dreamland'; headers['HTTP-Referer'] = location.origin; }
-  const url = kind === 'azure' ? base.replace(/\/openai(\/v1)?$/, '') + '/openai/v1/chat/completions' : base + '/chat/completions';
+  let url = kind === 'azure' ? base.replace(/\/openai(\/v1)?$/, '') + '/openai/v1/chat/completions' : base + '/chat/completions';
+  if (isCopilot(conn)) {
+    const ct = await copilotToken(conn, signal);
+    Object.assign(headers, COPILOT_HEADERS, { Authorization: 'Bearer ' + ct.token, 'Openai-Intent': 'conversation-panel', 'X-Initiator': 'user' });
+    if (shaped.some(m => m.images?.length)) headers['Copilot-Vision-Request'] = 'true';
+    url = ct.api + '/chat/completions';
+  }
   let res: Response;
   for (let tries = 0; ; tries++) {
     try { res = await call(conn, url, { headers, body, signal }); break; }
     catch (e) {
       // 모델이 거절하는 선택 필드(패널티 · stream_options · 생각 몫을 얹은 max_tokens)는 빼고 다시 한 번 보낸다
       const mk = official ? 'max_completion_tokens' : 'max_tokens', st = (e as { status?: number }).status, msg = String((e as Error).message || '');
+      if (st === 401 && isCopilot(conn)) copilotForget(conn.id);   // 토큰이 일찍 끝났다: 다음 요청에서 새로 받는다
       if (tries < 3 && [400, 422].includes(st as number) && (body.frequency_penalty !== undefined || body.presence_penalty !== undefined || body.repetition_penalty !== undefined) && /penalty|frequency_penalty|presence_penalty|repetition_penalty/i.test(msg)) {
         noPenalty.add(penKey);
         delete body.frequency_penalty; delete body.presence_penalty; delete body.repetition_penalty;
@@ -1848,7 +1901,7 @@ async function streamChatRaw(conn: Conn | null | undefined, Pin: Params, message
   }
   if (!stream) {
     const j: OaiJson = await res.json(); const m = j.choices?.[0]?.message || {};
-    putThink(m.reasoning_content || m.reasoning || ''); put(m.content || '');
+    putThink(m.reasoning_content || m.reasoning || m.reasoning_text || ''); put(m.content || '');
     const call0 = st?.tool ? [...(m.tool_calls || [])].reverse().find(c => c.function?.name === st.tool!.name) : undefined;
     return { text, think, finish: j.choices?.[0]?.finish_reason, usage: j.usage, tool: call0?.function?.arguments ?? undefined };
   }
@@ -1856,7 +1909,7 @@ async function streamChatRaw(conn: Conn | null | undefined, Pin: Params, message
     const ev = evRaw as OaiJson;
     if (ev.error) throw new Error(tr('engine.err.api', { why: ev.error.message || JSON.stringify(ev.error) }));
     const d = ev.choices?.[0]?.delta || {};
-    putThink(d.reasoning_content || d.reasoning || '');
+    putThink(d.reasoning_content || d.reasoning || d.reasoning_text || '');   // reasoning_text: Copilot
     put(typeof d.content === 'string' ? d.content : '');
     if (ev.choices?.[0]?.finish_reason) finish = ev.choices[0].finish_reason;
     if (ev.usage) usage = ev.usage; else if ((ev.choices?.[0] as { usage?: unknown } | undefined)?.usage) usage = (ev.choices![0] as { usage?: unknown }).usage;
@@ -1895,6 +1948,12 @@ export async function listModels(conn: Conn): Promise<string[]> {
   if (def.kind === 'google') {
     const r = await call(conn, base + '/v1beta/models?pageSize=200', { method: 'GET', headers: { 'x-goog-api-key': conn.apiKey as string } });
     return ((await r.json()) as { models: { name: string; supportedGenerationMethods?: string[] }[] }).models.filter(m => (m.supportedGenerationMethods || []).includes('generateContent')).map(m => m.name.replace(/^models\//, ''));
+  }
+  if (isCopilot(conn)) {   // 채팅으로 부를 수 있는 것만. 고르기 창에 나오는 모델을 앞에
+    const ct = await copilotToken(conn);
+    const j = await (await call(conn, ct.api + '/models', { method: 'GET', headers: { ...COPILOT_HEADERS, Authorization: 'Bearer ' + ct.token } })).json() as { data?: { id?: string; model_picker_enabled?: boolean; capabilities?: { type?: string }; supported_endpoints?: string[] }[] };
+    const ok = (j.data || []).filter(m => m.id && (!m.capabilities?.type || m.capabilities.type === 'chat') && (!m.supported_endpoints?.length || m.supported_endpoints.includes('/chat/completions')));
+    return [...new Set([...ok.filter(m => m.model_picker_enabled), ...ok].map(m => m.id as string))];
   }
   const headers: Record<string, string> = !conn.apiKey ? {} : def.kind === 'azure' ? { 'api-key': conn.apiKey } : { Authorization: 'Bearer ' + conn.apiKey };
   const url = def.kind === 'azure' ? base.replace(/\/openai(\/v1)?$/, '') + '/openai/v1/models' : base + '/models';
