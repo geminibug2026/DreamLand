@@ -128,7 +128,7 @@ function mustHaveRead(kind: keyof typeof READERS, id: string, ...refKeys: string
 /** 장기기억 설정 가운데 조수가 바꿔도 되는 것 (범위는 장기기억 설정 화면과 같다). 사서 연결 · 임베딩 연결 · 프롬프트 · 세트 관리는 넣지 않는다.
  *  세트가 적용 중인 대화에서 바꾸면 그 세트의 값이 바뀐다 (장기기억 설정 화면과 같다) */
 export const MEM_SETTINGS: Record<string, 'b' | 's' | [number, number] | string[]> = Object.fromEntries(Object.entries({
-  supervisor: 'b', autoHide: 'b', keepTurns: [1, 1000], hideUnit: [1, 500], preserveRecent: [1, 500], recordDelay: [0, 20], trim: 'b', keepRecent: [2, 2000], summaryContextCount: [-1, 50],
+  supervisor: 'b', autoHide: 'b', hideAtOnce: 'b', keepTurns: [1, 1000], hideUnit: [1, 500], preserveRecent: [1, 500], recordDelay: [0, 20], trim: 'b', keepRecent: [2, 2000], summaryContextCount: [-1, 50],
   associative: 'b', audit: 'b', refProfile: 'b', refLore: 'b', cast: 'b', lockEdited: 'b', items: 'b', milestones: 'b', storyClock: 'b',
   skipOoc: 'b', dueDates: 'b', presentNow: 'b', guardSecrets: 'b', timeRoles: 'b', evidence: 'b', recallTune: 'b', storyDates: 'b', sceneCards: [0, 2], mindLines: [0, 3], chapterRecall: 'b',
   responseTokens: [256, 65536], reasoningHeadroom: [0, 32768],

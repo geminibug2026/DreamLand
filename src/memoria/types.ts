@@ -205,7 +205,7 @@ export interface Cfg {
   /** 회상 · 꿈 · 전해 들은 이야기를 표시해 지금 상태를 바꾸지 않게 · 중요한 기록의 근거 글귀를 원문과 맞춰 보기 */
   timeRoles?: boolean; evidence?: boolean;
   /** 회상 다듬기 — 짧은 입력에 직전 장면 섞기 · 질문 종류별 비중 · 흔한 결 거르기 */ recallTune?: boolean; /** 임베딩 평균을 빼고 견주기 (recallTune 이 켜져 있을 때) */ embedCenter?: boolean;
-  trim: boolean; keepRecent: number; /** 자동 숨김: 늘 원문으로 둘 최근 답변 수 · 그보다 옛것을 몇 개씩 묶어 숨기나 */ keepTurns: number; hideUnit: number; /** 옛 묶음 떠올리기 (기본 끔) */ chapterRecall: boolean; autoHide: boolean; preserveRecent: number;
+  trim: boolean; keepRecent: number; /** 자동 숨김: 늘 원문으로 둘 최근 답변 수 · 그보다 옛것을 몇 개씩 묶어 숨기나 */ keepTurns: number; hideUnit: number; /** 묶음을 기다리지 않고 요약된 것은 바로 숨긴다 */ hideAtOnce: boolean; /** 옛 묶음 떠올리기 (기본 끔) */ chapterRecall: boolean; autoHide: boolean; preserveRecent: number;
   supervisor: boolean; associative: boolean; authorizePrivate: boolean; perspective: string; audit: boolean; reasoningHeadroom: number;
   position: string; depth: number; prompt: string;
   embed: { mode: string; connId: string; model: string; floor: number; kind?: string; [k: string]: unknown };

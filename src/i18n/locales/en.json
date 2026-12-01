@@ -2857,6 +2857,8 @@
   "memoria.config.basic.autoHide.hintBold": "hidden",
   "memoria.config.basic.autoHide.hintAfter": " to save context tokens. It never hides everything at once: recent messages always stay as text (“Messages always kept visible” below — yours and the AI's both count) and only older ones are hidden, a step at a time. Nothing is deleted, and turning this or long-term memory off brings them back right away.",
   "memoria.config.basic.autoHide.done": "Kept recent messages and hid only older summarised messages, a step at a time. Turn it off to bring them back right away.",
+  "memoria.config.basic.hideAtOnce.label": "Hide summarised messages right away",
+  "memoria.config.basic.hideAtOnce.hint": "Does not wait for a full step: keeps only “Messages always kept visible” (default 20) and hides every message whose summary is done. Used only while auto-hide is on. Warning: the hidden boundary moves on every reply, so the prompt cache breaks every time — on a connection that uses caching this can cost more, not less. The model also always sees the minimum of original text, so anything a summary got wrong or left out shows at once. To keep the latest exchange from vanishing, at least 10 messages stay visible while this is on, even if the number is set lower.",
   "memoria.config.basic.refProfile.label": "Use card & persona",
   "memoria.config.basic.refProfile.hint": "The librarian and summaries use the character card and persona gist as background. Reduces mix-ups with names and settings.",
   "memoria.config.basic.refLore.label": "Use lorebooks",

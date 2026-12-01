@@ -39,7 +39,7 @@ async function syncOpen(chat: ChatM | null | undefined) {
 }
 // 장기기억 · 자동 숨김을 켜고 끄거나 숨김 단계를 바꾸면 지금 대화에 바로 맞춘다 (끄면 숨겨 둔 원문을 되돌린다 — 끈 뒤에도 숨은 채면 모델이 이야기를 잃는다)
 let openChat = '', hideSig = '';
-const hideSigOf = () => { const c = Memory.cfg(); return [c.enabled, c.autoHide, c.preserveRecent, c.keepTurns, c.hideUnit].join('|'); };
+const hideSigOf = () => { const c = Memory.cfg(); return [c.enabled, c.autoHide, c.preserveRecent, c.keepTurns, c.hideUnit, c.hideAtOnce].join('|'); };
 on<{ memory?: unknown } | undefined>('settings', async patch => {
   if (patch && !('memory' in patch)) return;
   const sig = hideSigOf(); if (sig === hideSig) return; const first = !hideSig; hideSig = sig; if (first || !openChat) return;

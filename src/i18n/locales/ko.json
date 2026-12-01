@@ -2811,6 +2811,8 @@
   "memoria.config.basic.autoHide.hintBold": "숨김",
   "memoria.config.basic.autoHide.hintAfter": " 처리해 컨텍스트 토큰을 절약합니다. 한꺼번에 다 숨기지 않고 최근 메시지는 늘 원문으로 두며(아래 \"늘 보이게 둘 메시지 수\" — 내 말과 답을 합쳐 셉니다), 그보다 오래된 것만 단위만큼씩 숨깁니다. 삭제가 아니라 숨김이며, 이 설정이나 장기기억을 끄면 바로 되돌아옵니다.",
   "memoria.config.basic.autoHide.done": "최근 메시지는 남기고 그보다 오래된 요약된 메시지만 단계대로 숨겼어요. 끄면 바로 되돌아옵니다.",
+  "memoria.config.basic.hideAtOnce.label": "요약된 메시지는 바로 숨기기",
+  "memoria.config.basic.hideAtOnce.hint": "단위만큼 묶일 때까지 기다리지 않고, \"늘 보이게 둘 메시지 수\"(기본 20)만 남긴 채 요약이 끝난 메시지를 곧바로 숨깁니다. \"자동 숨김\"이 켜져 있을 때만 쓰입니다. 주의: 답변마다 숨김 경계가 움직여 프롬프트 캐시가 매번 깨집니다 — 캐시를 쓰는 연결에서는 오히려 비용이 늘 수 있습니다. 모델이 원문으로 보는 대화도 늘 최소한으로 줄어 요약이 틀리거나 빠뜨린 것이 그대로 드러납니다. 직전 대화를 통째로 잃지 않도록, 이 옵션을 켠 동안에는 \"늘 보이게 둘 메시지 수\"를 10 밑으로 내려도 10개는 남깁니다.",
   "memoria.config.basic.refProfile.label": "카드·페르소나 참고",
   "memoria.config.basic.refProfile.hint": "사서·요약이 캐릭터 카드와 페르소나 요지를 배경 자료로 참고합니다. 이름·설정 오해가 줄어듭니다.",
   "memoria.config.basic.refLore.label": "로어북 참고",

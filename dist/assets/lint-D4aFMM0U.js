@@ -1,1 +1,0 @@
-export{r as similar}from"./lint-DC2CDk3s.js";

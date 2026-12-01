@@ -281,7 +281,7 @@ WHAT THE AI SEES
 - topK (10): memories recalled per turn. maxMemories (400): archive size before low-importance ones are pruned.
 - position: split (default: the stable story up front, the changing scene near the chat — good for prompt caching), chat (one block at depth), before (before the main prompt). depth applies to chat.
 - splitInjection (fixed ledger, on) keeps the stable part unchanged between turns so providers can cache it; stableRefreshTurns rebuilds it.
-- autoHide (on): messages already covered by summaries are hidden from the AI, so long chats stay a steady size. keepTurns (20) recent messages (the user's and the AI's both counted) always stay as text, then older ones are hidden hideUnit (20) at a time; preserveRecent always stay. Turn autoHide off only if the user wants the full raw chat sent (expensive, and the oldest messages still drop at the context limit).
+- autoHide (on): messages already covered by summaries are hidden from the AI, so long chats stay a steady size. keepTurns (20) recent messages (the user's and the AI's both counted) always stay as text, then older ones are hidden hideUnit (20) at a time; preserveRecent always stay. hideAtOnce (off) hides summarized messages right away instead of in steps, keeping only keepTurns (never under 10) — it breaks the prompt cache on every reply, so suggest it only when the user asks for it. Turn autoHide off only if the user wants the full raw chat sent (expensive, and the oldest messages still drop at the context limit).
 - trim + keepRecent: alternative to hiding — only the last keepRecent messages are sent.
 
 STORY QUALITY

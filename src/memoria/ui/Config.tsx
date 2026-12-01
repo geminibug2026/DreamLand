@@ -202,6 +202,7 @@ export function Config({ st }: { st: St }) {
         <Tog k="enabled" label={t('memoria.config.basic.enabled.label')} hint={t('memoria.config.basic.enabled.hint')} after={() => st.head()} />
         <Tog k="auto" label={t('memoria.config.basic.auto.label')} hint={t('memoria.config.basic.auto.hint')} />
         <Tog k="autoHide" label={t('memoria.config.basic.autoHide.label')} hint={<>{t('memoria.config.basic.autoHide.hintBefore')}<b>{t('memoria.config.basic.autoHide.hintBold')}</b>{t('memoria.config.basic.autoHide.hintAfter')}</>} after={on => { if (on) toast(t('memoria.config.basic.autoHide.done')); }} />
+        <Tog k="hideAtOnce" label={t('memoria.config.basic.hideAtOnce.label')} hint={t('memoria.config.basic.hideAtOnce.hint')} />
         <Sel k="language" label={t('memoria.config.basic.language.label')} title={t('memoria.config.basic.language.title')} opts={langs} />
         <PerspBox st={st} />
         <StageBox st={st} />
@@ -289,6 +290,7 @@ export function Config({ st }: { st: St }) {
       <Tog k="associative" label={t('memoria.config.basic.associative.label')} hint={t('memoria.config.basic.associative.hint')} />
       <Tog k="autoHide" label={t('memoria.config.basic.autoHide.label')} hint={<>{t('memoria.config.basic.autoHide.hintBefore')}<b>{t('memoria.config.basic.autoHide.hintBold')}</b>{t('memoria.config.basic.autoHide.hintAfter')}</>}
         after={on => { if (on) toast(t('memoria.config.basic.autoHide.done')); }} />
+      <Tog k="hideAtOnce" label={t('memoria.config.basic.hideAtOnce.label')} hint={t('memoria.config.basic.hideAtOnce.hint')} />
       <Tog k="refProfile" label={t('memoria.config.basic.refProfile.label')} hint={t('memoria.config.basic.refProfile.hint')} />
       <Tog k="refLore" label={t('memoria.config.basic.refLore.label')} hint={t('memoria.config.basic.refLore.hint')} />
       <Tog k="audit" label={t('memoria.config.basic.audit.label')} hint={t('memoria.config.basic.audit.hint')} />

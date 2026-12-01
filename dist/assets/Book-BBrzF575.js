@@ -1,1 +1,0 @@
-export{t as openDiary}from"./Book-Co6_NcWX.js";

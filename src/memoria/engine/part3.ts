@@ -739,7 +739,9 @@ export const part3: Part3 & ThisType<MemoryApi> = {
     let last = -1; for (const i of safe) if (i > last) last = i;
     // 메시지 수로 센다 — 내 말과 답을 모두 (직접 숨긴 것은 빼고, 이 기능이 숨긴 것은 넣고)
     const shown: number[] = []; msgs.forEach((m, i) => { if (m && (!m.hidden || m.memHidden)) shown.push(i); });
-    const keep = Math.max(1, Math.round(Number(cfg.keepTurns) || 20)), unit = Math.max(1, Math.round(Number(cfg.hideUnit) || 20));
+    // 바로 숨기기: 묶음 없이 하나씩. 이때는 늘 보이게 둘 수를 10 밑으로 내리지 못한다 (전부 요약된 대화가 통째로 숨겨져 모델이 직전 대화를 못 보는 일을 막는다)
+    const atOnce = cfg.hideAtOnce === true;
+    const keep = Math.max(atOnce ? 10 : 1, Math.round(Number(cfg.keepTurns) || 20)), unit = atOnce ? 1 : Math.max(1, Math.round(Number(cfg.hideUnit) || 20));
     const hideCount = shown.length > keep ? Math.floor((shown.length - keep) / unit) * unit : 0; if (!hideCount) return -1;
     // 내 말만 숨기고 그 답은 남기는 식으로 짝을 가르지 않는다 — 경계가 내 말이면 그 앞의 답까지만
     let end = shown[hideCount - 1]; while (end >= 0 && msgs[end]?.role === 'user') end--;

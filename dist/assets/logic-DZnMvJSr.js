@@ -1,1 +1,0 @@
-export{vt as cfg,Tt as translate}from"./boot-BO-qo1ue.js";
