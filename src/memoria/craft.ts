@@ -1722,10 +1722,11 @@ function koBelowMan(s: string): number | null {
 }
 export function koNumberForms(text: unknown): string[] {
   const out: string[] = [];
-  for (const m of String(text || '').matchAll(/([일이삼사오육칠팔구십백천]+)(만|억)?\s?(원|명|살|개|번|년|달러|평|층|시간|분|퍼센트|프로)?/g)) {
+  // 앞에 다른 한글이 붙어 있으면 수의 머리가 아니다 ("수천만 원"의 "천만")
+  for (const m of String(text || '').matchAll(/(?<![가-힣])([일이삼사오육칠팔구십백천]+)(만|억)?\s?(원|명|살|개|번|년|달러|평|층|시간|분|퍼센트|프로)?/g)) {
     const [, lo, big, counter] = m;
-    if (![...lo].some(ch => ch in KO_UNIT)) continue;   // 자릿수 말이 하나는 있어야 수다 ("이 · 오"는 다른 말이다)
-    if (!(counter || (big && [...lo].length >= 2))) continue;
+    if ([...lo].some(ch => ch in KO_UNIT)) { if (!(counter || (big && [...lo].length >= 2))) continue; }   // "천만에 · 백일"
+    else if (!big || (big === '만' && !counter)) continue;   // 자릿수 말 없이 한 자리 수뿐이면("오만 원 · 일억") 만 · 억이 붙어야 수다. "이만"은 부사이기도 해서 세는 말이 뒤따를 때만
     const n = koBelowMan(lo); if (!n) continue;
     out.push(`${n}${big || ''}`);
   }

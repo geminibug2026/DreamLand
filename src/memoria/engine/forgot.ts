@@ -7,6 +7,7 @@ import type { ChatM, Mem, MemItem, Msg } from '../types';
 import { Memory } from './memory';
 import { cleanStr, low, normKind, overlap, parseLoose, visibleProse } from './base';
 import { contentWords, looseStem, isStopWord, koCommon } from '../craft';
+import { BROAD_CUE } from './lexicon';
 import { excerptsFor, turnRanges } from './auditCore';
 import { track } from './audit';
 import { hostNoteOf } from './ties';
@@ -19,11 +20,11 @@ export function cueFromQuestion(mem: Mem, m: MemItem, h: Pick<ForgotHole, 'ask' 
   const have = low(`${m.summary || ''} ${(m.hints || []).join(' ')}`), add: string[] = [];
   for (const raw of contentWords(`${h.ask || ''} ${h.fact || ''}`)) {
     const w = looseStem(raw);
-    if ([...w].length < 2 || isName(w) || isStopWord(w) || koCommon(w) || have.includes(w) || add.includes(w)) continue;
+    if ([...w].length < 2 || isName(w) || isStopWord(w) || koCommon(w) || BROAD_CUE.has(w) || have.includes(w) || add.includes(w)) continue;
     add.push(w);
   }
   const picked = add.sort((a, b) => b.length - a.length).slice(0, 5);
-  if (picked.length) { m.hints = [...(m.hints || []), ...picked].slice(0, 16); delete m.acv; }   // 단서가 바뀌었으니 단서 임베딩은 다시 잡는다 (내장 벡터는 글에서 다시 잰다)
+  if (picked.length) { m.hints = [...(m.hints || []), ...picked].slice(0, 16); delete m.av; delete m.acv; delete m.avm; }   // 단서가 바뀌었으니 단서 임베딩은 다시 잡는다 (내장 벡터는 글에서 다시 잰다)
   return picked.length;
 }
 

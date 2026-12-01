@@ -11,7 +11,7 @@ import * as MP from '../prompts';
 import { chunkTurnsOf } from './base';
 import { THREAD_KINDS, SECRET_KINDS, withDeadline, hasPhrase, splitClosedLine, isEndedValue, ungroundedFigures, recallCooldown, rareQueryWords, rareStrong, koNumberForms, adjoiningRuns, nestedArcSplits, strayHidden, pickTranscript, transcriptTerms, wordsOf, contentWords, isNoSpaceCjk, looseStem, toSimp, adnominalStems, conceptTags, cjkStop, verbStems, koCommon, enStop, phoneticKey, extractFuriganaForms, crossScriptSame } from '../craft';
 import type { CommonNames } from './lexicon';
-import { lexStats, queryVecOf, bareNamesInText, nameIn, cardNamedIn, toCharGrams, stemSet, lexScore, tokenSim, hintForms, syncSimpMode, chatSense, cueNameList, summaryScriptWithoutNames, assignTurnCues, lockCues, badKoCue, dropLexStats, ONE_CHAR_SKIP, CJK_ONE_CHAR_SKIP, ASK_FILLER, HINT_FILLER, type BgLine, type LexQuery, type CueCtx, ARC_ANCHOR, keyFactsBlock, newCallsIn, peopleLost, lexContentHit, memIndexText, turnLocationMap, summaryLinks, subjectWords, LEX_FUNC_LOW, ONE_CHAR_VERB, ONE_SYL_VERB_FORM, ONE_CHAR_TAILISH, BROAD_CUE, CASUAL_SMALLTALK_RE, FIRST_PERSON_RE, ABOUT_PERSON_RE, KO_FILLER_RE, EN_CHATTER, RECALL_KEEP_RATIO, askedAspects, MEMORY_ASPECTS } from './lexicon';
+import { COMMON_VERB_STEM, lexStats, queryVecOf, bareNamesInText, nameIn, cardNamedIn, toCharGrams, stemSet, lexScore, tokenSim, hintForms, syncSimpMode, chatSense, cueNameList, summaryScriptWithoutNames, assignTurnCues, lockCues, badKoCue, dropLexStats, ONE_CHAR_SKIP, CJK_ONE_CHAR_SKIP, ASK_FILLER, HINT_FILLER, type BgLine, type LexQuery, type CueCtx, ARC_ANCHOR, keyFactsBlock, newCallsIn, peopleLost, lexContentHit, memIndexText, turnLocationMap, summaryLinks, subjectWords, LEX_FUNC_LOW, ONE_CHAR_VERB, ONE_SYL_VERB_FORM, ONE_CHAR_TAILISH, BROAD_CUE, CASUAL_SMALLTALK_RE, FIRST_PERSON_RE, ABOUT_PERSON_RE, KO_FILLER_RE, EN_CHATTER, RECALL_KEEP_RATIO, askedAspects, MEMORY_ASPECTS } from './lexicon';
 import { wantsCues } from './part2';
 import { storyOnly as storyOnlyText } from '../guards';
 import { titleTargets, detectSpeechShift } from '../stage';
@@ -410,7 +410,10 @@ export const part3: Part3 & ThisType<MemoryApi> = {
     const cap = Math.max(3, +cfg.arcMergeAt || 6);
     if (made && mem.chunks.length > cap) {
       try { await this.regroupChunksIntoArcs(chat, mem, signal); } catch (e: any) { if (e?.name === 'AbortError' || signal?.aborted) throw e; console.warn('[장기기억] 안전 상한 재그룹 실패', e); }
-      while (mem.chunks.length > cap && !shouldStop?.()) { const oldest = adjoiningRuns(mem.chunks.slice(0, 4), recorded(mem))[0]; mem.chunks = mem.chunks.slice(oldest.length); await this.pushArcFromChunks(chat, mem, oldest, signal); }   // 사이에 연대기가 낀 묶음끼리는 합치지 않는다
+      while (mem.chunks.length > cap && !shouldStop?.()) { const oldest = adjoiningRuns(mem.chunks.slice(0, 4), recorded(mem))[0]; mem.chunks = mem.chunks.slice(oldest.length);
+        // 혼자 남은 묶음(바로 뒤에 연대기가 있다)은 합칠 것이 없다 — 모델을 부르지 않고 그대로 연대기 칸으로 옮긴다
+        if (oldest.length === 1) { const c = oldest[0]; mem.arcs.push({ id: 'a' + uid(), from: c.from, to: c.to, text: c.text, src: [{ from: c.from, to: c.to, text: c.text }] }); continue; }
+        await this.pushArcFromChunks(chat, mem, oldest, signal); }   // 사이에 연대기가 낀 묶음끼리는 합치지 않는다
     }
     return made;
   },
@@ -1336,7 +1339,20 @@ export const part3: Part3 & ThisType<MemoryApi> = {
       // 매듭지은 일은 직접 꺼내거나 옛일을 물을 때가 아니면 평소 회상의 자리를 크게 양보한다
       const settled = m.closed && !pastQ && !direct && age > 8 ? 0.58 : 1;
       // 물음에 내용이 있는데 이 기억은 사람 이름만 겹쳤다 — 감점은 아래에서. 잡담이 아니고 인물이 맞았으면 그 사람의 넓은 주제어(얼굴 · 집 · 일)도 내용으로 친다
-      const topicHit = specificHintHit || rareHits.length > 0 || conceptHits.length > 0 || apiTopic >= 0.25 || (!!docWords && topicForms.some(w => (!BROAD_CUE.has(w) || (entityHit && !casual)) && docWords.has(w)));
+      // 풀이말 줄기가 맞은 것도 내용이 맞은 것이다 — "듣기라도 한 게 있어?" ↔ "발소리를 들었다"(듣 · 들)는 겉꼴이 달라 낱말로는 안 겹친다.
+      // 물음의 줄기 가운데 이 기억의 풀이말 줄기와 같은 것이 있으면 친다 (하다 · 있다 같은 흔한 풀이말, 이름, 묻는 말은 뺀다). "-기"로 이름씨처럼 쓴 풀이말("듣기라도")의 줄기도 본다
+      const verbHit = () => {
+        const d = lexW.docs.get(m.id); if (!d?.raw || !docWords) return false;
+        const nominal = [...qT].map(w => (String(w).match(/^([가-힣]{1,4})기(?:라도|조차|는|도|만|가|를|나)?$/) || [])[1]).filter(Boolean);
+        let mine: Set<string> | null = null;
+        for (const t of [...qStems, ...nominal]) {
+          if (t.startsWith('~') || (!docWords.has(t) && !nominal.includes(t)) || COMMON_VERB_STEM.has(t) || ONE_CHAR_SKIP.has(t) || ASK_FILLER.has(t) || HINT_FILLER.has(t) || isNameBit(t) || commonNames.has(t)) continue;
+          mine ??= new Set([...d.raw].flatMap(w => verbStems(w)));
+          if (mine.has(t)) return true;
+        }
+        return false;
+      };
+      const topicHit = specificHintHit || rareHits.length > 0 || conceptHits.length > 0 || apiTopic >= 0.25 || (!!docWords && topicForms.some(w => (!BROAD_CUE.has(w) || (entityHit && !casual)) && docWords.has(w))) || (entityHit && hasTopic && verbHit());
       // 물린 옛 사실은 평소엔 뒤로, "처음엔 · 예전엔"을 물으면 오히려 그것이 답이다
       const retiredMult = m.retired ? (earlyQ ? 1.1 : latestQ ? 0.6 : 0.7) : 1;
       // 늘 따라붙는 조건은 단서 · 상황이 실제로 닿았을 때 확실히 앞세운다 (이름만 불린 잡담에는 싣지 않는다)
@@ -1384,7 +1400,9 @@ export const part3: Part3 & ThisType<MemoryApi> = {
         const selfExplains = /(?:때문|바람에|탓에|생겼|넘어져|스쳐|맞아|걸려|두고|이유로|로\s*인해|because|from\s+the|over\s+|due\s+to)/i.test(String(anchor.m.summary || ''));
         const wantBefore = whyQ || beforeQ, wantAfter = afterQ && !beforeQ;
         for (const m of eligible) {
-          if (m.id === anchor.m.id || m.pinned || m.retired || out.triggered.some(t => t.id === m.id) || steppedOut.has(m.id)) continue;
+          // 이름만 겹쳐 내려간 기억(steppedOut)도 여기서는 본다 — "왜 화냈지"의 까닭은 물음과 낱말이 안 겹치는 것이 보통이다.
+          // 앵커가 또렷이 잡힌 뒤 바로 앞뒤 턴 · 같은 사람 · 같은 앎의 범위만 보는 좁은 길이라 딸려 오는 것이 없다
+          if (m.id === anchor.m.id || m.pinned || m.retired || out.triggered.some(t => t.id === m.id)) continue;
           if (!sameKnowledgeScope(m, anchor.m) || m.turn == null) continue;
           const dt = m.turn - anchor.m.turn;
           if (!((wantBefore && dt < 0 && dt >= -2) || (wantAfter && dt > 0 && dt <= 3))) continue;
