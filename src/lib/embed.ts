@@ -31,6 +31,17 @@ export const embedModel = (conn: Partial<Conn> | null | undefined, kind = 'auto'
 function unit(arr: ArrayLike<number> | null | undefined) { const v = Float32Array.from(arr || []); let n = 0; for (const x of v) n += x * x; n = Math.sqrt(n) || 1; for (let k = 0; k < v.length; k++) v[k] /= n; return v; }
 export function cosine(a: ArrayLike<number> | null | undefined, b: ArrayLike<number> | null | undefined) { if (!a || !b || a.length !== b.length) return 0; let s = 0; for (let i = 0; i < a.length; i++) s += a[i] * b[i]; return s; }
 
+/**
+ * 임베딩 모델이 요구하는 말머리 — 묻는 글과 찾을 글을 다른 말머리로 넣어야 제 성능이 나는 모델이 있다 (모델 카드에 적힌 그대로).
+ * 말머리 없이 넣으면 물음과 기록이 같은 종류의 글로 읽혀 닮은 정도가 납작해진다
+ */
+export function embedPrefix(model: string, query: boolean): string {
+  const m = String(model || '').toLowerCase(), ask = 'Instruct: Given a message from an ongoing story, retrieve the earlier moments of that story it brings to mind\nQuery: ';
+  if (m.includes('qwen3-embedding')) return query ? ask : '';
+  if (/(^|[/_.:-])e5([/_.:-]|$)/.test(m)) return m.includes('instruct') ? (query ? ask : '') : (query ? 'query: ' : 'passage: ');
+  if (m.includes('nomic-embed')) return query ? 'search_query: ' : 'search_document: ';
+  return '';
+}
 export interface EmbedOpts { conn?: Conn | null; connId?: string; model?: string; kind?: string; signal?: AbortSignal; timeoutMs?: number; query?: boolean; onProgress?: (done: number, total: number) => void }
 interface EmbedJson {
   embeddings?: unknown; data?: { index?: number; embedding: number[] }[];
@@ -58,10 +69,11 @@ export async function embedTexts(texts: unknown[], opt: EmbedOpts = {}): Promise
     if (!res.ok) throw new Error(t('embed.err.api', { status: res.status, body: (await res.text().catch(() => '')).slice(0, 200) }));
     return res.json();
   };
+  const pre = kind === 'google' || kind === 'cohere' ? '' : embedPrefix(model, !!opt.query);   // 구글 · 코히어는 요청에 질의/문서 구분이 따로 있다
   const out: Float32Array[] = [], size = kind === 'google' ? 100 : kind === 'cohere' ? 96 : 64;
   try {
     for (let i = 0; i < texts.length; i += size) {
-      const part = texts.slice(i, i + size).map(t => String(t || ' ')); let vecs: (ArrayLike<number> | undefined)[];
+      const part = texts.slice(i, i + size).map(t => pre + String(t || ' ')); let vecs: (ArrayLike<number> | undefined)[];
       if (kind === 'google') {
         const name = model.startsWith('models/') ? model : 'models/' + model;
         const j = await call(`${base}/${name}:batchEmbedContents`, { ...json, ...(key ? { 'x-goog-api-key': key } : {}) }, { requests: part.map(t => ({ model: name, content: { parts: [{ text: t }] }, taskType: opt.query ? 'RETRIEVAL_QUERY' : 'RETRIEVAL_DOCUMENT' })) });
