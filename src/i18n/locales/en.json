@@ -12820,5 +12820,21 @@
   "memoria.engine.log.echoes": "{n} repeated phrases: {list}",
   "memoria.world.cast.traitsPastTitle": "Taken off the card at summary time because the story reversed it (not sent in the ledger) — click to restore",
   "memoria.world.canon.reviveTitle": "Left out of the ledger at summary time because the story overturned it or the situation ended. It returns when the story states it again — click to restore now.",
-  "memoria.engine.log.arcUntangled": "The t{from}–t{to} chronicle had another summary inside its span, so it was split back into the {n} pieces it was merged from (they are put back in time order)"
+  "memoria.engine.log.arcUntangled": "The t{from}–t{to} chronicle had another summary inside its span, so it was split back into the {n} pieces it was merged from (they are put back in time order)",
+  "scenebook.bubble.font.plexthin": "Thin Gothic (IBM Plex Sans KR)",
+  "scenebook.bubble.font.plexlight": "Extra-thin Gothic (IBM Plex Sans KR)",
+  "scenebook.bubble.sfxFont.monsori": "Monsori (bold, round)",
+  "scenebook.bubble.sfxFont.jalnan": "Jalnan (bold, strong)",
+  "scenebook.bubble.sfxFont.aggro": "Aggro (bold gothic)",
+  "scenebook.bubble.sfxFont.gmarket": "Gmarket Sans (bold)",
+  "scenebook.bubble.sfxFont.ssurround": "Cafe24 Ssurround",
+  "scenebook.bubble.sfxFont.hanna": "Hanna",
+  "scenebook.bubble.sfxFont.gong": "Gong Gothic",
+  "scenebook.bubble.sfxFont.dokdo": "Thick Brush (Dokdo)",
+  "scenebook.bubble.sfxFont.myeongjo": "Heavy Serif (Noto Serif KR)",
+  "scenebook.bubble.sfxFont.gothic": "Heavy Gothic (Noto Sans KR)",
+  "scenebook.bubble.sfxOwn": "Marked place",
+  "scenebook.bubble.sfxDrop": "Remove this place",
+  "scenebook.bubble.sfxMark": "Mark a sound-effect place by hand",
+  "scenebook.bubble.sfxMarkHint": "Drag a box around the sound-effect lettering on the picture below. A box a little larger than the letters wipes them cleanly."
 }

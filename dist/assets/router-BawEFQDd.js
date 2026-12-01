@@ -1,0 +1,1 @@
+export{Nb as go,Pb as pageNames}from"./boot-DgwP2Xh5.js";

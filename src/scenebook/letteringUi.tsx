@@ -55,6 +55,7 @@ async function renderLettered(chatId: string, originalData: string, boxes: Box[]
     boxes: boxes.map(plainBox),
     texts,
     ...(spare.length ? { spare } : {}),
+    scan: 2,
     marks: marks.map(plainBox),
     effects: marks.map((_, i) => cleanEffect(effects[i])),
   };
@@ -96,16 +97,56 @@ function Peek({ canvas, box }: { canvas: HTMLCanvasElement; box: Box }) {
   return <canvas ref={ref} className="sb-bubble-peek" />;
 }
 
-interface EditorHold { texts: string[]; effects: Effect[]; named: string }
+/** 효과음 한 자리: 찾은 후보이거나 손으로 표시한 자리(own) */
+interface MarkRow { key: number; box: Box; own: boolean; eff: Effect }
+interface EditorHold { texts: string[]; marks: Box[]; effects: Effect[]; named: string }
+/**
+ * 그림 전체 — 그 위에서 끌어 효과음 자리를 네모로 표시한다. 탐지기가 손글씨 효과음을 많이 놓쳐서 손으로도 잡을 수 있게 한다.
+ * 끌기는 「자리 표시」를 켠 동안만 — 긴 그림을 손가락으로 넘길 수 있게
+ */
+function MarkBoard({ canvas, onAdd }: { canvas: HTMLCanvasElement; onAdd: (box: Box) => void }) {
+  const view = useRef<HTMLCanvasElement>(null), band = useRef<HTMLDivElement>(null), from = useRef<[number, number] | null>(null);
+  const [armed, setArmed] = useState(false);
+  useEffect(() => { const el = view.current; if (!el) return; el.width = canvas.width; el.height = canvas.height; el.getContext('2d')?.drawImage(canvas, 0, 0); }, [canvas]);
+  const point = (e: React.PointerEvent): [number, number, DOMRect] => { const r = view.current!.getBoundingClientRect(); return [Math.min(r.width, Math.max(0, e.clientX - r.left)), Math.min(r.height, Math.max(0, e.clientY - r.top)), r]; };
+  const draw = (a: [number, number], b: [number, number] | [number, number, DOMRect]) => { const el = band.current; if (!el) return; el.hidden = false; el.style.left = `${Math.min(a[0], b[0])}px`; el.style.top = `${Math.min(a[1], b[1])}px`; el.style.width = `${Math.abs(a[0] - b[0])}px`; el.style.height = `${Math.abs(a[1] - b[1])}px`; };
+  const finish = (e: React.PointerEvent) => {
+    const start = from.current; if (!start) return; from.current = null; if (band.current) band.current.hidden = true;
+    const to = point(e), k = canvas.width / to[2].width;
+    const box = { x0: Math.round(Math.min(start[0], to[0]) * k), y0: Math.round(Math.min(start[1], to[1]) * k), x1: Math.round(Math.max(start[0], to[0]) * k), y1: Math.round(Math.max(start[1], to[1]) * k) };
+    if (e.type === 'pointercancel' || box.x1 - box.x0 < 10 || box.y1 - box.y0 < 10) return;
+    setArmed(false); onAdd(box);
+  };
+  return <>
+    <button type="button" className={'btn ghost sm' + (armed ? ' on' : '')} aria-pressed={armed} onClick={() => setArmed(x => !x)}><span>{t('scenebook.bubble.sfxMark')}</span></button>
+    {armed ? <p className="hint">{t('scenebook.bubble.sfxMarkHint')}</p> : null}
+    <div className={'sb-mark-board' + (armed ? ' is-armed' : '')}>
+      <canvas ref={view} className="sb-mark-view"
+        onPointerDown={e => { if (!armed) return; e.preventDefault(); e.currentTarget.setPointerCapture(e.pointerId); const p = point(e); from.current = [p[0], p[1]]; draw(from.current, from.current); }}
+        onPointerMove={e => { if (from.current) draw(from.current, point(e)); }} onPointerUp={finish} onPointerCancel={finish} />
+      <div ref={band} className="sb-mark-band" hidden />
+    </div>
+  </>;
+}
 function BubbleEditorBody({ canvas, boxes, spare, marks, hold }: { canvas: HTMLCanvasElement; boxes: Box[]; spare: string[]; marks: Box[]; hold: EditorHold }) {
   const [texts, setTexts] = useState(() => boxes.map((_, i) => hold.texts[i] ?? ''));
-  const [effects, setEffects] = useState<Effect[]>(() => marks.map((_, i) => ({ ...(hold.effects[i] || {}), face: validFace(hold.effects[i]?.face) })));
+  const seq = useRef(marks.length), list = useRef<HTMLDivElement>(null), focusKey = useRef<number | null>(null);
+  const [rows, setRows] = useState<MarkRow[]>(() => marks.map((box, i) => ({ key: i, box, own: false, eff: { ...(hold.effects[i] || {}), face: validFace(hold.effects[i]?.face) } })));
   const [named, setNamed] = useState(hold.named);
   hold.texts = texts;
-  hold.effects = effects;
+  hold.marks = rows.map(r => r.box);
+  hold.effects = rows.map(r => r.eff);
   hold.named = named;
   const faceOpts: [string, string][] = EFFECT_FONTS.map(([id, key]) => [id, t(key)]);
-  const anyCustom = effects.some(e => e.face === 'custom');
+  const anyCustom = rows.some(r => r.eff.face === 'custom');
+  const patch = (key: number, f: (e: Effect) => Effect) => setRows(prev => prev.map(r => r.key === key ? { ...r, eff: f(r.eff) } : r));
+  // 새로 표시한 자리: 그 칸으로 가서 바로 적게
+  useEffect(() => {
+    if (focusKey.current == null) return; const key = focusKey.current; focusKey.current = null;
+    const inp = list.current?.querySelector<HTMLInputElement>(`[data-mark="${key}"] input`); if (!inp) return;
+    inp.scrollIntoView({ block: 'center', behavior: 'smooth' }); inp.focus({ preventScroll: true });
+  }, [rows.length]);
+  let found = 0;
   return <>
     <p className="hint">{t('scenebook.bubble.editorHint')}</p>
     {boxes.length ? <div className="sb-bubble-list">
@@ -120,29 +161,25 @@ function BubbleEditorBody({ canvas, boxes, spare, marks, hold }: { canvas: HTMLC
       <p className="hint">{t('scenebook.bubble.spare')}</p>
       {spare.map((line, i) => <p key={i}>{line}</p>)}
     </div> : null}
-    {marks.length ? <div className="sb-bubble-spare">
+    <div className="sb-bubble-spare">
       <p className="hint">{t('scenebook.bubble.sfxHint')}</p>
-      <div className="sb-bubble-list">
-        {marks.map((box, i) => {
-          const eff = effects[i] || {};
-          return <div className="sb-bubble-row" key={i}>
-            <Peek canvas={canvas} box={box} />
+      <div className="sb-bubble-list" ref={list}>
+        {rows.map(row => {
+          const eff = row.eff;
+          return <div className="sb-bubble-row" key={row.key} data-mark={row.key}>
+            <Peek canvas={canvas} box={row.box} />
             <div className="sb-bubble-effect">
-              <Fld label={t('scenebook.bubble.sfxN', { n: i + 1 })}>
-                <input className="inp" maxLength={8} placeholder={t('scenebook.bubble.sfxPh')} value={eff.text ?? ''} onChange={e => {
-                  const val = e.target.value;
-                  setEffects(prev => prev.map((x, k) => k === i ? { ...x, text: val } : x));
-                }} />
+              <Fld label={row.own ? t('scenebook.bubble.sfxOwn') : t('scenebook.bubble.sfxN', { n: ++found })}>
+                <input className="inp" maxLength={8} placeholder={t('scenebook.bubble.sfxPh')} value={eff.text ?? ''} onChange={e => { const val = e.target.value; patch(row.key, x => ({ ...x, text: val })); }} />
               </Fld>
               <Fld label={t('scenebook.bubble.sfxFace')}>
                 <Sel opts={faceOpts} value={eff.face || EFFECT_FONTS[0][0]} onChange={v => {
-                  // 비어 있는 다른 후보도 방금 고른 글씨를 따라간다
-                  setEffects(prev => prev.map((x, k) => k === i || !String(x.text ?? '').trim() ? { ...x, face: v } : x));
+                  // 비어 있는 다른 자리도 방금 고른 글씨를 따라간다
+                  setRows(prev => prev.map(r => r.key === row.key || !String(r.eff.text ?? '').trim() ? { ...r, eff: { ...r.eff, face: v } } : r));
                 }} />
               </Fld>
-              <Chk label={t('scenebook.bubble.eraseOnly')} checked={!!eff.erase && !eff.text} onChange={v => {
-                setEffects(prev => prev.map((x, k) => k === i ? { ...x, erase: v } : x));
-              }} />
+              <Chk label={t('scenebook.bubble.eraseOnly')} checked={!!eff.erase && !eff.text} onChange={v => patch(row.key, x => ({ ...x, erase: v }))} />
+              {row.own ? <button type="button" className="btn ghost sm" onClick={() => setRows(prev => prev.filter(r => r.key !== row.key))}><span>{t('scenebook.bubble.sfxDrop')}</span></button> : null}
             </div>
           </div>;
         })}
@@ -150,7 +187,8 @@ function BubbleEditorBody({ canvas, boxes, spare, marks, hold }: { canvas: HTMLC
       {anyCustom ? <Fld label={t('scenebook.bubble.sfxNamed')} hint={t('scenebook.bubble.sfxNamedHint')}>
         <input className="inp" maxLength={100} placeholder={t('scenebook.bubble.sfxNamedPh')} value={named} onChange={e => setNamed(e.target.value.slice(0, 100))} />
       </Fld> : null}
-    </div> : null}
+      <MarkBoard canvas={canvas} onAdd={box => { const key = seq.current++; focusKey.current = key; setRows(prev => [...prev, { key, box, own: true, eff: { face: validFace(prev[prev.length - 1]?.eff.face) } }]); }} />
+    </div>
   </>;
 }
 
@@ -165,24 +203,21 @@ export async function editBubbles(m: Msg, sw: Swipe, it: Slot, v: Version): Prom
   if (!data) throw new Error(t('scenebook.bubble.noImage'));
   const canvas = await pictureCanvas(data);
   let boxes = v.letters?.boxes, texts = v.letters?.texts ?? [], spare = v.letters?.spare ?? [], marks = v.letters?.marks, effects = v.letters?.effects ?? [];
-  // 예전에 그린 페이지나 효과음 탐지 전 그림이면 한 번 더 찾아 준다
-  if (!boxes || !marks) {
+  // 예전에 그린 페이지나, 효과음을 지금 방식으로 찾아보기 전의 그림이면 한 번 더 찾아 준다 — 이미 있는 자리는 그대로 두고 새로 찾은 자리를 뒤에 붙인다
+  if (!boxes || !marks || v.letters?.scan !== 2) {
     toast(t('scenebook.bubble.searching'));
     const found = await findLettering(canvas);
     ensureCurrent();
-    marks = found.marks;
+    const apart = (a: Box, b: Box) => Math.min(a.x1, b.x1) <= Math.max(a.x0, b.x0) || Math.min(a.y1, b.y1) <= Math.max(a.y0, b.y0), kept = marks;
+    marks = kept ? [...kept, ...found.marks.filter(mark => kept.every(k => apart(k, mark)))] : found.marks;
     if (!boxes) {
       boxes = found.bubbles;
       const page = v.scene?.page as Page | undefined;
       ({ texts, spare } = pairLines(boxes, pageLines(page), page ? pageCells(page, v.scene?.pageFormat || 'webtoon') : null, canvas.width, canvas.height));
     }
-    if (!boxes.length && !marks.length) {
-      toast(t('scenebook.bubble.noneFound'));
-      return false;
-    }
   }
   const finalBoxes = boxes, finalMarks = marks, finalSpare = spare;
-  const hold: EditorHold = { texts: [...texts], effects: [...effects], named: effects.find(e => e?.named)?.named ?? '' };
+  const hold: EditorHold = { texts: [...texts], marks: [...finalMarks], effects: [...effects], named: effects.find(e => e?.named)?.named ?? '' };
   return new Promise<boolean>(resolve => {
     let saved = false, busy = false;
     openModal({
@@ -200,12 +235,13 @@ export async function editBubbles(m: Msg, sw: Swipe, it: Slot, v: Version): Prom
               ensureCurrent();
               const nextTexts = hold.texts.map(x => String(x ?? '').replace(/\s+/g, ' ').trim());
               const customNamed = hold.named.trim().slice(0, 100);
-              const nextEffects: Effect[] = finalMarks.map((_, i) => {
+              const nextMarks = hold.marks.map(plainBox);
+              const nextEffects: Effect[] = nextMarks.map((_, i) => {
                 const raw = hold.effects[i], text = String(raw?.text ?? '').replace(/\s+/g, '').slice(0, 8), face = validFace(raw?.face);
                 return text ? { text, face, ...(face === 'custom' && customNamed ? { named: customNamed } : {}) } : raw?.erase ? { erase: true } : {};
               });
               const before = { lettered: v.lettered, letters: v.letters };
-              const next = await renderLettered(chat!.id, data, finalBoxes, nextTexts, finalSpare, finalMarks, nextEffects);
+              const next = await renderLettered(chat!.id, data, finalBoxes, nextTexts, finalSpare, nextMarks, nextEffects);
               v.lettered = next.id;
               v.letters = next.letters;
               try {

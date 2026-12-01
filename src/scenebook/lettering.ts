@@ -15,7 +15,7 @@ export const slotShownId = (it?: { id?: string; sel?: number; versions?: { id?: 
   return v?.lettered || v?.id || it.id || '';
 };
 
-const SIDE = 640, MIN_SCORE = .45, MARK_SCORE = .1;
+const SIDE = 640, MIN_SCORE = .45, MARK_SCORE = .05;
 const baseUrl = () => new URL('vendor/bubbles/', document.baseURI);
 
 interface OrtTensor { data: ArrayLike<number | bigint> }
@@ -250,24 +250,62 @@ function clearMark(pixels: Uint8ClampedArray, W: number, H: number, box: Box): n
     const d = Math.abs(pixels[i] - r) + Math.abs(pixels[i + 1] - g) + Math.abs(pixels[i + 2] - b);
     if (d > 70) mask[y * w + x] = 1;
   }
+  // 손글씨 효과음은 흰 테를 두른 먹색이거나 먹 테를 두른 흰색이다. 네모 안에 그런 것이 있으면 흰색 곁의 먹색 · 먹색 곁의 흰색만 잡고, 글자 밑과 둘레의 그림은 그대로 둔다
+  const ink = new Uint8Array(w * h), white = new Uint8Array(w * h);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const i = at(x, y), l = lum(i), spread = Math.max(pixels[i], pixels[i + 1], pixels[i + 2]) - Math.min(pixels[i], pixels[i + 1], pixels[i + 2]); if (l < 75) ink[y * w + x] = 1; else if (l > 205 && spread < 45) white[y * w + x] = 1; }
+  const beside = (from: Uint8Array, reach: number) => { const out = new Uint8Array(w * h); for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { if (!from[y * w + x]) continue; for (let dy = -reach; dy <= reach; dy++) for (let dx = -reach; dx <= reach; dx++) { const nx = x + dx, ny = y + dy; if (nx >= 0 && ny >= 0 && nx < w && ny < h) out[ny * w + nx] = 1; } } return out; };
+  // 네모 밖으로 이어지는 흰색은 그림이다 (칸 사이 여백 · 밝은 벽). 남은 흰색 곁의 먹색만 잡아, 글자에서 떨어진 칸 테두리나 머리카락 선은 남긴다
+  const leave = (kind: Uint8Array) => {
+    const stack: number[] = [], seed = (x: number, y: number) => { const p = y * w + x; if (kind[p] === 1) { kind[p] = 2; stack.push(p); } };
+    for (let x = 0; x < w; x++) { seed(x, 0); seed(x, h - 1); } for (let y = 0; y < h; y++) { seed(0, y); seed(w - 1, y); }
+    while (stack.length) { const p = stack.pop()!, px = p % w, py = (p - px) / w; if (px > 0) seed(px - 1, py); if (px < w - 1) seed(px + 1, py); if (py > 0) seed(px, py - 1); if (py < h - 1) seed(px, py + 1); }
+    for (let p = 0; p < kind.length; p++) kind[p] = kind[p] === 1 ? 1 : 0;
+  };
+  leave(white);
+  const byWhite = beside(white, 6), byInk = beside(ink, 6), pair = new Uint8Array(w * h); let paired = 0;
+  for (let p = 0; p < mask.length; p++) if ((ink[p] && byWhite[p]) || (white[p] && byInk[p])) { pair[p] = 1; paired++; }
+  if (paired > (box.x1 - box.x0) * (box.y1 - box.y0) * .04) mask.set(pair);
   const cover = new Uint8Array(w * h);
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { if (!mask[y * w + x]) continue; for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) { const nx = x + dx, ny = y + dy; if (nx > 0 && ny > 0 && nx < w - 1 && ny < h - 1) cover[ny * w + nx] = 1; } }
-  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (cover[y * w + x]) { const i = at(x, y); for (let c = 0; c < 3; c++) pixels[i + c] = around(x, y, c); }
-  for (let pass = 0; pass < 50; pass++) for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) {
+  // 가장자리에서 안쪽으로, 이미 아는 이웃 색으로 한 점씩 메운다 — 그 자리 전체의 평균이 아니라 글자 바로 옆의 그림에서 색이 온다 (덜 뭉개진다)
+  const todo = cover.slice(); let rim: number[] = [];
+  for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) if (todo[y * w + x]) rim.push(y * w + x);
+  for (let round = 0; rim.length && round < 200; round++) {
+    const next: number[] = [], done: number[] = [];
+    for (const p of rim) {
+      const px = p % w, py = (p - px) / w; let n = 0, r = 0, g = 0, b = 0;
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { const q = (py + dy) * w + px + dx; if (todo[q]) continue; const i = at(px + dx, py + dy), k = dx && dy ? 1 : 2; n += k; r += pixels[i] * k; g += pixels[i + 1] * k; b += pixels[i + 2] * k; }
+      if (n < 3) { next.push(p); continue; }
+      const i = at(px, py); pixels[i] = r / n; pixels[i + 1] = g / n; pixels[i + 2] = b / n; done.push(p);
+    }
+    if (!done.length) { for (const p of next) { const i = at(p % w, (p - p % w) / w); for (let c = 0; c < 3; c++) pixels[i + c] = around(p % w, (p - p % w) / w, c); } break; }
+    for (const p of done) todo[p] = 0; rim = next;
+  }
+  for (let pass = 0; pass < 3; pass++) for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) {
     if (!cover[y * w + x]) continue;
     const i = at(x, y), l = at(x - 1, y), r = at(x + 1, y), u = at(x, y - 1), d = at(x, y + 1);
-    for (let c = 0; c < 3; c++) pixels[i + c] = (pixels[l + c] + pixels[r + c] + pixels[u + c] + pixels[d + c]) / 4;
+    for (let c = 0; c < 3; c++) pixels[i + c] = (pixels[i + c] * 2 + pixels[l + c] + pixels[r + c] + pixels[u + c] + pixels[d + c]) / 6;
   }
   return count ? light / count : 255;
 }
 
-/** 효과음 글꼴 목록: [id, 번역 키, family, Google Fonts 인자, 크기 배율] */
-export const EFFECT_FONTS: [id: string, key: string, family: string, web: string, scale: number][] = [
+/** 효과음 글꼴 목록: [id, 번역 키, family, Google Fonts 인자(Google Fonts 에 없는 글꼴은 글꼴 파일 주소), 크기 배율, 굵기] */
+export const EFFECT_FONTS: [id: string, key: string, family: string, web: string, scale: number, weight?: number][] = [
+  ['monsori', 'scenebook.bubble.sfxFont.monsori', '"Tmon Monsori"', 'https://cdn.jsdelivr.net/gh/projectnoonnu/noonfonts_two@1.0/TmonMonsori.woff', 1],
+  ['jalnan', 'scenebook.bubble.sfxFont.jalnan', '"Jalnan"', 'https://cdn.jsdelivr.net/gh/projectnoonnu/noonfonts_four@1.2/JalnanOTF00.woff', 1],
+  ['aggro', 'scenebook.bubble.sfxFont.aggro', '"SB Aggro B"', 'https://cdn.jsdelivr.net/gh/projectnoonnu/noonfonts_2108@1.1/SBAggroB.woff', 1],
+  ['gmarket', 'scenebook.bubble.sfxFont.gmarket', '"Gmarket Sans Bold"', 'https://cdn.jsdelivr.net/gh/projectnoonnu/noonfonts_2001@1.1/GmarketSansBold.woff', 1],
+  ['ssurround', 'scenebook.bubble.sfxFont.ssurround', '"Cafe24 Ssurround"', 'https://cdn.jsdelivr.net/gh/projectnoonnu/noonfonts_2105_2@1.0/Cafe24Ssurround.woff', 1],
+  ['hanna', 'scenebook.bubble.sfxFont.hanna', '"BM Hanna Pro"', 'https://cdn.jsdelivr.net/gh/projectnoonnu/noonfonts_seven@1.0/BMHANNAPro.woff', 1],
+  ['gong', 'scenebook.bubble.sfxFont.gong', '"Gong Gothic Medium"', 'https://cdn.jsdelivr.net/gh/projectnoonnu/noonfonts_20-10@1.0/GongGothicMedium.woff', 1],
   ['marker', 'scenebook.bubble.sfxFont.marker', '"Kirang Haerang"', 'Kirang+Haerang', 1],
   ['rough', 'scenebook.bubble.sfxFont.rough', '"Black And White Picture"', 'Black+And+White+Picture', 1],
   ['brush', 'scenebook.bubble.sfxFont.brush', '"Nanum Brush Script"', 'Nanum+Brush+Script', 1.4],
   ['dry', 'scenebook.bubble.sfxFont.dry', '"East Sea Dokdo"', 'East+Sea+Dokdo', 1.4],
+  ['dokdo', 'scenebook.bubble.sfxFont.dokdo', '"Dokdo"', 'Dokdo', 1.2],
   ['serif', 'scenebook.bubble.sfxFont.serif', '"Yeon Sung"', 'Yeon+Sung', 1],
+  ['myeongjo', 'scenebook.bubble.sfxFont.myeongjo', '"Noto Serif KR"', 'Noto+Serif+KR:wght@900', 1, 900],
+  ['gothic', 'scenebook.bubble.sfxFont.gothic', '"Noto Sans KR"', 'Noto+Sans+KR:wght@900', 1, 900],
   ['fat', 'scenebook.bubble.sfxFont.fat', '"Bagel Fat One"', 'Bagel+Fat+One', 1],
   ['heavy', 'scenebook.bubble.sfxFont.heavy', '"Black Han Sans"', 'Black+Han+Sans', 1],
   ['block', 'scenebook.bubble.sfxFont.block', '"Gasoek One"', 'Gasoek+One', .95],
@@ -277,22 +315,33 @@ export const EFFECT_FONTS: [id: string, key: string, family: string, web: string
 /** 효과음 글꼴 계산 (`named` 는 '직접 입력'일 때 기기에 설치된 글꼴 이름) */
 export function effectFont(id?: string, named = ''): FontSpec {
   if (id === 'custom' && String(named).trim()) return { family: `${quoted(named)},${DEFAULT_FONT.family}`, weight: 400, web: '', scale: 1 };
-  const [, , family, web, scale] = EFFECT_FONTS.find(([name]) => name === id && name !== 'custom') ?? EFFECT_FONTS[0];
-  return { family: `${family},${DEFAULT_FONT.family}`, weight: 400, web, scale };
+  const [, , family, web, scale, weight = 400] = EFFECT_FONTS.find(([name]) => name === id && name !== 'custom') ?? EFFECT_FONTS[0];
+  return { family: `${family},${DEFAULT_FONT.family}`, weight, web, scale };
 }
 
-/** 효과음 그리기: 글자마다 위치 · 기울기 · 크기를 조금씩 달리하고 얇은 테두리를 두른다 */
-function drawEffect(ctx: CanvasRenderingContext2D, box: Box, text: string, light: number, W: number, face: FontSpec) {
+/**
+ * 효과음 그리기: 글자마다 위치 · 기울기 · 크기를 조금씩 달리하고 얇은 테두리를 두른다.
+ * 지운 자리를 덮도록 그 네모만큼 크게, 글자마다 그려지는 너비대로 놓는다 (「!」 같은 것이 혼자 떨어지지 않게).
+ * plain: 제 작은 말풍선 안에 든 효과음 — 테두리 없이, 말풍선 안에 들어가게
+ */
+function drawEffect(ctx: CanvasRenderingContext2D, box: Box, text: string, light: number, W: number, face: FontSpec, plain = false) {
   const letters = [...text], n = letters.length, bw = box.x1 - box.x0, bh = box.y1 - box.y0, upright = n > 1 && bh > bw * 1.15;
-  const size = Math.round(Math.max(W * .032, Math.min(W * .08, upright ? Math.min(bw * 1.05, bh / n * 1.1) : Math.min(bh * 1.05, bw / n * 1.15))) * (face.scale ?? 1));
-  const dark = light < 95, cx = (box.x0 + box.x1) / 2, cy = (box.y0 + box.y1) / 2;
+  const font = (size: number) => `${face.weight} ${size}px ${face.family}`;
   ctx.save(); ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.lineJoin = 'round';
-  ctx.strokeStyle = dark ? '#1b1616' : '#ffffff'; ctx.fillStyle = dark ? '#ffffff' : '#231c1c';
+  ctx.font = font(100); const wide = letters.map(ch => Math.min(1.1, Math.max(.32, ctx.measureText(ch).width / 100)));
+  const along = upright ? n * .92 : wide.reduce((sum, w) => sum + w, 0) * .94, across = upright ? Math.max(...wide) : 1;
+  const size = Math.round(Math.max(plain ? 9 : W * .045, Math.min(W * .15, (upright ? bh : bw) * (plain ? .8 : 1.1) / along, (upright ? bw : bh) * (plain ? .8 : 1.3) / across)) * (plain ? 1 : (face.scale ?? 1) ** .5));
+  const dark = light < 95, cx = (box.x0 + box.x1) / 2, cy = (box.y0 + box.y1) / 2, places: { ch: string; own: number; x: number; y: number; turn: number }[] = []; let at = -along * size / 2;
   for (const [k, ch] of letters.entries()) {
-    const own = Math.round(size * (1 + ((k * 7) % 3 - 1) * .07)), along = (k - (n - 1) / 2) * size * (upright ? .98 : .92), sway = (k % 2 ? 1 : -1) * size * .09;
-    ctx.font = `${face.weight} ${own}px ${face.family}`; ctx.lineWidth = Math.max(2, own * .13);
-    ctx.save(); ctx.translate(upright ? cx + sway : cx + along, upright ? cy + along : cy + sway); ctx.rotate(-.09 + (k % 2 ? .13 : -.05));
-    ctx.strokeText(ch, 0, 0); ctx.fillText(ch, 0, 0); ctx.restore();
+    const step = (upright ? .92 : wide[k] * .94) * size, own = Math.round(size * (1 + ((k * 7) % 3 - 1) * .07)), sway = (k % 2 ? 1 : -1) * size * .07, mid = at + step / 2; at += step;
+    places.push({ ch, own, x: upright ? cx + sway : cx + mid, y: upright ? cy + mid : cy + sway, turn: -.09 + (k % 2 ? .13 : -.05) });
+  }
+  // 테두리를 모두 먼저 — 옆 글자 위에 테두리가 얹히지 않게
+  for (const fill of plain ? [true] : [false, true]) for (const { ch, own, x, y, turn } of places) {
+    ctx.font = font(own); ctx.save(); ctx.translate(x, y); ctx.rotate(turn);
+    if (fill) { ctx.fillStyle = dark ? '#ffffff' : '#1c1717'; ctx.fillText(ch, 0, 0); }
+    else { ctx.strokeStyle = dark ? '#1b1616' : '#ffffff'; ctx.lineWidth = Math.max(2, own * .1); ctx.strokeText(ch, 0, 0); }
+    ctx.restore();
   }
   ctx.restore();
 }
@@ -303,9 +352,12 @@ export function letter(canvas: HTMLCanvasElement, bubbles: Box[], lines: string[
   const insides = bubbles.map(box => bubbleInside(image.data, W, H, box));
   for (const inside of insides) if (inside) wipe(image.data, W, inside);
   const wanted = marks.map((box, i) => {
-    const text = String(effects[i]?.text ?? '').replace(/\s+/g, '');
-    return text || effects[i]?.erase ? { box, text, face: effectFont(effects[i]?.face, effects[i]?.named), light: clearMark(image.data, W, H, box) } : null;
-  }).filter((x): x is { box: Box; text: string; face: FontSpec; light: number } => !!x);
+    const text = String(effects[i]?.text ?? '').replace(/\s+/g, ''); if (!text && !effects[i]?.erase) return null;
+    // 제 작은 말풍선 안에 그려진 효과음은 말풍선을 살린다: 안의 글자만 지운다
+    const own = bubbleInside(image.data, W, H, box), held = !!own && own.area > own.w * own.h * .5 && own.mask.includes(2);
+    if (held) wipe(image.data, W, own!);
+    return { box, text, held, face: effectFont(effects[i]?.face, effects[i]?.named), light: held ? own!.paper[0] * .299 + own!.paper[1] * .587 + own!.paper[2] * .114 : clearMark(image.data, W, H, box) };
+  }).filter((x): x is { box: Box; text: string; held: boolean; face: FontSpec; light: number } => !!x);
   ctx.putImageData(image, 0, 0);
   const scale = font.scale ?? 1, largest = Math.round(W * .048 * scale), smallest = Math.max(9, Math.round(W * .02 * scale));
   const set = insides.map((inside, i) => inside && lines[i]?.trim() ? fit(ctx, inside, lines[i], font, Math.min(largest, Math.round(inside.h * .45)), smallest) : null);
@@ -321,7 +373,7 @@ export function letter(canvas: HTMLCanvasElement, bubbles: Box[], lines: string[
     for (const [k, line] of placed.lines.entries()) ctx.fillText(line, inside.x0 + placed.cx, inside.y0 + placed.top + (k + .5) * placed.lineHeight);
     done.push({ size: placed.size, lines: placed.lines.length, loose: !!placed.loose });
   }
-  for (const mark of wanted) if (mark.text) drawEffect(ctx, mark.box, mark.text, mark.light, W, mark.face);
+  for (const mark of wanted) if (mark.text) drawEffect(ctx, mark.box, mark.text, mark.light, W, mark.face, mark.held);
   return done;
 }
 
@@ -390,6 +442,8 @@ export function encodeLettered(canvas: HTMLCanvasElement): string {
 /** 말풍선 글꼴 목록: [id, 번역 키, family, weight, Google Fonts 인자, 크기 배율] */
 export const BUBBLE_FONTS: [id: string, key: string, family: string, weight: number, web: string, scale: number][] = [
   ['plex', 'scenebook.bubble.font.plex', '"IBM Plex Sans KR"', 600, 'IBM+Plex+Sans+KR:wght@600', 1],
+  ['plexthin', 'scenebook.bubble.font.plexthin', '"IBM Plex Sans KR"', 400, 'IBM+Plex+Sans+KR:wght@400', 1],
+  ['plexlight', 'scenebook.bubble.font.plexlight', '"IBM Plex Sans KR"', 300, 'IBM+Plex+Sans+KR:wght@300', 1],
   ['gothic', 'scenebook.bubble.font.gothic', '"Gothic A1"', 700, 'Gothic+A1:wght@700', 1],
   ['gowun', 'scenebook.bubble.font.gowun', '"Gowun Dodum"', 400, 'Gowun+Dodum', 1],
   ['jua', 'scenebook.bubble.font.jua', '"Jua"', 400, 'Jua', 1],
@@ -412,6 +466,10 @@ const sheets = new Map<string, Promise<void>>();
 /** 웹 글꼴을 캔버스에서 쓰기 전에 미리 불러온다 (못 받으면 기기 기본 고딕으로) */
 export async function readyFont(font: FontSpec, sample: string) {
   try {
+    if (font.web?.startsWith('https://') && !sheets.has(font.web)) {   // Google Fonts 에 없는 글꼴: 글꼴 파일을 바로 받는다
+      const face = new FontFace(font.family.split(',')[0].replace(/"/g, ''), `url(${font.web})`, { weight: String(font.weight) });
+      sheets.set(font.web, Promise.race([face.load().then(loaded => { document.fonts.add(loaded); }, () => { }), new Promise<void>(resolve => setTimeout(resolve, 15000))]));
+    }
     if (font.web && !sheets.has(font.web)) {
       const link = document.createElement('link'); link.rel = 'stylesheet'; link.href = `https://fonts.googleapis.com/css2?family=${font.web}&display=swap`;
       sheets.set(font.web, new Promise<void>(resolve => { link.onload = link.onerror = () => resolve(); document.head.append(link); setTimeout(resolve, 8000); }));

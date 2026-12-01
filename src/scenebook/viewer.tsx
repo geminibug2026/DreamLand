@@ -1,10 +1,11 @@
 // ════════ 큰 그림 보기 ════════
+// 화면을 가득 채운다: 그림이 가장 크게, 위에는 얇은 줄(넘기기 · 제목 · 닫기), 아래에는 한 줄 정보와 작은 단추 한 줄. 그림을 한 번 톡 치면 줄을 숨기고 그림만 본다
 // 넘겨 보기: 좌우로 밀기(살짝 튕겨도) · ←/→ 키 · 아래 단추. 끝에서 더 넘기면 처음으로, 처음에서 거꾸로 넘기면 끝으로
 // 확대: 두 손가락 벌리기 · 두 번 톡톡(휴대폰), 휠 · 더블클릭(PC), 확대한 뒤 끌어서 옮기기, 아래 단추 · +/−/0 키. 확대 중에는 밀어도 넘어가지 않는다
 // 손가락을 따라갈 때는 크기를 손을 댈 때 한 번만 재고, 화면은 한 프레임에 한 번만 고친다. 가장자리 · 한계를 넘으면 조금만 끌려오다 손을 떼면 제자리로 미끄러진다
 import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent as RMouseEvent, type PointerEvent as RPointerEvent } from 'react';
 import { Icon } from '../kit';
-import { Btn, IBtn, openModal, type Box } from './parts';
+import { openModal, type Box } from './parts';
 import { menu, toast } from '../ui';
 import { errText, guard, saveImage } from './util';
 import { t } from '../i18n';
@@ -35,6 +36,7 @@ export function viewer(first: ViewItem, nav?: ViewNav | null) {
 type Size = { w: number; h: number; sw: number; sh: number; cx: number; cy: number };
 function Viewer({ box, first, nav, h }: { box: Box; first: ViewItem; nav: ViewNav | null; h: Hub }) {
   const [at, setAt] = useState(nav?.index ?? 0), [item, setItem] = useState(first), [zoom, setZoom] = useState<'' | 'in' | 'max'>(''), pctEl = useRef<HTMLButtonElement>(null);
+  const [bare, setBare] = useState(false), [more, setMore] = useState(false), tapTimer = useRef(0);   // bare: 줄을 숨기고 그림만 · more: 정보 줄 펼침
   const stage = useRef<HTMLDivElement>(null), img = useRef<HTMLImageElement>(null);
   // 확대 상태는 손가락을 따라 바로 그리도록 React 상태 밖에 둔다
   const z = useRef({ s: 1, x: 0, y: 0 }), size = useRef<Size | null>(null), frame = useRef(0), shown = useRef(''), busy = useRef(false), seq = useRef(0);
@@ -77,6 +79,9 @@ function Viewer({ box, first, nav, h }: { box: Box; first: ViewItem; nav: ViewNa
       toast(t('scenebook.view.none'));
     } catch (e) { toast(errText(e), 'err'); } finally { busy.current = false; }
   };
+  // 줄을 숨기거나 되살리면 그림 자리가 달라진다 — 크기를 다시 재고 한계 안으로
+  useLayoutEffect(() => { size.current = null; if (img.current) settle(); }, [bare, more]);   // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => () => clearTimeout(tapTimer.current), []);
   // 새 그림이 뜨면 확대 · 밀던 자리를 처음으로
   useLayoutEffect(() => { gesture(false); reset(); }, [item]);   // eslint-disable-line react-hooks/exhaustive-deps
   // 창 크기가 바뀌면 원래 크기로 (잰 크기가 맞지 않게 된다)
@@ -107,7 +112,7 @@ function Viewer({ box, first, nav, h }: { box: Box; first: ViewItem; nav: ViewNa
   // 손가락 · 마우스: 한 손가락은 확대한 그림을 옮기거나 다음 그림으로 밀고, 두 손가락은 확대 · 축소. 확대 중이거나 막 오므린 뒤에는 넘기지 않는다
   const pts = useRef(new Map<number, { x: number; y: number }>());
   type G = { kind: 'pan' | 'swipe' | 'pinch'; x: number; y: number; t: number; moved: boolean; s0: number; x0: number; y0: number; d0: number; mx: number; my: number; type: string };
-  const g = useRef<G | null>(null), lastTap = useRef<{ t: number; x: number; y: number } | null>(null);
+  const touchAt = useRef(-1e9), g = useRef<G | null>(null), lastTap = useRef<{ t: number; x: number; y: number } | null>(null);
   const local = (p: { x: number; y: number }) => { const b = size.current ?? measure(); return { x: p.x - b.cx, y: p.y - b.cy }; };
   const pair = () => [...pts.current.values()].slice(0, 2);
   const startPinch = (type: string) => { const [a, b] = pair(), q = z.current, m = local({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }); g.current = { kind: 'pinch', x: 0, y: 0, t: performance.now(), moved: true, s0: q.s, x0: q.x, y0: q.y, d0: Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)), mx: m.x, my: m.y, type }; };
@@ -149,38 +154,48 @@ function Viewer({ box, first, nav, h }: { box: Box; first: ViewItem; nav: ViewNa
     }
     gesture(false); settle();
     // 두 번 톡톡: 그 자리를 확대 ↔ 원래 크기 (마우스는 dblclick 이 한다)
+    if (st.type !== 'mouse') touchAt.current = performance.now();
     if (st.type !== 'mouse' && !st.moved && quick < 300) {
       const tm = performance.now(), l = lastTap.current;
+      clearTimeout(tapTimer.current);
       if (l && tm - l.t < 320 && Math.hypot(e.clientX - l.x, e.clientY - l.y) < 40) { lastTap.current = null; if (z.current.s > 1.001) zoomAt(1); else zoomAt(2.5, e.clientX, e.clientY); }
-      else lastTap.current = { t: tm, x: e.clientX, y: e.clientY };
+      else { lastTap.current = { t: tm, x: e.clientX, y: e.clientY }; tapTimer.current = window.setTimeout(() => { lastTap.current = null; setBare(x => !x); }, 330); }   // 한 번만 톡: 줄 숨기기 ↔ 보이기
     }
   };
-  const dbl = (e: RMouseEvent<HTMLDivElement>) => { if (g.current && g.current.type !== 'mouse') return; if (z.current.s > 1.001) zoomAt(1); else zoomAt(2.5, e.clientX, e.clientY); };
+  // 손가락으로 두 번 친 것은 위에서 이미 처리했다 — 뒤따라오는 dblclick 이 한 번 더 뒤집지 않게
+  const dbl = (e: RMouseEvent<HTMLDivElement>) => { if ((g.current && g.current.type !== 'mouse') || performance.now() - touchAt.current < 800) return; if (z.current.s > 1.001) zoomAt(1); else zoomAt(2.5, e.clientX, e.clientY); };
 
   const run = (a: ViewAction) => async () => { box.close(); try { await (a.run || a.onclick)?.(); } catch (e) { toast(errText(e), 'err'); } };
   const title = item.title || t('scenebook.illust'), zoomed = !!zoom;   // 그림 설명(alt)에만 쓴다 — 화면 제목은 비어 있을 수 있다
-  return <>
+  const acts: ViewAction[] = [...(item.actions || []), { label: t('common.save'), ic: 'import', run: guard(async () => saveImage((item.original && await item.original()) || item.src, title)) }];
+  const keep = (a: ViewAction) => a.ic === 'import';   // 저장은 창을 닫지 않는다
+  return <div className={'sb-vw' + (bare ? ' bare' : '') + (zoomed ? ' zoomed' : '')}>
+    <header className="sb-vw-top">
+      {nav ? <div className="sb-vw-nav" role="group" aria-label={t('scenebook.view.nav')}>
+        <button type="button" title={t('scenebook.view.prev')} aria-label={t('scenebook.view.prev')} onClick={() => void go(-1)}><Icon name="left" size={18} /></button>
+        <span className="sb-vw-count" aria-live="polite">{`${at + 1} / ${nav.count}`}</span>
+        <button type="button" title={t('scenebook.view.next')} aria-label={t('scenebook.view.next')} onClick={() => void go(1)}><Icon name="right" size={18} /></button>
+      </div> : null}
+      <span className="sb-vw-title">{item.title || ''}</span>
+      <div className="sb-vw-zoom" role="group" aria-label={t('scenebook.view.zoom')}>
+        <button type="button" className="sb-vw-step" title={t('scenebook.view.zoomOut')} aria-label={t('scenebook.view.zoomOut')} disabled={!zoomed} onClick={() => zoomAt(z.current.s / STEP)}><Icon name="minus" size={16} /></button>
+        <button type="button" ref={pctEl} className="sb-vw-pct" title={t('scenebook.view.fit')} aria-label={t('scenebook.view.fit')} disabled={!zoomed} onClick={() => reset()}>100%</button>
+        <button type="button" className="sb-vw-step" title={t('scenebook.view.zoomIn')} aria-label={t('scenebook.view.zoomIn')} disabled={zoom === 'max'} onClick={() => zoomAt(z.current.s * STEP)}><Icon name="plus" size={16} /></button>
+      </div>
+      <button type="button" className="sb-vw-x" title={t('common.close')} aria-label={t('common.close')} onClick={() => box.close()}><Icon name="x" size={20} /></button>
+    </header>
     <div className={'sb-viewer-frame' + (zoomed ? ' zoomed' : '')}>
       <div className="sb-viewer-stage" ref={stage} aria-label={t('scenebook.view.stage')} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} onLostPointerCapture={up} onDoubleClick={dbl}>
         <img ref={img} src={item.src} alt={title} draggable={false} />
       </div>
     </div>
-    {/* 넘기기 · 확대 단추는 그림을 가리지 않게 그림 아래 한 줄에. 가운데 배율을 누르면 원래 크기 */}
-    <div className="sb-view-bar">
-      {nav ? <div className="sb-view-nav" role="group" aria-label={t('scenebook.view.nav')}>
-        <button type="button" title={t('scenebook.view.prev')} aria-label={t('scenebook.view.prev')} onClick={() => void go(-1)}><Icon name="left" size={18} /></button>
-        <span className="sb-view-count" aria-live="polite">{`${at + 1} / ${nav.count}`}</span>
-        <button type="button" title={t('scenebook.view.next')} aria-label={t('scenebook.view.next')} onClick={() => void go(1)}><Icon name="right" size={18} /></button>
-      </div> : <span />}
-      <div className="sb-view-zoom" role="group" aria-label={t('scenebook.view.zoom')}>
-        <button type="button" title={t('scenebook.view.zoomOut')} aria-label={t('scenebook.view.zoomOut')} disabled={!zoomed} onClick={() => zoomAt(z.current.s / STEP)}><Icon name="minus" size={16} /></button>
-        <button type="button" ref={pctEl} className="sb-view-pct" title={t('scenebook.view.fit')} aria-label={t('scenebook.view.fit')} disabled={!zoomed} onClick={() => reset()}>100%</button>
-        <button type="button" title={t('scenebook.view.zoomIn')} aria-label={t('scenebook.view.zoomIn')} disabled={zoom === 'max'} onClick={() => zoomAt(z.current.s * STEP)}><Icon name="plus" size={16} /></button>
+    {bare ? <button type="button" className="sb-vw-float" title={t('common.close')} aria-label={t('common.close')} onClick={() => box.close()}><Icon name="x" size={20} /></button> : null}
+    <footer className="sb-vw-bot">
+      {item.sub ? <button type="button" className={'sb-vw-sub' + (more ? ' open' : '')} aria-expanded={more} onClick={() => setMore(x => !x)}>{item.sub}</button> : null}
+      <div className="sb-vw-acts">
+        {acts.map((a, i) => <button type="button" key={i} className="sb-vw-act" title={a.hint || a.label} onClick={keep(a) ? () => void a.run?.() : run(a)}>{a.ic ? <Icon name={a.ic} size={17} /> : null}<span>{a.label}</span></button>)}
+        {item.more?.length ? <button type="button" className="sb-vw-act" title={t('scenebook.more')} aria-label={t('scenebook.more')} onClick={e => menu(e.currentTarget, item.more!.map(a => ({ label: a.label, ic: a.ic, hint: a.hint, danger: a.danger, onclick: run(a) })))}><Icon name="more" size={17} /><span>{t('scenebook.more')}</span></button> : null}
       </div>
-    </div>
-    {item.sub ? <p className="hint">{item.sub}</p> : null}
-    <div className="sb-viewer-foot">{(item.actions || []).map((a, i) => <Btn key={i} label={a.label} ic={a.ic} cls="ghost" onClick={run(a)} />)}<Btn label={t('common.save')} ic="import" cls="ghost" onClick={guard(async () => saveImage((item.original && await item.original()) || item.src, title))} />
-      {item.more?.length ? <IBtn ic="more" title={t('scenebook.more')} onClick={e => menu(e.currentTarget, item.more!.map(a => ({ label: a.label, ic: a.ic, hint: a.hint, danger: a.danger, onclick: run(a) })))} /> : null}</div>
-    {nav ? <p className="hint sb-view-tip">{t('scenebook.view.tip')}</p> : null}
-  </>;
+    </footer>
+  </div>;
 }
