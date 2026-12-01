@@ -1385,6 +1385,8 @@ async function callOnce(conn: Conn, url: string, { method = 'POST', headers = {}
       t = e?.message || e?.type || j.message || j.detail || (typeof j.error === 'string' ? j.error : t);
     } catch { /* JSON 이 아니면 글 그대로 */ }
     const ra = Number(r.headers.get('retry-after')) || 0;
+    // 구글의 "권한 없음"(403)은 원문이 길고 무엇을 해야 할지 알려 주지 않는다 — 까닭과 살펴볼 곳을 적는다
+    if (r.status === 403 && /aiplatform\.endpoints\.predict|PERMISSION_DENIED[\s\S]{0,300}aiplatform/i.test(String(t))) throw Object.assign(new Error(tr('engine.err.vertexDenied', { model: (String(t).match(/models\/([\w.\-]+)/) || [])[1] || '?', project: (String(t).match(/projects\/([\w.\-]+)/) || [])[1] || '?' })), { status: 403 });
     throw Object.assign(new Error(tr('engine.err.apiStatus', { status: r.status, body: String(t).slice(0, 400) || r.statusText })), { status: r.status, ...(ra > 0 && ra <= 60 ? { retryAfter: ra } : {}) });
   }
   if (tap && /json/i.test(r.headers.get('content-type') || '')) tap.res(r.status, r.clone().json().catch(() => null));   // 스트리밍(SSE)은 다 받은 뒤 글로 남긴다

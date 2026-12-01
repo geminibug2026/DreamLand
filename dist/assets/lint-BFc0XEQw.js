@@ -1,0 +1,1 @@
+export{r as similar}from"./lint-B_Oc3QL3.js";

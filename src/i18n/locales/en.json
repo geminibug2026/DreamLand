@@ -5684,6 +5684,7 @@
   "engine.err.connect": "Couldn't connect ({why}). Check the URL, or turn on \"Connect through the Dreamland server\" in the connection settings.",
   "engine.err.connectWeb": "Couldn't connect ({why}). Check the URL and key. The web version connects straight from the browser, so services that block browser connections only work with Dreamland installed on a computer.",
   "engine.err.apiStatus": "API error {status}: {body}",
+  "engine.err.vertexDenied": "Google refused this key for model \"{model}\" in project \"{project}\" (403). In the connection settings, check that ① the project ID matches the project of the key (service account) you entered ② the model name is right and available in that project and region ③ the service account has the Vertex AI User role.",
   "engine.err.relayTimeout": "The relay gave up waiting for the first reply ({status}). The input is very long or the model thinks for a long time, so Google's first token came late. Redeploy the relay with the new version to fix this (Connections › Vertex connection › Frequent 429s? Use a relay). Meanwhile, start a new chat to shorten the input or switch to a lighter model.",
   "engine.err.cut": "The connection dropped while the reply was coming in. Tap Continue or Regenerate. ({why})",
   "engine.err.noConn": "No API connection. Add a connection first.",
