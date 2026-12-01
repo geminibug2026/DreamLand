@@ -1,1 +1,0 @@
-import{Ib as e,Ux as t,zb as n}from"./boot-BVHlYZv5.js";var r=e=>e instanceof Error?e.message:String(e),i=()=>{n.page===`home`?t(`chars`,null):e()};export{i as n,r as t};
