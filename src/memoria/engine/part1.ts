@@ -515,7 +515,9 @@ export const part1: Part1 & ThisType<MemoryApi> = {
       for (const x of mine) { const not = (n: string) => ekey(n) !== ekey(x.who); if (x.guess) m.guessers = (m.guessers || []).filter(not); else { m.knowers = (m.knowers || []).filter(not); if (x.wasGuess) m.guessers = [...(m.guessers || []), x.who]; } }
       m.learned = m.learned!.filter(x => x.msgId !== msgId); if (!m.learned.length) delete m.learned; if (m.guessers && !m.guessers.length) delete m.guessers;
     }
-    if (at >= 0) { for (const it of mem.items) if (it.dormant === at) delete it.dormant; for (const s of mem.status) if (s.expired === at) delete s.expired; }
+    if (at >= 0) { for (const it of mem.items) if (it.dormant === at) delete it.dormant; for (const s of mem.status) if (s.expired === at) delete s.expired; for (const r of mem.canon) if (r.expired === at) delete r.expired;
+      // 이 턴의 요약에서 내린 특성은 되돌린다
+      for (const c of mem.cast) if ((c.traitsPast || []).some(x => x.turn === at)) { c.traits = [...(c.traits || []), ...c.traitsPast!.filter(x => x.turn === at).map(x => x.text)]; c.traitsPast = c.traitsPast!.filter(x => x.turn !== at); if (!c.traitsPast.length) delete c.traitsPast; } }
     for (const key of ['canon', 'status']) mem[key] = rollbackOrDrop(mem[key] as (CanonRow | StatusRow)[], msgId);
     // 그 턴에 처음 생긴 서약만 지운다 — 옛 서약이 이 턴에 다시 적혀 턴만 옮겨진 경우까지 지우면 오래 지켜 온 서약이 통째로 사라진다
     mem.pledges = mem.pledges.flatMap(l => {
@@ -570,12 +572,12 @@ export const part1: Part1 & ThisType<MemoryApi> = {
     for (const k of ['memories', 'milestones'] as const) mem[k].forEach(x => mv(x, 'turn'));
     for (const m of mem.memories) if (m.retired && !m.retired.manual && m.retired.turn >= 0) mv(m.retired, 'turn');   // 직접 물린 것(-1)은 턴 번호가 아니다
     for (const k of ['canon', 'status'] as const) mem[k].forEach(x => mv(x, 'turn', 'prevTurn', 'createdTurn'));
-    mem.status.forEach(x => mv(x, 'expired'));
+    mem.status.forEach(x => mv(x, 'expired')); mem.canon.forEach(x => mv(x, 'expired', 'checkedTurn'));
     mem.pledges.forEach(x => mv(x, 'turn', 'prevTurn', 'createdTurn', 'created', 'resolvedTurn', 'suggestTurn', 'sleptTurn', 'seenTurn', 'seenPrev', 'wokeTurn'));
     for (const l of mem.pledges) for (const h of Array.isArray(l.hist) ? l.hist : []) if (h.turn != null) mv(h as { turn: number }, 'turn');   // 앞선 문구들의 턴
     for (const l of mem.pledges) { for (let x = l.latest; x; x = x.was) mv(x, 'turn'); for (let x = l.due; x; x = x.was) if (x.turn >= 0) mv(x, 'turn'); }   // "지금" 줄 · 기한의 턴 (직접 정한 기한 -1 은 턴 번호가 아니다)
     mem.items.forEach(x => mv(x, 'turn', 'first', 'updated', 'dormant'));
-    for (const c of mem.cast) { mv(c, 'first', 'updated', 'prevTurn', 'coreTurn', 'lookTurn'); for (const l of c.lines || []) if (l.msgId) mv(l, 'turn'); for (const g of c.growth || []) { if (g.msgId) mv(g, 'turn'); if (g.was?.msgId) mv(g.was, 'turn'); } }   // 직접 적은 줄(턴 0)은 턴 번호가 아니다
+    for (const c of mem.cast) { mv(c, 'first', 'updated', 'prevTurn', 'coreTurn', 'lookTurn', 'traitCheckedTurn'); for (const x of c.traitsPast || []) mv(x, 'turn'); for (const l of c.lines || []) if (l.msgId) mv(l, 'turn'); for (const g of c.growth || []) { if (g.msgId) mv(g, 'turn'); if (g.was?.msgId) mv(g.was, 'turn'); } }   // 직접 적은 줄(턴 0)은 턴 번호가 아니다
     for (const b of mem.bonds || []) for (const e of b.log || []) { mv(e, 'turn'); if (e.was) mv(e.was, 'turn'); }
     for (const b of mem.bonds || []) for (const x of b.said || []) mv(x, 'turn');
     moveTies(mem, sh);

@@ -202,7 +202,8 @@ export const part4: Part4 & ThisType<MemoryApi> = {
       if (drop.size) for (let i = locks.length - 1; i >= 0; i--) if (drop.has(locks[i].id)) locks.splice(i, 1);
     }
     const plans = mem.pledges.filter(l => normLockKind(l.kind) === 'author_plan' && l.status === 'active' && l.veil).slice(-4).map(l => ({ id: l.id, veil: String(l.veil) }));
-    const rules = mem.canon.slice(-8), scene: PacketScene = this.scene(mem);
+    // 요약 때 "뒤집혔다 · 끝났다"고 본 세계관 줄은 싣지 않는다 (서고에는 남고, 다시 적히면 돌아온다)
+    const rules = mem.canon.filter(r => r.expired == null).slice(-8), scene: PacketScene = this.scene(mem);
     // 가장 최근 상태창 — 옛 답변이 숨겨지거나 막간이 끼어도 시간 · 날짜 · 장소가 이어지게. 다시 생성하는 중이면 지금 다시 쓰는 답변의 상태창은 빼고 그 앞의 것을 알려준다
     if (cfg.statusInject !== false && Array.isArray(opt.msgs)) {
       const rewriting = (opt.type === 'regen' || opt.type === 'swipe') && opt.msgs[opt.msgs.length - 1]?.role === 'assistant';
@@ -224,6 +225,13 @@ export const part4: Part4 & ThisType<MemoryApi> = {
     // 인물이 하던 일이 마지막으로 적힌 턴 — 그보다 먼저 적힌 "있는 자리"는 지난 자리다 ("소파에서 도면 검토"가 적혔는데 "안방 침대"가 남는 것)
     const actAnchor = new Map<string, number>();
     for (const s of mem.status) { if (canonSlot(s.slot) !== 'activity' || s.claim === 'belief') continue; actAnchor.set(low(s.entity), Math.max(actAnchor.get(low(s.entity)) || 0, s.turn || 0)); }
+    // 돌아온 사람: 행방("어디 갔다")이 적힌 뒤에 그 사람이 있는 자리가 적혔거나, 장면의 "함께 있는 사람"에 올랐으면 그 행방은 지난 것이다
+    // (퇴근길이던 사람이 집에 와 한 장면에 있는데 "퇴근길 운전 중"이 계속 실리던 것). 자리에 없는 사람의 행방은 그대로 둔다
+    const presentRow = [...mem.status].reverse().find(s => low(s.entity) === 'scene' && low(s.slot) === 'present' && s.expired == null), presentLow = low(presentRow?.value || '');
+    const backAnchor = new Map<string, number>();
+    for (const s of mem.status) { if (canonSlot(s.slot) !== 'location' || s.claim === 'belief' || s.turn == null) continue; const k = ekey(s.entity); backAnchor.set(k, Math.max(backAnchor.get(k) ?? -1, s.turn)); }
+    // 함께 있다고 적힌 사람은 그 뒤에 하던 일이 적힌 것도 돌아왔다는 뜻이다
+    if (presentLow) for (const c of mem.cast) { if (!cardNamedIn(presentLow, c)) continue; const k = ekey(c.name); backAnchor.set(k, Math.max(backAnchor.get(k) ?? -1, presentRow!.turn ?? -1, actAnchor.get(low(c.name)) ?? -1)); }
     // 겉모습 칸에 섞여 적힌 옷은 적힌 그때의 옷이다 — 그 뒤에 옷이 새로 적혔거나 날이 바뀌었으면 지금 옷이 아니다 (지금 옷은 상태 보드가 싣는다)
     const outfitAt = new Map<string, number>();
     for (const s of mem.status) { if (canonSlot(s.slot) !== 'outfit' || s.claim === 'belief' || s.turn == null) continue; const k = ekey(s.entity); outfitAt.set(k, Math.max(outfitAt.get(k) ?? -1, s.turn)); }
@@ -255,6 +263,7 @@ export const part4: Part4 & ThisType<MemoryApi> = {
         // 지금 하려는 일(goal)은 그날의 것이다 — 날이 바뀌면 내린다. 오래 품는 목표는 기억(goal)으로 따로 남아 관련 있을 때 떠오른다 (직접 적은 줄은 그대로)
         if (canonSlot(s.slot) === 'goal' && s.manual !== true && filedEarlierDay(s)) return false;
         // 인물이 "있는 자리" — 장면의 장소가 바뀌었거나, 그 뒤에 하던 일이 새로 적혔거나, 날이 바뀌었으면 지난 자리다 (자리에 없는 사람의 행방 whereabouts 는 그대로 둔다 · 직접 적은 줄도 그대로)
+        if (canonSlot(s.slot) === 'whereabouts' && s.manual !== true && s.turn < (backAnchor.get(ekey(s.entity)) ?? -1)) return false;
         if (canonSlot(s.slot) === 'location' && low(s.entity) !== 'scene' && s.manual !== true && (s.turn < sceneAnchorTurn || s.turn < (actAnchor.get(low(s.entity)) || 0) || filedEarlierDay(s))) return false;
         return age <= 40 || s.manual === true || stateInScene(s);   // 오래 그대로인 상태는 그 인물이 장면에 있을 때만 — 자리에 없는 사람의 옛 상태는 다시 등장할 때 돌아온다 (직접 적은 줄은 그대로 싣는다)
       })
@@ -308,7 +317,11 @@ export const part4: Part4 & ThisType<MemoryApi> = {
     let preservedFromTurn = Infinity;
     if (Array.isArray(opt.msgs) && shown.size) { let i = T - 1; while (i >= 0 && shown.has(i)) i--; if (i < T - 1) preservedFromTurn = i + 1; }
     const notOnScreen: (x: Summary) => boolean = x => x.from < preservedFromTurn;
-    const localSummaries: PacketSummary[] = [...mem.arcs.filter(s => !s.carried && notOnScreen(s)).map(s => ({ ...s, level: 'arc' })), ...mem.chunks.filter(notOnScreen).slice(-3).map(s => ({ ...s, level: 'chunk' }))].sort((a, b) => a.from - b.from);
+    // 묶음 요약은 최근 3개 — 다만 연대기보다 앞에 묶음으로 남은 것(합친 글이 검수에 걸려 그대로 둔 구간)은 개수와 상관없이 싣는다.
+    // 그 구간은 연대기가 대신해 주지 않는다: 최근 3개에서 밀려나면 이야기 한가운데가 통째로 빈다
+    const arcEnd = mem.arcs.filter(s => !s.carried).reduce((mx, s) => Math.max(mx, s.to), -1), chunksOff = mem.chunks.filter(notOnScreen), chunksBehind = chunksOff.filter(s => s.from < arcEnd);
+    const chunksShown = [...chunksBehind, ...chunksOff.filter(s => !chunksBehind.includes(s)).slice(-3)];
+    const localSummaries: PacketSummary[] = [...mem.arcs.filter(s => !s.carried && notOnScreen(s)).map(s => ({ ...s, level: 'arc' })), ...chunksShown.map(s => ({ ...s, level: 'chunk' }))].sort((a, b) => a.from - b.from);
     const summaries: PacketSummary[] = [...mem.arcs.filter(s => s.carried).map(s => ({ ...s, level: 'arc' })), ...localSummaries];
     // 옛 묶음 떠올리기 (기본 끔 — 끝난 시절을 지금처럼 끌어온다): 켜 두면 실리지 않은 옛 묶음 하나를 지금 질의와 강하게 맞을 때 소환한다 (이미 실린 묶음은 다시 떠올리지 않는다)
     const recalledChapter = cfg.chapterRecall === true ? this.pickRecalledChapter(mem, query, lastAssistantText, new Set(localSummaries.map(x => x.id))) : null;
@@ -522,7 +535,9 @@ export const part4: Part4 & ThisType<MemoryApi> = {
         // 예산이 빠듯하면 가운데 연대기를 빼기 전에 먼저 줄인다 — 언제 · 어디(WHEN)와 지금도 이어지는 변화(SHIFTS)만 남겨, 어느 구간도 통째로 비지 않게
         const squeeze = compactArcs && s.level === 'arc' && !s.saga && !s.carried && !s.recalled && si < sums.length - 1, base = squeeze ? { ...s, text: compactChronicle(s.text) } : s;
         const body = si === sums.length - 1 || s.recalled ? base : { ...base, text: stripOpenLines(base.text) };
-        entry('Story So Far', s.id || `${s.from}-${s.to}`, `- [${tag}]${summaryBody(body)}`);
+        // 앞 요약의 범위 안에 든 구간 (풀지 못한 겹침) — 차례로 읽으면 뒤의 일처럼 보이니 그 안쪽 일임을 밝힌다
+        const inside = !s.carried && !s.recalled && sums.some(o => o !== s && !o.carried && !o.recalled && o.from < s.from && o.to > s.to) ? ' · happened within the span of an entry above, not after it' : '';
+        entry('Story So Far', s.id || `${s.from}-${s.to}`, `- [${tag}${inside}]${summaryBody(body)}`);
       });
     }
     if (P.locks.length) {

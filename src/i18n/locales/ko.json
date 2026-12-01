@@ -8552,7 +8552,7 @@
   "memoria.engine.log.retired": "지나간 기억 {n}개를 물렸어요 (기억 탭에서 되살릴 수 있어요)",
   "memoria.engine.log.cueFilled": "옛 기억 {n}개에 회상 단서를 붙였어요 (남은 기억 {left}개)",
   "memoria.engine.cueFill.unread": "사서의 답을 읽지 못했어요",
-  "memoria.engine.log.staleAged": "더는 맞지 않는 상태·물건·기억 {n}개를 주입에서 뺐어요 (서고에는 남아 있고, 되살릴 수 있어요)",
+  "memoria.engine.log.staleAged": "더는 맞지 않는 상태·물건·기억·세계관·인물 특성 {n}개를 주입에서 뺐어요 (서고에는 남아 있고, 되살릴 수 있어요)",
   "memoria.engine.log.auditFixed": "t{from}–t{to} 요약에서 틀린 숫자 · 빠진 전환점 · 빠진 부르는 말을 발견해 다시 썼어요",
   "memoria.engine.log.auditLeft": "t{from}–t{to} 요약에 문제가 남았어요: {left} (이야기 탭에서 확인해 주세요)",
   "memoria.engine.audit.figures": "원문에서 찾지 못한 숫자 {list}",
@@ -12708,5 +12708,8 @@
   "memoria.config.shelves.skipCardPeople.label": "카드에 적힌 성격은 빼기",
   "memoria.config.shelves.skipCardPeople.hint": "캐릭터 카드 · 페르소나가 이미 프롬프트에 있는 사람은 성격 · 말투를 또 싣지 않습니다. 달라진 점과 관계는 그대로 실립니다.",
   "memoria.feat.echoes": "최근 답변에 되풀이되는 표현이 있어요: {list} (모두 {n}개) — 장기기억 설정의 「되풀이 표현 찾기」에서 살펴보세요",
-  "memoria.engine.log.echoes": "되풀이되는 표현 {n}개: {list}"
+  "memoria.engine.log.echoes": "되풀이되는 표현 {n}개: {list}",
+  "memoria.world.cast.traitsPastTitle": "요약할 때 이야기가 뒤집은 특성으로 보아 내렸습니다 (장부에 실리지 않습니다) — 누르면 되살립니다",
+  "memoria.world.canon.reviveTitle": "요약할 때 이야기가 뒤집었거나 끝난 사정으로 보아 주입에서 뺐습니다. 이야기에서 다시 적히면 돌아옵니다 — 누르면 바로 되살립니다.",
+  "memoria.engine.log.arcUntangled": "t{from}–t{to} 연대기가 다른 요약을 사이에 품고 있어 합치기 전 {n}개로 되돌렸어요 (시간 순서대로 다시 놓여요)"
 }

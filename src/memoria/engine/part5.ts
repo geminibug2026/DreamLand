@@ -593,7 +593,7 @@ export const part5: Part5 & ThisType<MemoryApi> = {
       // 칸 이름(habit · injury …)은 견주는 글에 넣지 않는다 — 값끼리 견준다
       claims.push({ key: `s:${s.id}`, about: aboutOf(s.entity), text: canonSlot(s.slot) === 'age' ? years(s.value) : s.value, turn: s.turn || 0, src: 'status', name: s.entity, field: s.slot, show: s.value });
     }
-    for (const r of mem.canon) { const about = firstPerson(`${r.key} ${r.value}`); if (about) claims.push({ key: `r:${r.id}`, about, text: r.value, turn: r.turn || 0, src: 'canon', name: r.key, field: r.scope, show: r.value }); }
+    for (const r of mem.canon) { if (r.expired != null) continue; const about = firstPerson(`${r.key} ${r.value}`); if (about) claims.push({ key: `r:${r.id}`, about, text: r.value, turn: r.turn || 0, src: 'canon', name: r.key, field: r.scope, show: r.value }); }
     for (const c of people) for (const field of ['age', 'appearance', 'occupation'] as const) {
       const v = c[field]; if (!v) continue;
       claims.push({ key: `c:${c.id}:${field}`, about: ekey(c.name), text: field === 'age' ? years(v) : String(v), turn: c.updated || 0, src: 'cast', name: c.name, field, show: String(v) });

@@ -9,7 +9,7 @@ import { mainScript, turnMatches } from './base';
 import { G, NARRATOR, PUBLIC_ONLY, PAST_QUERY_RE, NOW_QUERY_RE, DETAIL_QUERY_RE, str, list, clip, low, cleanStr, visibleProse, sanitizeRecord, ekey, vec, cos, cueText, indexText, vecOf, cleanMultiline, normScope, sameKnowledgeScope, storyFossilWeight, grams, lexical, gramOverlap, calibrate, parseLoose, toDays, ago, dcache, dvec, normLockKind, normVisibility, overrides, pendingEmbeds, queryEmbedCache, preps, overlap, canonSlot, VOLATILE, STANDING_KINDS, SETTLED_AT_SUMMARY, recallRuns, mergeTraits, cache } from './base';
 import * as MP from '../prompts';
 import { chunkTurnsOf } from './base';
-import { THREAD_KINDS, SECRET_KINDS, withDeadline, hasPhrase, splitClosedLine, isEndedValue, ungroundedFigures, recallCooldown, rareQueryWords, rareStrong, strayHidden, pickTranscript, transcriptTerms, wordsOf, contentWords, isNoSpaceCjk, looseStem, toSimp, adnominalStems, conceptTags, cjkStop, verbStems, koCommon, enStop, phoneticKey, extractFuriganaForms, crossScriptSame } from '../craft';
+import { THREAD_KINDS, SECRET_KINDS, withDeadline, hasPhrase, splitClosedLine, isEndedValue, ungroundedFigures, recallCooldown, rareQueryWords, rareStrong, adjoiningRuns, nestedArcSplits, strayHidden, pickTranscript, transcriptTerms, wordsOf, contentWords, isNoSpaceCjk, looseStem, toSimp, adnominalStems, conceptTags, cjkStop, verbStems, koCommon, enStop, phoneticKey, extractFuriganaForms, crossScriptSame } from '../craft';
 import type { CommonNames } from './lexicon';
 import { lexStats, queryVecOf, bareNamesInText, nameIn, cardNamedIn, toCharGrams, stemSet, lexScore, tokenSim, hintForms, syncSimpMode, chatSense, cueNameList, summaryScriptWithoutNames, assignTurnCues, lockCues, badKoCue, dropLexStats, ONE_CHAR_SKIP, CJK_ONE_CHAR_SKIP, ASK_FILLER, HINT_FILLER, type BgLine, type LexQuery, type CueCtx, ARC_ANCHOR, keyFactsBlock, newCallsIn, peopleLost, lexContentHit, memIndexText, turnLocationMap, summaryLinks, subjectWords, LEX_FUNC_LOW, ONE_CHAR_VERB, ONE_SYL_VERB_FORM, ONE_CHAR_TAILISH, BROAD_CUE, CASUAL_SMALLTALK_RE, FIRST_PERSON_RE, ABOUT_PERSON_RE, KO_FILLER_RE, EN_CHATTER, RECALL_KEEP_RATIO, askedAspects, MEMORY_ASPECTS } from './lexicon';
 import { wantsCues } from './part2';
@@ -85,6 +85,10 @@ export interface SceneSnapshot { location: string; date: string; time: string; p
 export type LatestStatus = { msgId: string; mesId: number } & StatusBar;
 /** 회상 한 줄에 곁들이는 것 */
 export interface MemoryLineOpts { ages?: Map<number, number> | null; T?: number; banned?: string[] | null; notes?: Map<string, string> | null; /** 기억 id → 지금 장면에 있지만 이 비밀을 모르는 사람들 */ unaware?: Map<string, string[]> | null; /** 기억 id → 지금 장면에 있지만 그 일이 있을 때 자리에 없던 사람들 */ absent?: Map<string, string[]> | null }
+// 옛일을 짚는 말씨 — "했던 · 줬었는데 · 그랬잖아 · 아직도 · 생각나". 눈앞의 것을 말한 낱말이라도 이런 말이면 옛 장면을 찾는 것이다
+const SAID_BEFORE_RE = /기억|그때|그날|예전|옛날|처음|지난번|저번|전에|아직도|생각[나난날]|잊[었지을어]|[았었였했]던|[가-힣]던\s|[았었였했]었|[았었였했]잖|[았었였했]는데|ㅆ던|ㅆ잖/;
+/** 기록이 있는 턴 번호 — 요약 둘이 이어져 있는지 볼 때 쓴다 */
+const recorded = (mem: Mem) => mem.turns.map((_, i) => i);
 /** 인물 한 줄 — brief: 장면 밖 인물 · sceneNow: 지금 장면에 있다 */
 export type CastLine = CastCard & { brief?: boolean; sceneNow?: boolean; /** 겉모습 칸에 섞여 적힌 옷이 지금 옷이 아니다 */ wearStale?: boolean };
 /**
@@ -144,6 +148,7 @@ export interface Part3 {
   regroupChunksIntoArcs(chat: Chat, mem: Mem, signal?: AbortSignal): Promise<number | null>;
   regroup(chat: Chat, mem: Mem, signal?: AbortSignal): Promise<number | null>;
   mergeArcsIntoOne(chat: Chat, mem: Mem, arcs: Summary[], signal?: AbortSignal): Promise<Summary | null>;
+  untangleNestedArcs(mem: Mem): Promise<number>;
   regroupArcs(chat: Chat, mem: Mem, signal?: AbortSignal): Promise<number>;
   maybeConsolidateArcs(chat: Chat, mem: Mem, signal?: AbortSignal): Promise<void>;
   maybeFoldEras(chat: Chat, mem: Mem, signal?: AbortSignal): Promise<boolean>;
@@ -280,8 +285,8 @@ export const part3: Part3 & ThisType<MemoryApi> = {
       ? '\n\nTHREAD CHECK: after the record, add ONE final line "CLOSED: o2, o5" naming every listed open thread that these turns (or the earlier records shown) have clearly settled, answered, carried out, abandoned, or made pointless. A thread nobody will plausibly return to — a passing errand, a small question already overtaken by events — counts as closed. Write "CLOSED: none" when all are still live. This line is filing metadata, not part of the record.' + (open.some(l => KIND_MARK[normLockKind(l.kind)]) ? THREAD_KIND_NOTE : '')
       : '';
     // 낡은 기록 점검 — 꼬리표 → 물리는 일. 직접 적은 줄은 올리지 않는다 (사용자가 정한 값을 요약이 치우지 않게)
-    const staleTags = new Map<string, () => void>();
-    const tagStale = <X,>(prefix: string, rows: X[], line: (x: X) => string, retire: (x: X) => void) => rows.map((x, i) => { const tag = `${prefix}${i + 1}`; staleTags.set(tag, () => retire(x)); return `[${tag}] ${line(x)}`; });
+    const staleTags = new Map<string, () => void>(), staleSeen: (() => void)[] = [];   // staleSeen: 점검에 올렸다는 표시 (물렸든 아니든)
+    const tagStale = <X,>(prefix: string, rows: X[], line: (x: X) => string, retire: (x: X) => void, seen?: (x: X) => void) => rows.map((x, i) => { const tag = `${prefix}${i + 1}`; staleTags.set(tag, () => retire(x)); if (seen) staleSeen.push(() => seen(x)); return `[${tag}] ${line(x)}`; });
     const staleLines = !threads ? [] : [
       ...tagStale('s', mem.status.filter(x => x.claim !== 'belief' && x.expired == null && !x.manual && !VOLATILE.has(canonSlot(x.slot)) && !isEndedValue(x.value) && low(x.entity) !== 'scene' && (x.turn || 0) < from)
         .sort((a, b) => (a.turn || 0) - (b.turn || 0)).slice(0, 8), x => `status — ${x.entity}.${x.slot} = ${x.value}`, x => { x.expired = to; }),
@@ -289,10 +294,19 @@ export const part3: Part3 & ThisType<MemoryApi> = {
         .sort((a, b) => (a.updated ?? a.first ?? a.turn ?? 0) - (b.updated ?? b.first ?? b.turn ?? 0)).slice(0, 4), x => `item — ${x.name}${x.holder ? ` (held by ${x.holder})` : ''}${x.status ? ` [${x.status}]` : ''}`, x => { x.dormant = to; }),
       ...tagStale('m', mem.memories.filter(x => STANDING_KINDS.has(x.kind) && !x.retired && !x.disabled && !x.manual && !x.pinned && (x.shown || 0) >= 3 && x.turn != null && x.turn < from)
         .sort((a, b) => (b.shown || 0) - (a.shown || 0)).slice(0, 6), x => `memory (${x.kind}) — ${x.summary}`, x => { x.retired = { turn: to, now: '' }; }),
+      // 인물 카드의 특성: 특성은 카드를 채울 때 한 번만 받으니, 이야기가 뒤집은 것("이성애자 · 결벽적")이 영영 남는다 — 오래 살펴보지 않은 카드, 특성이 많이 쌓인 카드부터.
+      // 뒤집힌 특성은 카드에서 내려 「지나간 특성」에 둔다 — 장부에 안 실리고, 세계 탭에서 눌러 되살릴 수 있다
+      ...tagStale('t', (cfg.cast !== false ? mem.cast : []).filter(c => !c.disabled && !c.locked && !c.manual && (c.traits || []).length && (c.first || 0) < from)
+        .sort((a, b) => ((a.traitCheckedTurn ?? -1) - (b.traitCheckedTurn ?? -1)) || (b.traits!.length - a.traits!.length)).slice(0, 2)
+        .flatMap(c => c.traits!.slice(0, 10).map(trait => ({ card: c, trait }))).slice(0, 12), x => `trait — ${x.card.name}: ${x.trait}`,
+        x => { if (!(x.card.traits || []).includes(x.trait)) return; x.card.traits = x.card.traits!.filter(t => t !== x.trait); x.card.traitsPast = [...(x.card.traitsPast || []), { text: x.trait, turn: to }].slice(-12); }, x => { x.card.traitCheckedTurn = to; }),
+      // 세계관 줄: 이야기가 뒤집은 설정("완고한 이성애자")이나 끝난 사정("감금 한 달째")이 영영 남지 않게 — 오래 살펴보지 않은 것부터
+      ...tagStale('r', mem.canon.filter(x => x.expired == null && !x.manual && (x.turn || 0) < from)
+        .sort((a, b) => ((a.checkedTurn ?? -1) - (b.checkedTurn ?? -1)) || ((a.turn || 0) - (b.turn || 0))).slice(0, 6), x => `canon — ${x.key} = ${x.value}`, x => { x.expired = to; }, x => { x.checkedTurn = to; }),
     ];
     const staleBlock = staleLines.length ? `Standing records on file:\n${staleLines.join('\n')}\n` : '';
     const staleDirective = staleLines.length
-      ? '\n\nSTALE CHECK: the file also lists standing records tagged like [s1], [i2], [m3] — a status value, an item, a remembered fact — all written before these turns. After the record, add ONE final line "STALE: s1, m3" naming every listed record that these turns show is no longer true or no longer matters: healed, left behind, used up, handed over, overturned, carried out. Not being mentioned is NOT a reason — name a record only when the turns show the change. Write "STALE: none" when nothing changed. This line is filing metadata, not part of the record.'
+      ? '\n\nSTALE CHECK: the file also lists standing records tagged like [s1], [i2], [m3], [r4], [t5] — a status value, an item, a remembered fact, a canon line about the world or a person, one trait on the card of a person — all written before these turns. After the record, add ONE final line "STALE: s1, m3" naming every listed record that these turns show is no longer true or no longer matters: healed, left behind, used up, handed over, overturned, carried out. Not being mentioned is NOT a reason — name a record only when the turns show the change. A canon line [r] is meant to last: name it only when the story has plainly overturned it or the temporary situation it describes has ended — these turns or the earlier records shown above may be the evidence. A trait [t] is the same: name it only when the person plainly is no longer like that (the story reversed it), never because they merely acted otherwise once. Write "STALE: none" when nothing changed. This line is filing metadata, not part of the record.'
       : '';
     let text = '', unverified: string[] = [];
     try {
@@ -337,6 +351,7 @@ export const part3: Part3 & ThisType<MemoryApi> = {
         if (closed) this.logActivity('summary', tr('memoria.engine.log.threadsClosed', { n: closed }));
         let aged = 0;
         for (const tag of reply.stale) { const retire = staleTags.get(tag); if (!retire) continue; retire(); aged++; }
+        for (const f of staleSeen) f();
         if (aged) this.logActivity('summary', tr('memoria.engine.log.staleAged', { n: aged }));
       }
     } catch (e: any) { if (strict || e?.name === 'AbortError' || signal?.aborted) throw e; console.debug('[장기기억] 묶음 요약 실패, 턴 기록을 이어 붙입니다', e); }
@@ -395,7 +410,7 @@ export const part3: Part3 & ThisType<MemoryApi> = {
     const cap = Math.max(3, +cfg.arcMergeAt || 6);
     if (made && mem.chunks.length > cap) {
       try { await this.regroupChunksIntoArcs(chat, mem, signal); } catch (e: any) { if (e?.name === 'AbortError' || signal?.aborted) throw e; console.warn('[장기기억] 안전 상한 재그룹 실패', e); }
-      while (mem.chunks.length > cap && !shouldStop?.()) { const oldest = mem.chunks.slice(0, 4); mem.chunks = mem.chunks.slice(4); await this.pushArcFromChunks(chat, mem, oldest, signal); }
+      while (mem.chunks.length > cap && !shouldStop?.()) { const oldest = adjoiningRuns(mem.chunks.slice(0, 4), recorded(mem))[0]; mem.chunks = mem.chunks.slice(oldest.length); await this.pushArcFromChunks(chat, mem, oldest, signal); }   // 사이에 연대기가 낀 묶음끼리는 합치지 않는다
     }
     return made;
   },
@@ -485,11 +500,26 @@ export const part3: Part3 & ThisType<MemoryApi> = {
     const chunks = mem.chunks; if (chunks.length < 2) return null;
     const groups = await this.askGroups(chat, chunks, MP.CHUNK_REGROUP_PROMPT, 'c', signal); if (!groups) return null;
     const remaining = []; let merged = 0;
-    for (const g of groups) { if (g.length < 2) { remaining.push(g[0]); continue; } if (await this.pushArcFromChunks(chat, mem, g, signal, true)) merged++; else remaining.push(...g); }   // 합친 글이 검수에 걸리면 묶음을 그대로 둔다
+    // 사이에 다른 요약(연대기)이 낀 묶음끼리는 합치지 않는다 — 합친 글이 그 구간을 건너뛴 채 덮는다
+    for (const g of groups.flatMap(x => adjoiningRuns(x, recorded(mem)))) { if (g.length < 2) { remaining.push(g[0]); continue; } if (await this.pushArcFromChunks(chat, mem, g, signal, true)) merged++; else remaining.push(...g); }   // 합친 글이 검수에 걸리면 묶음을 그대로 둔다
     mem.chunks = remaining;
     return merged;
   },
   regroup(chat, mem, signal) { return this.regroupChunksIntoArcs(chat, mem, signal); },
+  /**
+   * 다른 요약을 품은 연대기 풀기 (모델을 부르지 않는다). 사이 구간을 건너뛴 채 합쳐진 연대기(t1–t48 안에 t17–t32가 따로)를
+   * 합치기 전 묶음으로 되돌려 시간 순서대로 놓는다. 되돌린 것들은 다음 연대기 정리 · 옛 이야기 접기 때 순서대로 다시 합쳐진다. 반환: 푼 연대기 수
+   */
+  async untangleNestedArcs(mem) {
+    const splits = nestedArcSplits(mem.arcs, mem.chunks); if (!splits.length) return 0;
+    await this.checkpoint(mem, '겹친 연대기 풀기 전').catch(() => { });
+    for (const { arc, pieces } of splits) {
+      mem.arcs = [...mem.arcs.filter(a => a !== arc), ...pieces.map(x => ({ id: 'a' + uid(), ...x, src: [{ ...x }] }))];
+      if ((mem.arcCursor || 0) >= arc.from) mem.arcCursor = Math.max(0, arc.from - 1);
+      this.logActivity('summary', tr('memoria.engine.log.arcUntangled', { from: arc.from + 1, to: arc.to + 1, n: pieces.length }));
+    }
+    return splits.length;
+  },
   /** 연대기 여러 개를 하나로 다시 줄인다 (src 는 이어 붙여 보존) */
   async mergeArcsIntoOne(chat, mem, arcs, signal): Promise<Keep<typeof mem, Summary | null>> {
     const text = await this.arcText(chat, arcs, signal, { mem }); if (!text) return null;   // 합치지 못했으면(실패 · 검수에 걸림) 옛 연대기를 그대로 둔다 — 이어 붙여 자르면 뒤쪽 이야기를 잃는다
@@ -505,7 +535,8 @@ export const part3: Part3 & ThisType<MemoryApi> = {
     const pool = local.slice(start); if (pool.length < 2) return 0;
     const groups = await this.askGroups(chat, pool, MP.ARC_REGROUP_PROMPT, 'a', signal); if (!groups) return 0;
     const fin = []; let merged = 0;
-    for (const g of groups) { if (g.length < 2) { fin.push(g[0]); continue; } const one = await this.mergeArcsIntoOne(chat, mem, g, signal); if (one) { fin.push(one); merged++; } else fin.push(...g); }
+    // 목록에서는 이웃이어도 사이 구간이 아직 묶음 요약으로 남아 있는 연대기끼리는 합치지 않는다
+    for (const g of groups.flatMap(x => adjoiningRuns(x, recorded(mem)))) { if (g.length < 2) { fin.push(g[0]); continue; } const one = await this.mergeArcsIntoOne(chat, mem, g, signal); if (one) { fin.push(one); merged++; } else fin.push(...g); }
     const set = new Set(pool); mem.arcs = [...mem.arcs.filter(a => !set.has(a)), ...fin];
     if (fin.length >= 2) mem.arcCursor = fin[fin.length - 2].to + 1;   // 마지막 그룹은 다음에도 이어질 수 있다 — 그 앞까지만 "결론 남"
     return merged;
@@ -528,7 +559,9 @@ export const part3: Part3 & ThisType<MemoryApi> = {
     const local = mem.arcs.filter(a => !a.carried).sort((a, b) => a.from - b.from);
     if (local.length <= keep) return false;
     if (mem.foldHold != null && mem.turns.length >= mem.foldHold && mem.turns.length - mem.foldHold < 10) return false;   // 접은 글이 검수에 걸려 미뤄 둔 접기 — 턴이 열 개 더 쌓인 뒤에 다시 해 본다
-    const folding = local.slice(0, Math.max(3, local.length - keep + 2));
+    // 이어진 것끼리만 접는다 — 사이 구간이 아직 묶음 요약으로 남아 있는데 그 앞뒤를 접으면 접은 글이 그 구간을 건너뛴 채 덮는다
+    const folding = adjoiningRuns(local.slice(0, Math.max(3, local.length - keep + 2)), recorded(mem))[0] || [];
+    if (folding.length < 2) return false;
     const directive = '\n\nThese are the OLDEST records of a long story, being folded into its single standing "story so far". Up to 10 PLOT bullets. Spend them on what the whole story still stands on: how the characters met and what they became to each other, the turning points, lasting promises, secrets and who holds them, deaths, and anything still unresolved. Let routine scenes go.';
     // 접는 구간의 큰 전환점(고정했거나 major) — 접을수록 사람 이름은 남아도 "처음 만난 날 · 고백 · 배신"이 닳아 없어졌다. 지금의 옛 이야기에 있던 사람도 지킨다
     const span0 = folding[0].from, span1 = folding[folding.length - 1].to;
@@ -1080,6 +1113,20 @@ export const part3: Part3 & ThisType<MemoryApi> = {
         for (const g of toCharGrams(nl)) commonNames.grams.add(g);
       }
     }
+    const everywhereKey = (k: string) => active.length >= 20 && (whoDf.get(k) || 0) / active.length > 0.4;
+    // 눈앞의 것을 말한 낱말: 묻는 말도 옛일을 짚는 말도 아닌데, 내 말의 낱말이 바로 앞 장면 글에 있으면("식탁 의자를 빼고 앉는다" · "머리 다 말랐어")
+    // 지금 눈앞의 그것을 말한 것이다 — 그 낱말 하나로 같은 낱말이 든 옛 장면이 딸려 오지 않게, 내용이 닿았는지 볼 때 뺀다 (둘이서 하는 긴 이야기에서만)
+    const saidSkip: CommonNames = (() => {
+      const stage = low(sceneText);
+      if (!everywhereOn || !stage || pastQ || /[?？]/.test(ql) || SAID_BEFORE_RE.test(ql)) return commonNames;
+      const here = [...wordsOf(ql)].map(looseStem).filter(w => [...w].length >= 2 && stage.includes(w));
+      if (!here.length) return commonNames;
+      const grams = new Set(commonNames.grams); for (const w of here) for (const g of toCharGrams(w)) grams.add(g);
+      return { words: commonNames.words, grams, has: (t: string) => commonNames.has(t) || here.some(w => t.startsWith(w) || w.startsWith(t)) };
+    })();
+    // 내 말을 뺀 장면 글(직전 답 · 최근 입력)에 나온 사람 — 내 말에만 이름이 나온 사람은 자리에 없는 사람이다
+    const stageText = low(`${inp.aux.join('\n')}\n${sceneText}`), onStageKeys = new Set<string>();
+    for (const c of mem.cast) if (!c.disabled && cardNamedIn(stageText, c)) onStageKeys.add(keyOf(c.name));
     // 회상 쉬어가기: 앞선 답변들에 연달아 실렸던 기억은 점수를 깎는다. 지금 다시 쓰는 답변(다시 생성 · 스와이프)의 몫은 세지 않는다 — 같은 입력에 다른 장부가 나가지 않게
     const coolHistory = cfg.recallCooldown !== false ? recallRuns.get(mem.id) || [] : [];
     const coolBefore = Array.isArray(opt.msgs) && (opt.type === 'regen' || opt.type === 'swipe') && opt.msgs[opt.msgs.length - 1]?.role === 'assistant' ? opt.msgs.length - 1 : Infinity;
@@ -1117,7 +1164,9 @@ export const part3: Part3 & ThisType<MemoryApi> = {
     // 한 글자 이름씨("배 · 검 · 빚" · 한자 "船 · 伞")가 붙어 쓴 겹낱말 끝("돛단배 · 帆船")에 든 기억 — 드물 때만 드문 낱말처럼 친다 (드문 낱말로 이미 센 한 글자는 다시 세지 않는다).
     // 한 글자 용언 꼴("뭐 해 · 파는")은 이름씨로 읽지 않고, 뜻 없이 흔히 붙는 끝 글자("물 · 법")는 세 글자 넘는 겹낱말에서만 견준다
     const oneCharHits = new Map<string, { word: string; idf: number }[]>(), rareWordSet = new Set(rareWords.map(r => r.word));
-    const oneCharQuery = [...qT].filter(w => [...w].length <= 2 && !ONE_SYL_VERB_FORM.test(w)).map(looseStem).filter(w => ((/^[가-힣]$/.test(w) && !ONE_CHAR_SKIP.has(w) && !ONE_CHAR_VERB.has(w)) || (/^\p{Script=Han}$/u.test(w) && !cjkStop(w) && !CJK_ONE_CHAR_SKIP.has(w))) && !isNameBit(w) && !rareWordSet.has(w));
+    // 부르는 말("형 · 님")은 내용이 아니다 — "잘 자, 형."에 「형」이라는 글자가 적힌 기억이 딸려 오던 것. 관계선에 적힌 한 글자 호칭도 같다
+    const callWords = new Set(['형', '님', '씨', '쌤', '놈', ...(mem.bonds || []).flatMap(b => (b.log || []).flatMap(x => String(x.calls || '').split(/[\/,，·;\s]+/))).map(x => x.replace(/["'“”‘’()（）]/g, '').trim()).filter(x => [...x].length === 1)]);
+    const oneCharQuery = [...qT].filter(w => [...w].length <= 2 && !ONE_SYL_VERB_FORM.test(w)).map(looseStem).filter(w => ((/^[가-힣]$/.test(w) && !ONE_CHAR_SKIP.has(w) && !ONE_CHAR_VERB.has(w) && !callWords.has(w)) || (/^\p{Script=Han}$/u.test(w) && !cjkStop(w) && !CJK_ONE_CHAR_SKIP.has(w))) && !isNameBit(w) && !rareWordSet.has(w));
     for (const ch of new Set(oneCharQuery)) {
       const han = /^\p{Script=Han}$/u.test(ch), script = han ? /^\p{Script=Han}+$/u : /^[가-힣]+$/, ids: string[] = [], minLen = han || !ONE_CHAR_TAILISH.has(ch) ? 2 : 3;
       for (const m of active) { const d = lexW.docs.get(m.id); if (d && ((han ? d.words.has(ch) : [...d.raw].some(rw => looseStem(rw) === ch)) || [...d.raw].some(rw => { const w = han ? rw : looseStem(rw); return w.length >= minLen && w.length <= 4 && w.endsWith(ch) && script.test(w) && !w.endsWith(`${ch}${ch}`); }))) ids.push(m.id); }   // 조사를 뗀 꼴로 겹낱말 끝을 본다
@@ -1241,11 +1290,11 @@ export const part3: Part3 & ThisType<MemoryApi> = {
       // 사람이 맞았다는 것이 단서가 되는가 — 어디에나 나오는 사람을 호칭("형")으로 불렀거나 그 사람이 장면에 있다는 것만으로는 서고 전체가 걸린다.
       // 그럴 때는 내 말의 낱말이 하나라도 그 기억에 닿아야 한다. 이름을 직접 적었으면(다른 표기 · 흔들린 철자 포함) 그 사람을 찾는 것이다
       const rareWho = (e: string) => !everywhere(e) || namedKeys.has(keyOf(e)) || ql.includes(low(e));
-      const saidSomething = () => lexContentHit(lexW, m.id, qLex, commonNames);
+      const saidSomething = () => lexContentHit(lexW, m.id, qLex, saidSkip);
       const whoHit = entityHit && !selfOnly && (hitEnts.some(rareWho) || saidSomething());
       const hereHit = presenceHit && ((m.entities || []).some(e => present.has(keyOf(e)) && !everywhere(e)) || saidSomething());
       const tLexHit = !!tLex && lex >= 0.05 && lexContentHit(lexW, m.id, tLex, commonNames, everywhereOn ? 2 : 1);
-      const hasSignal = (lex >= 0.035 && (namedHere || (wordHits >= 2 && lexContentHit(lexW, m.id, qLex, commonNames)))) || tLexHit || whoHit || hintSure || rareSure || conceptSure;
+      const hasSignal = (lex >= 0.035 && (namedHere || (wordHits >= 2 && lexContentHit(lexW, m.id, qLex, saidSkip)))) || tLexHit || whoHit || hintSure || rareSure || conceptSure;
       // 관문: 낱말 · 인물 · 단서 · 개념 가운데 아무것도 안 맞은 기억 — 의미 임베딩이 없으면 싣지 않는다 (내장 벡터는 칸이 128개뿐이라 상관없는 기억도 우연히 점수를 받는다).
       // 임베딩이 있어도 의미로만 걸린 것은 서고에서 뚜렷이 튀는 것만 (물음 표준편차 2배, 장면만으로는 2.5배)
       if (!hasSignal && !(hereHit && c >= cfg.minCosine * 0.5)) {
@@ -1305,7 +1354,10 @@ export const part3: Part3 & ThisType<MemoryApi> = {
       for (let i = cands.length - 1; i >= 0; i--) {
         const x = cands[i]; if (!x.nameOnlyRisk) continue;
         // 단서가 아직 안 붙은 옛 기억은 낱말로 찾을 길이 없다 — 내용이 있는 말이면 예전처럼 이름만 겹쳐도 남긴다 (단서가 붙으면 이 길은 닫힌다)
-        if (!(nameOnlyOk || x.situationalLasting || (!x.m.cueRev && !casual && (asks || substance >= 1)))) { drop(i); continue; }
+        // 어디에나 나오는 사람뿐이면 그 길도 닫는다 — 지문에 이름이 한 번 적힌 것만으로("도겸의 배에 뺨을 기댄다") 그 사람의 센 장면들이 딸려 왔다.
+        // 자리에 없는 사람을 이름으로 꺼냈으면("현우 형한테는 미안하긴 해") 부른 것이 아니라 그 사람 이야기를 하는 것이다 — 그 사람의 기억을 남긴다
+        const who = x.whoKeys || [];
+        if (!(nameOnlyOk || x.situationalLasting || (!x.m.cueRev && !casual && (asks || substance >= 1) && who.some(k => !everywhereKey(k))) || who.some(k => namedKeys.has(k) && !everywhereKey(k) && !onStageKeys.has(k)))) { drop(i); continue; }
         if (!(x.whoKeys || []).some(k => solved.has(k))) continue;
         x.score *= 0.85;
         if (x.score < cfg.minScore && !x.situationalLasting) { drop(i); continue; }

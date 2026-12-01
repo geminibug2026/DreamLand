@@ -75,7 +75,7 @@ export interface CastNote { text: string; turn?: number; msgId?: string; pinned?
 export interface CastCard {
   id: string; name: string; aka?: string[]; role?: string; age?: string; occupation?: string; appearance?: string; voice?: string; core?: string;
   traits?: string[]; relationships?: Relation[]; growth?: CastNote[]; lines?: CastNote[];
-  provisional?: boolean; locked?: boolean; manual?: boolean; disabled?: boolean; first?: number; updated?: number; /** 겉모습이 마지막으로 적힌 턴 */ lookTurn?: number; aliases?: string[];
+  provisional?: boolean; locked?: boolean; manual?: boolean; disabled?: boolean; first?: number; updated?: number; /** 겉모습이 마지막으로 적힌 턴 */ lookTurn?: number; /** 요약 때 이야기가 뒤집었다고 보아 내린 특성 (장부에 안 실리고, 눌러 되살릴 수 있다) */ traitsPast?: { text: string; turn: number }[]; /** 특성을 낡은 기록 점검에 마지막으로 올린 턴 */ traitCheckedTurn?: number; aliases?: string[];
   /** 이 카드를 낳은 · 마지막으로 고친 답변, 고치기 직전 값 한 단계, 바탕(core)을 적은 턴 */
   firstMsgId?: string; msgId?: string; prev?: { role?: string; age?: string; occupation?: string; appearance?: string; voice?: string; traits?: string[]; [k: string]: unknown } | null; prevTurn?: number | null; prevBy?: string; coreTurn?: number | null; coreMsgId?: string;
   [k: string]: unknown;
@@ -105,7 +105,7 @@ export interface TieWas { types?: TieTypeRow[]; word?: string; turn?: number; ms
 export interface Pivot { id: string; way: string; who: string; with?: string; was?: string; now: string; why?: string; turn: number; msgId?: string; span?: [number, number]; scan?: boolean; manual?: boolean; [k: string]: unknown }
 /** 캐논 · 상태 줄이 함께 갖는 이력 칸 (upsertRow) */
 export interface RowHistory { id: string; turn: number; createdTurn?: number; prev?: string | null; prevTurn?: number | null; prevMsgId?: string; msgId?: string; reMsgId?: string; manual?: boolean }
-export interface CanonRow extends RowHistory { key: string; value: string; scope: string; scopeName?: string; [k: string]: unknown }
+export interface CanonRow extends RowHistory { key: string; value: string; scope: string; scopeName?: string; /** 요약 때 "뒤집혔다 · 끝났다"고 본 턴 (다시 적히면 지워진다) */ expired?: number | null; /** 낡은 기록 점검에 마지막으로 올린 턴 */ checkedTurn?: number; [k: string]: unknown }
 export interface StatusRow extends RowHistory { entity: string; slot: string; value: string; claim?: string; owner?: string; /** 요약 때 "더는 맞지 않는다"고 본 턴 (다시 적히면 지워진다) */ expired?: number | null; [k: string]: unknown }
 export interface Pledge { id: string; kind: string; summary: string; status: string; turn?: number; msgId?: string; manual?: boolean; resolvedTurn?: number | null; resolution?: string | null; priority?: number; owner?: string; createdTurn?: number; created?: number; suggestResolved?: boolean; suggestTurn?: number | null; suggestBy?: string; resolvedBy?: string; updMsgId?: string; reMsgId?: string; prev?: { summary: string; status: string; priority?: number; owner?: string } | null; prevTurn?: number | null; /** prev 문구를 적은 답변 (처음 문구면 빈칸) · 그보다 앞선 문구들 (분기 · 되감기 때 그 시점으로) */ prevBy?: string; hist?: { summary: string; status: string; priority?: number; owner?: string; turn: number | null; by?: string }[]; sleptTurn?: number | null;
   /** 사서가 "풀린 듯"이라며 적은 경위 (근거가 모자라 닫지 않았을 때 — ✔로 확정하면 해소 경위가 된다) */

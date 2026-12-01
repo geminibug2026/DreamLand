@@ -8632,7 +8632,7 @@
   "memoria.engine.log.retired": "Retired {n} memories that no longer hold (you can revive them in the Memories tab)",
   "memoria.engine.log.cueFilled": "Added recall cues to {n} older memories ({left} left)",
   "memoria.engine.cueFill.unread": "Could not read the librarian's reply",
-  "memoria.engine.log.staleAged": "Left {n} outdated states, items or memories out of the ledger (they stay in the archive and can be revived)",
+  "memoria.engine.log.staleAged": "Left {n} outdated states, items, memories, canon lines or traits out of the ledger (they stay in the archive and can be revived)",
   "memoria.engine.log.auditFixed": "Found a wrong figure, a missing turning point or a missing form of address in the t{from}–t{to} summary and rewrote it",
   "memoria.engine.log.auditLeft": "The t{from}–t{to} summary still has problems: {left} (please check it in the Story tab)",
   "memoria.engine.audit.figures": "figures not found in the source: {list}",
@@ -12818,5 +12818,8 @@
   "memoria.config.shelves.skipCardPeople.label": "Leave out what the card already says",
   "memoria.config.shelves.skipCardPeople.hint": "For people whose character card or persona is already in the prompt, temperament and voice are not sent again. What has changed and their relationships still are.",
   "memoria.feat.echoes": "Recent replies keep repeating some phrases: {list} ({n} in all) — review them under \"Find repeated phrases\" in the memory settings",
-  "memoria.engine.log.echoes": "{n} repeated phrases: {list}"
+  "memoria.engine.log.echoes": "{n} repeated phrases: {list}",
+  "memoria.world.cast.traitsPastTitle": "Taken off the card at summary time because the story reversed it (not sent in the ledger) — click to restore",
+  "memoria.world.canon.reviveTitle": "Left out of the ledger at summary time because the story overturned it or the situation ended. It returns when the story states it again — click to restore now.",
+  "memoria.engine.log.arcUntangled": "The t{from}–t{to} chronicle had another summary inside its span, so it was split back into the {n} pieces it was merged from (they are put back in time order)"
 }

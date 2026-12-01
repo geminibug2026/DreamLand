@@ -324,7 +324,8 @@ export const part2: Part2 & ThisType<MemoryApi> = {
     // 그 기억의 사람이 이 글에 나오는가 — 카드에 적힌 다른 이름으로 불려도 같은 사람이다
     const named = (m: MemItem) => (m.entities || []).some(e => {
       const card = mem.cast.find(c => ekey(c.name) === ekey(e) || (c.aka || []).some(a => ekey(a) === ekey(e)));
-      return [e, ...(card ? [card.name, ...(card.aka || [])] : [])].some(n => String(n).length >= 2 && nameIn(hay, low(n)));
+      // 한 글자 한글 이름("온 · 연")도 사람 이름이다 — 장면에 있는 사람을 찾을 때(cardNamedIn)와 같은 잣대
+      return [e, ...(card ? [card.name, ...(card.aka || [])] : [])].some(n => (String(n).length >= 2 || /^[가-힣]$/.test(String(n))) && nameIn(hay, low(n)));
     });
     return mem.memories.filter(m => !!m.aspect && hit.includes(m.aspect) && !m.retired && !m.disabled && !m.manual && !m.pinned && m.turn != null && m.turn < beforeTurn && !skip.has(m) && !(m.tags || []).includes('episode_raw') && named(m))
       .sort((a, b) => (b.turn || 0) - (a.turn || 0)).slice(0, cap);
@@ -1001,7 +1002,7 @@ export const part2: Part2 & ThisType<MemoryApi> = {
       // 실제로 내용이 바뀌는지 먼저 본다 — 재확인(변화 없음)이면 이전 값 이력을 건드리지 않는다
       const scalarChanged = ['role', 'age', 'occupation', 'appearance', 'voice'].some(k => val(k) && val(k) !== card[k]), 
         // 특성은 카드를 채울 때 한 번만 받는다 — 이미 선 카드에 장면마다 덧붙이면 같은 성격의 다른 말만 쌓여 인물이 굳는다. 새로 드러난 면은 「달라진 점」으로 간다
-        incoming = wantsTraits(card) ? traits.filter(t => !(card.traits || []).some(x => sameTrait(x, t))) : [];
+        incoming = wantsTraits(card) ? traits.filter(t => !(card.traits || []).some(x => sameTrait(x, t)) && !(card.traitsPast || []).some(x => sameTrait(x.text, t))) : [];
       if (scalarChanged || incoming.length) {   // 이 턴이 지워지면 되돌릴 수 있게, 바뀌기 직전 값을 한 단계만 남겨 둔다
         card.prev = { role: card.role, age: card.age, occupation: card.occupation, appearance: card.appearance, voice: card.voice, traits: card.traits ? [...card.traits] : [] };
         card.prevTurn = card.updated; card.prevBy = msgId;
@@ -1158,6 +1159,7 @@ export const part2: Part2 & ThisType<MemoryApi> = {
     const before = mem.chunks.length + mem.arcs.length;
     const made = await this.maybeSummarizeChunk(chat, mem, { signal, msgs, deferGapFill });
     await this.maybeConsolidate(chat, mem, signal);
+    await this.untangleNestedArcs(mem);
     await this.maybeConsolidateArcs(chat, mem, signal);
     await this.maybeFoldEras(chat, mem, signal);
     await this.maybeSweepPledges(chat, mem, signal);

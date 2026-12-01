@@ -8552,7 +8552,7 @@
   "memoria.engine.log.retired": "已将 {n} 条不再成立的记忆退到后面（可在记忆页恢复）",
   "memoria.engine.log.cueFilled": "为 {n} 条旧记忆添加了回想线索（剩余 {left} 条）",
   "memoria.engine.cueFill.unread": "无法读取记录员的回复",
-  "memoria.engine.log.staleAged": "已将 {n} 条不再成立的状态·物品·记忆从注入中移出（仍留在书库里，可以恢复）",
+  "memoria.engine.log.staleAged": "已将 {n} 条不再成立的状态·物品·记忆·世界设定·人物特性从注入中移出（仍留在书库里，可以恢复）",
   "memoria.engine.log.auditFixed": "在 t{from}–t{to} 的总结中发现了错误的数字、遗漏的转折点或称呼，已重写",
   "memoria.engine.log.auditLeft": "t{from}–t{to} 的总结仍有问题：{left}（请在故事页确认）",
   "memoria.engine.audit.figures": "原文中找不到的数字 {list}",
@@ -12708,5 +12708,8 @@
   "memoria.config.shelves.skipCardPeople.label": "省略卡片中已写的性格",
   "memoria.config.shelves.skipCardPeople.hint": "角色卡 · 人设已在提示词中的人物，不再重复载入性格与语气。变化之处和关系照常载入。",
   "memoria.feat.echoes": "最近的回复中有反复出现的表达：{list}（共 {n} 个）— 请在长期记忆设置的“查找重复表达”中查看",
-  "memoria.engine.log.echoes": "反复出现的表达 {n} 个：{list}"
+  "memoria.engine.log.echoes": "反复出现的表达 {n} 个：{list}",
+  "memoria.world.cast.traitsPastTitle": "摘要时判断为已被故事推翻的特性，已从卡片上撤下（不载入账簿）— 点击即可恢复",
+  "memoria.world.canon.reviveTitle": "摘要时判断为已被故事推翻或情况已结束，因此不再载入。故事中再次写到时会恢复 — 点击可立即恢复。",
+  "memoria.engine.log.arcUntangled": "t{from}–t{to} 的纪事中间夹着另一段摘要，已还原为合并前的 {n} 段（会按时间顺序重新排列）"
 }

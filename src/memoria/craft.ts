@@ -1080,7 +1080,7 @@ export function splitClosedLine(raw: unknown): { text: string; closed: string[];
         return '';
     }).replace(/^[ \t]*STALE[ \t]*[:：](.*)$/gim, (m: string, rest: typeof m) => {
         // "STALE: s2, m1" — 이 구간을 읽고 보니 더는 맞지 않는 상태·물건·기억 (같은 호출에 얹어 묻는다)
-        for (const tag of String(rest).toLowerCase().match(/\b[smi]\d{1,2}\b/g) || []) if (!stale.includes(tag)) stale.push(tag);
+        for (const tag of String(rest).toLowerCase().match(/\b[smirt]\d{1,2}\b/g) || []) if (!stale.includes(tag)) stale.push(tag);
         return '';
     }).replace(/\n{3,}/g, '\n\n').trim();
     return { text, closed, stale };
@@ -1366,7 +1366,8 @@ export function koCommon(w: string): boolean { return KO_COMMON.has(w); }
 export function rareQueryWords(queryText: unknown, docs: string[], { share = 0.05, minDocs = 8 }: { share?: number; minDocs?: number } = {}): { word: string; idf: number }[] {
     const n = docs.length;
     if (n < minDocs) return [];
-    const limit = Math.max(1, Math.floor(n * share));
+    // 작은 서고(스무 개 남짓)에서도 두 기억에만 나오는 낱말은 드문 낱말이다 — 5%로만 자르면 예순 개가 되기 전에는 한 기억에만 나오는 낱말만 남는다
+    const limit = Math.max(n >= 20 ? 2 : 1, Math.floor(n * share));
     const out: { word: string; idf: number }[] = [];
     for (const raw of contentWords(queryText)) {
         if (KO_COMMON.has(raw) || EN_STOP.has(raw)) continue;
@@ -1695,4 +1696,41 @@ export function bookendOrder<T>(items: T[] | null | undefined): T[] {
         else right.push(items[i]);
     }
     return [...left, ...right.reverse()];
+}
+
+/**
+ * 요약 줄(from 순)을 "이어진 것끼리" 나눈다 — 이웃한 두 줄 사이에 기록된 턴이 끼어 있으면 거기서 끊는다.
+ * 연대기 목록에서는 이웃이어도 그 사이 구간이 아직 묶음 요약으로 남아 있을 수 있다. 그런 둘을 합치면
+ * 합친 글(t1–t48)이 사이 구간(t17–t32)을 건너뛴 채 그 범위를 덮고, 나중에 사이 구간이 따로 연대기가 되어 시간 순서가 뒤집힌다
+ */
+export function adjoiningRuns<R extends { from: number; to: number }>(list: R[] | null | undefined, turnIndexes: number[] = []): R[][] {
+    const turns = [...new Set((turnIndexes || []).map(Number))].sort((a, b) => a - b);
+    const between = (a: number, b: number) => turns.some(t => t > a && t < b);
+    const runs: R[][] = [];
+    for (const row of list || []) {
+        const last = runs[runs.length - 1];
+        if (last && !between(Number(last[last.length - 1].to), Number(row.from))) last.push(row);
+        else runs.push([row]);
+    }
+    return runs;
+}
+
+/**
+ * 다른 요약을 통째로 품은 연대기를 찾아, 합치기 전 묶음(src)으로 되돌릴 수 있는 것을 고른다.
+ * 품긴 요약이 어느 묶음과도 겹치지 않고(=그 구간을 건너뛴 채 합쳐진 것) 되돌린 조각이 max 개를 넘지 않을 때만
+ */
+export interface ArcLike { from: number; to: number; carried?: boolean; src?: { from: number; to: number; text: string }[] }
+export function nestedArcSplits<A extends ArcLike>(arcs: A[] | null | undefined, others: ArcLike[] = [], max = 8): { arc: A; pieces: { from: number; to: number; text: string }[] }[] {
+    const out: { arc: A; pieces: { from: number; to: number; text: string }[] }[] = [];
+    const all: ArcLike[] = [...(arcs || []), ...(others || [])];
+    for (const arc of arcs || []) {
+        if (arc.carried) continue;
+        const inside = all.filter(o => o !== arc && !o.carried && o.from > arc.from && o.to < arc.to);
+        if (!inside.length) continue;
+        const src = (Array.isArray(arc.src) ? arc.src : []).filter(x => x && x.text && Number(x.to) >= Number(x.from));
+        if (src.length < 2 || src.length > max) continue;
+        if (inside.some(o => src.some(x => x.from <= o.to && x.to >= o.from))) continue;
+        out.push({ arc, pieces: [...src].sort((a, b) => a.from - b.from).map(x => ({ from: Number(x.from), to: Number(x.to), text: String(x.text) })) });
+    }
+    return out;
 }

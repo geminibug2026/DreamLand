@@ -1,1 +1,0 @@
-export{n as openInsights}from"./insights-63jLaza5.js";
