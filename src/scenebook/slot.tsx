@@ -111,7 +111,7 @@ export function slotViewer(m: Msg, sw: Swipe, it: Slot) {
   const S0 = Illust.slot(it);
   const item = (src: string): ViewItem => { const v: Partial<Version> = it.versions[it.sel] || {}, pid = shownId(v) || it.id;
     return { title: withPreset(sceneLabel(it), v.preset),   // 제목은 직접 붙였을 때만 (자리표시 「삽화」 · 「장면 1」은 안 보인다)
-      src, original: () => Illust.dataOf(pid), sub: [S0.versions.length > 1 ? t('scenebook.view.version', { n: it.sel + 1, total: S0.versions.length }) : '', configLine(v.config), v.seed != null ? `Seed ${v.seed}` : ''].filter(Boolean).join(' · '),
+      src, original: () => Illust.dataOf(pid), sub: [configLine(v.config).replace(/ · \d+ Steps$/, ''), v.seed != null ? `Seed ${v.seed}` : ''].filter(Boolean).join(' · '),   // 몇 번째 버전인지는 아래 「1 / 2」가 알려 준다
       actions: [{ label: t('scenebook.slot.edit'), ic: 'edit', run: () => quickEdit(m, it) }, { label: t('scenebook.regen'), ic: 'refresh', run: () => regen(m, it, -1) },
         // 손보기: 칠한 곳만 다시 그리기 · 그림 전체 다듬기 (NovelAI 로 그린 그림만)
         ...((v.config?.backend || 'nai') === 'nai' && v.config?.width ? [{ label: t('scenebook.retouch.short'), ic: 'feather', run: async () => (await import('./retouch')).retouch(m, sw, it) }] : [])],

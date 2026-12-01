@@ -1,5 +1,5 @@
 // ════════ 큰 그림 보기 ════════
-// 화면을 가득 채운다: 그림이 가장 크게, 위에는 얇은 줄(넘기기 · 제목 · 닫기), 아래에는 한 줄 정보와 작은 단추 한 줄. 그림을 한 번 톡 치면 줄을 숨기고 그림만 본다
+// 씬북과 같은 짜임: 위에는 그림 정보(모델 · 크기 · 시드)와 닫기, 가운데 그림, 그 아래 넘기기(왼쪽) · 확대(오른쪽) 한 줄, 맨 아래 단추 한 줄. 휴대폰은 화면을 가득 채우고 넓은 화면은 가운데 큰 창
 // 넘겨 보기: 좌우로 밀기(살짝 튕겨도) · ←/→ 키 · 아래 단추. 끝에서 더 넘기면 처음으로, 처음에서 거꾸로 넘기면 끝으로
 // 확대: 두 손가락 벌리기 · 두 번 톡톡(휴대폰), 휠 · 더블클릭(PC), 확대한 뒤 끌어서 옮기기, 아래 단추 · +/−/0 키. 확대 중에는 밀어도 넘어가지 않는다
 // 손가락을 따라갈 때는 크기를 손을 댈 때 한 번만 재고, 화면은 한 프레임에 한 번만 고친다. 가장자리 · 한계를 넘으면 조금만 끌려오다 손을 떼면 제자리로 미끄러진다
@@ -36,7 +36,6 @@ export function viewer(first: ViewItem, nav?: ViewNav | null) {
 type Size = { w: number; h: number; sw: number; sh: number; cx: number; cy: number };
 function Viewer({ box, first, nav, h }: { box: Box; first: ViewItem; nav: ViewNav | null; h: Hub }) {
   const [at, setAt] = useState(nav?.index ?? 0), [item, setItem] = useState(first), [zoom, setZoom] = useState<'' | 'in' | 'max'>(''), pctEl = useRef<HTMLButtonElement>(null);
-  const [bare, setBare] = useState(false), [more, setMore] = useState(false), tapTimer = useRef(0);   // bare: 줄을 숨기고 그림만 · more: 정보 줄 펼침
   const stage = useRef<HTMLDivElement>(null), img = useRef<HTMLImageElement>(null);
   // 확대 상태는 손가락을 따라 바로 그리도록 React 상태 밖에 둔다
   const z = useRef({ s: 1, x: 0, y: 0 }), size = useRef<Size | null>(null), frame = useRef(0), shown = useRef(''), busy = useRef(false), seq = useRef(0);
@@ -79,9 +78,6 @@ function Viewer({ box, first, nav, h }: { box: Box; first: ViewItem; nav: ViewNa
       toast(t('scenebook.view.none'));
     } catch (e) { toast(errText(e), 'err'); } finally { busy.current = false; }
   };
-  // 줄을 숨기거나 되살리면 그림 자리가 달라진다 — 크기를 다시 재고 한계 안으로
-  useLayoutEffect(() => { size.current = null; if (img.current) settle(); }, [bare, more]);   // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => () => clearTimeout(tapTimer.current), []);
   // 새 그림이 뜨면 확대 · 밀던 자리를 처음으로
   useLayoutEffect(() => { gesture(false); reset(); }, [item]);   // eslint-disable-line react-hooks/exhaustive-deps
   // 창 크기가 바뀌면 원래 크기로 (잰 크기가 맞지 않게 된다)
@@ -157,9 +153,8 @@ function Viewer({ box, first, nav, h }: { box: Box; first: ViewItem; nav: ViewNa
     if (st.type !== 'mouse') touchAt.current = performance.now();
     if (st.type !== 'mouse' && !st.moved && quick < 300) {
       const tm = performance.now(), l = lastTap.current;
-      clearTimeout(tapTimer.current);
       if (l && tm - l.t < 320 && Math.hypot(e.clientX - l.x, e.clientY - l.y) < 40) { lastTap.current = null; if (z.current.s > 1.001) zoomAt(1); else zoomAt(2.5, e.clientX, e.clientY); }
-      else { lastTap.current = { t: tm, x: e.clientX, y: e.clientY }; tapTimer.current = window.setTimeout(() => { lastTap.current = null; setBare(x => !x); }, 330); }   // 한 번만 톡: 줄 숨기기 ↔ 보이기
+      else lastTap.current = { t: tm, x: e.clientX, y: e.clientY };
     }
   };
   // 손가락으로 두 번 친 것은 위에서 이미 처리했다 — 뒤따라오는 dblclick 이 한 번 더 뒤집지 않게
@@ -169,19 +164,11 @@ function Viewer({ box, first, nav, h }: { box: Box; first: ViewItem; nav: ViewNa
   const title = item.title || t('scenebook.illust'), zoomed = !!zoom;   // 그림 설명(alt)에만 쓴다 — 화면 제목은 비어 있을 수 있다
   const acts: ViewAction[] = [...(item.actions || []), { label: t('common.save'), ic: 'import', run: guard(async () => saveImage((item.original && await item.original()) || item.src, title)) }];
   const keep = (a: ViewAction) => a.ic === 'import';   // 저장은 창을 닫지 않는다
-  return <div className={'sb-vw' + (bare ? ' bare' : '') + (zoomed ? ' zoomed' : '')}>
+  // 머리글: 지금 보이는 그림의 정보 (모델 · 크기 · 시드). 제목이 따로 있으면 제목을 크게, 정보는 그 아래 작게
+  const head = item.title || item.sub || '', under = item.title && item.sub ? item.sub : '';
+  return <div className={'sb-vw' + (zoomed ? ' zoomed' : '')}>
     <header className="sb-vw-top">
-      {nav ? <div className="sb-vw-nav" role="group" aria-label={t('scenebook.view.nav')}>
-        <button type="button" title={t('scenebook.view.prev')} aria-label={t('scenebook.view.prev')} onClick={() => void go(-1)}><Icon name="left" size={18} /></button>
-        <span className="sb-vw-count" aria-live="polite">{`${at + 1} / ${nav.count}`}</span>
-        <button type="button" title={t('scenebook.view.next')} aria-label={t('scenebook.view.next')} onClick={() => void go(1)}><Icon name="right" size={18} /></button>
-      </div> : null}
-      <span className="sb-vw-title">{item.title || ''}</span>
-      <div className="sb-vw-zoom" role="group" aria-label={t('scenebook.view.zoom')}>
-        <button type="button" className="sb-vw-step" title={t('scenebook.view.zoomOut')} aria-label={t('scenebook.view.zoomOut')} disabled={!zoomed} onClick={() => zoomAt(z.current.s / STEP)}><Icon name="minus" size={16} /></button>
-        <button type="button" ref={pctEl} className="sb-vw-pct" title={t('scenebook.view.fit')} aria-label={t('scenebook.view.fit')} disabled={!zoomed} onClick={() => reset()}>100%</button>
-        <button type="button" className="sb-vw-step" title={t('scenebook.view.zoomIn')} aria-label={t('scenebook.view.zoomIn')} disabled={zoom === 'max'} onClick={() => zoomAt(z.current.s * STEP)}><Icon name="plus" size={16} /></button>
-      </div>
+      <div className="sb-vw-head"><h2>{head}</h2>{under ? <p>{under}</p> : null}</div>
       <button type="button" className="sb-vw-x" title={t('common.close')} aria-label={t('common.close')} onClick={() => box.close()}><Icon name="x" size={20} /></button>
     </header>
     <div className={'sb-viewer-frame' + (zoomed ? ' zoomed' : '')}>
@@ -189,13 +176,22 @@ function Viewer({ box, first, nav, h }: { box: Box; first: ViewItem; nav: ViewNa
         <img ref={img} src={item.src} alt={title} draggable={false} />
       </div>
     </div>
-    {bare ? <button type="button" className="sb-vw-float" title={t('common.close')} aria-label={t('common.close')} onClick={() => box.close()}><Icon name="x" size={20} /></button> : null}
-    <footer className="sb-vw-bot">
-      {item.sub ? <button type="button" className={'sb-vw-sub' + (more ? ' open' : '')} aria-expanded={more} onClick={() => setMore(x => !x)}>{item.sub}</button> : null}
-      <div className="sb-vw-acts">
-        {acts.map((a, i) => <button type="button" key={i} className="sb-vw-act" title={a.hint || a.label} onClick={keep(a) ? () => void a.run?.() : run(a)}>{a.ic ? <Icon name={a.ic} size={17} /> : null}<span>{a.label}</span></button>)}
-        {item.more?.length ? <button type="button" className="sb-vw-act" title={t('scenebook.more')} aria-label={t('scenebook.more')} onClick={e => menu(e.currentTarget, item.more!.map(a => ({ label: a.label, ic: a.ic, hint: a.hint, danger: a.danger, onclick: run(a) })))}><Icon name="more" size={17} /><span>{t('scenebook.more')}</span></button> : null}
+    {/* 넘기기(왼쪽) · 확대(오른쪽) 한 줄. 가운데 배율을 누르면 원래 크기 */}
+    <div className="sb-vw-bar">
+      {nav ? <div className="sb-vw-group" role="group" aria-label={t('scenebook.view.nav')}>
+        <button type="button" title={t('scenebook.view.prev')} aria-label={t('scenebook.view.prev')} onClick={() => void go(-1)}><Icon name="left" size={17} /></button>
+        <span className="sb-vw-count" aria-live="polite">{`${at + 1} / ${nav.count}`}</span>
+        <button type="button" title={t('scenebook.view.next')} aria-label={t('scenebook.view.next')} onClick={() => void go(1)}><Icon name="right" size={17} /></button>
+      </div> : null}
+      <div className="sb-vw-group sb-vw-zoom" role="group" aria-label={t('scenebook.view.zoom')}>
+        <button type="button" title={t('scenebook.view.zoomOut')} aria-label={t('scenebook.view.zoomOut')} disabled={!zoomed} onClick={() => zoomAt(z.current.s / STEP)}><Icon name="minus" size={16} /></button>
+        <button type="button" ref={pctEl} className="sb-vw-pct" title={t('scenebook.view.fit')} aria-label={t('scenebook.view.fit')} onClick={() => reset()}>100%</button>
+        <button type="button" title={t('scenebook.view.zoomIn')} aria-label={t('scenebook.view.zoomIn')} disabled={zoom === 'max'} onClick={() => zoomAt(z.current.s * STEP)}><Icon name="plus" size={16} /></button>
       </div>
+    </div>
+    <footer className="sb-vw-acts">
+      {acts.map((a, i) => <button type="button" key={i} className="sb-vw-act" title={a.hint || a.label} onClick={keep(a) ? () => void a.run?.() : run(a)}>{a.ic ? <Icon name={a.ic} size={22} /> : null}<span>{a.label}</span></button>)}
+      {item.more?.length ? <button type="button" className="sb-vw-act" title={t('scenebook.more')} aria-label={t('scenebook.more')} onClick={e => menu(e.currentTarget, item.more!.map(a => ({ label: a.label, ic: a.ic, hint: a.hint, danger: a.danger, onclick: run(a) })))}><Icon name="more" size={22} /><span>{t('scenebook.more')}</span></button> : null}
     </footer>
   </div>;
 }
