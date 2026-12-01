@@ -98,7 +98,7 @@ export function bible(chat: ChatM, m: Mem): string {
   }
   if (m.canon.length) { md.push(`\n## ${L('canon')}`); for (const r of m.canon) md.push(`- **${r.key}** = ${r.value} _(${r.scope}${r.scopeName ? `:${r.scopeName}` : ''}${r.expired != null ? ` · ${t('memoria.world.canon.past')}` : ''})_`); }
   const act = m.pledges.filter(p => p.status === 'active'); if (act.length) { md.push(`\n## ${L('pledges')}`); for (const l of act) md.push(`- [${LOCKS[l.kind] || l.kind}] ${l.summary}`); }
-  if (m.status.length) { md.push(`\n## ${L('status')}`); for (const s of m.status) md.push(`- ${s.entity} · ${s.slot} = ${s.value}${s.claim === 'belief' ? ` (${L('belief')})` : ''}`); }
+  if (m.status.length) { md.push(`\n## ${L('status')}`); for (const s of m.status) md.push(`- ${s.entity} · ${s.slot} = ${s.value}${s.claim === 'belief' ? ` (${L('belief')})` : ''}${s.expired != null ? ` (${t('memoria.world.canon.past')})` : ''}`); }
   if (m.milestones.length) { md.push(`\n## ${L('milestones')}`); for (const e of [...m.milestones].sort((a, b) => (a.turn || 0) - (b.turn || 0))) md.push(`- **t${e.turn != null ? e.turn + 1 : '?'} · ${e.title}**${e.summary ? ` — ${e.summary}` : ''}${(e.participants || []).length ? ` _(${(e.participants || []).join(', ')})_` : ''}`); }
   const items = m.items.filter(i => !i.disabled); if (items.length) { md.push(`\n## ${L('items')}`); for (const it of items) md.push(`- **${it.name}**${it.holder ? ` (${L('holder')}: ${it.holder})` : ''}${it.meaning ? ` — ${it.meaning}` : ''}${it.status ? ` [${it.status}]` : ''}`); }
   const sums = [...m.arcs.filter(a => a.carried), ...[...m.arcs.filter(a => !a.carried), ...m.chunks].sort((a, b) => a.from - b.from)];

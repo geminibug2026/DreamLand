@@ -18,6 +18,7 @@ export interface MemItem {
   turn?: number | null; msgId?: string; av?: unknown; acv?: unknown; avm?: string; knowers?: string[];
   /** 회상 반영 채점 (received) */
   shown?: number; echoes?: number; coldRun?: number; ts?: number;
+  /** 낡은 기록 점검에 마지막으로 올린 턴 (착각 · 오해) */ checkedTurn?: number;
   /** 지나간 기억 — 이야기가 흘러 더는 맞지 않게 됐다 (지우지 않는다: 평소 회상에서만 빠진다). turn = 물린 턴(0부터, 직접 물렸으면 -1), now = 지금은 어떤지, msgId = 물린 답변(사서가 기록하며 물렸을 때), manual = 직접 물림 */
   retired?: { turn: number; now: string; msgId?: string; manual?: boolean } | null;
   /** 공개된 사건을 그 자리에서 본 사람들 (정식 이름). 없으면 따지지 않는다 */

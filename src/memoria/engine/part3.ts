@@ -277,7 +277,8 @@ export const part3: Part3 & ThisType<MemoryApi> = {
     if (!parts.length) return { text: '', unverified: [] };
     const cfg = this.cfg(), byWait = (a: Mem['pledges'][number], b: Mem['pledges'][number]) => ((a.checkedTurn ?? -1) - (b.checkedTurn ?? -1)) || ((a.turn || 0) - (b.turn || 0));
     // 점검 차례: 가장 오래 살펴보지 않은 떡밥부터 (checkedTurn). 오래된 비밀 · 정보 격차도 몇 개 함께 올린다 — 이쪽은 닫지 않고 "해소된 듯" 의견만 붙인다
-    const open = threads ? [...mem.pledges.filter(l => l.status === 'active' && THREAD_KINDS.includes(normLockKind(l.kind))).sort(byWait).slice(0, 12),
+    // 이 구간이 끝난 뒤에 생긴 떡밥은 올리지 않는다 — 요약은 몇 턴 늦게 만들어져, 방금 생긴 떡밥을 그 앞 구간의 요약이 "풀렸다"고 닫는 일이 있었다
+    const open = threads ? [...mem.pledges.filter(l => l.status === 'active' && THREAD_KINDS.includes(normLockKind(l.kind)) && (l.createdTurn ?? l.turn ?? 0) <= to).sort(byWait).slice(0, 12),
       ...mem.pledges.filter(l => l.status === 'active' && SOFT_KINDS.includes(normLockKind(l.kind)) && (l.turn || 0) < from).sort(byWait).slice(0, 4)] : [];
     const threadTags = new Map(open.map((l, i) => [`o${i + 1}`, l]));
     const threadBlock = open.length ? `Open threads on file:\n${[...threadTags].map(([tag, l]) => `[${tag}]${KIND_MARK[normLockKind(l.kind)] || ''} ${l.summary}${l.latest?.text ? ` — now: ${l.latest.text}` : ''}`).join('\n')}\n` : '';
@@ -292,11 +293,17 @@ export const part3: Part3 & ThisType<MemoryApi> = {
         .sort((a, b) => (a.turn || 0) - (b.turn || 0)).slice(0, 8), x => `status — ${x.entity}.${x.slot} = ${x.value}`, x => { x.expired = to; }),
       ...tagStale('i', (cfg.items ? mem.items : []).filter(x => !x.disabled && !x.manual && x.dormant == null && (x.updated ?? x.first ?? x.turn ?? 0) < from)
         .sort((a, b) => (a.updated ?? a.first ?? a.turn ?? 0) - (b.updated ?? b.first ?? b.turn ?? 0)).slice(0, 4), x => `item — ${x.name}${x.holder ? ` (held by ${x.holder})` : ''}${x.status ? ` [${x.status}]` : ''}`, x => { x.dormant = to; }),
-      ...tagStale('m', mem.memories.filter(x => STANDING_KINDS.has(x.kind) && !x.retired && !x.disabled && !x.manual && !x.pinned && (x.shown || 0) >= 3 && x.turn != null && x.turn < from)
-        .sort((a, b) => (b.shown || 0) - (a.shown || 0)).slice(0, 6), x => `memory (${x.kind}) — ${x.summary}`, x => { x.retired = { turn: to, now: '' }; }),
+      // 착각 · 오해는 몇 번 실렸든 올린다 — 풀린 오해가 기록할 때 한 번 놓치면 영영 "아직 그렇게 안다"로 남았다 (오래 살펴보지 않은 것부터)
+      ...tagStale('m', [
+        ...mem.memories.filter(x => x.misbelief && !x.retired && !x.disabled && !x.pinned && x.turn != null && x.turn < from)
+          .sort((a, b) => ((a.checkedTurn ?? -1) - (b.checkedTurn ?? -1)) || ((a.turn || 0) - (b.turn || 0))).slice(0, 3),
+        ...mem.memories.filter(x => STANDING_KINDS.has(x.kind) && !x.misbelief && !x.retired && !x.disabled && !x.manual && !x.pinned && (x.shown || 0) >= 3 && x.turn != null && x.turn < from)
+          .sort((a, b) => (b.shown || 0) - (a.shown || 0)).slice(0, 6),
+      ], x => (x.misbelief ? `mistaken belief of ${x.owner || 'someone'} — ${x.summary}${x.truth ? ` (in truth: ${x.truth})` : ''}` : `memory (${x.kind}) — ${x.summary}`), x => { x.retired = { turn: to, now: '' }; }, x => { if (x.misbelief) x.checkedTurn = to; }),
       // 인물 카드의 특성: 특성은 카드를 채울 때 한 번만 받으니, 이야기가 뒤집은 것("이성애자 · 결벽적")이 영영 남는다 — 오래 살펴보지 않은 카드, 특성이 많이 쌓인 카드부터.
       // 뒤집힌 특성은 카드에서 내려 「지나간 특성」에 둔다 — 장부에 안 실리고, 세계 탭에서 눌러 되살릴 수 있다
-      ...tagStale('t', (cfg.cast !== false ? mem.cast : []).filter(c => !c.disabled && !c.locked && !c.manual && (c.traits || []).length && (c.first || 0) < from)
+      // 직접 고친 카드도 본다 — 한 번 손댄 카드는 내내 점검에서 빠져 뒤집힌 특성이 남았다 (건드리지 말아야 할 카드는 잠그면 된다). 꼬리표는 p — t 는 턴 기록의 꼬리표([t12])와 겹친다
+      ...tagStale('p', (cfg.cast !== false ? mem.cast : []).filter(c => !c.disabled && !c.locked && (c.traits || []).length && (c.first || 0) < from)
         .sort((a, b) => ((a.traitCheckedTurn ?? -1) - (b.traitCheckedTurn ?? -1)) || (b.traits!.length - a.traits!.length)).slice(0, 2)
         .flatMap(c => c.traits!.slice(0, 10).map(trait => ({ card: c, trait }))).slice(0, 12), x => `trait — ${x.card.name}: ${x.trait}`,
         x => { if (!(x.card.traits || []).includes(x.trait)) return; x.card.traits = x.card.traits!.filter(t => t !== x.trait); x.card.traitsPast = [...(x.card.traitsPast || []), { text: x.trait, turn: to }].slice(-12); }, x => { x.card.traitCheckedTurn = to; }),
@@ -306,7 +313,7 @@ export const part3: Part3 & ThisType<MemoryApi> = {
     ];
     const staleBlock = staleLines.length ? `Standing records on file:\n${staleLines.join('\n')}\n` : '';
     const staleDirective = staleLines.length
-      ? '\n\nSTALE CHECK: the file also lists standing records tagged like [s1], [i2], [m3], [r4], [t5] — a status value, an item, a remembered fact, a canon line about the world or a person, one trait on the card of a person — all written before these turns. After the record, add ONE final line "STALE: s1, m3" naming every listed record that these turns show is no longer true or no longer matters: healed, left behind, used up, handed over, overturned, carried out. Not being mentioned is NOT a reason — name a record only when the turns show the change. A canon line [r] is meant to last: name it only when the story has plainly overturned it or the temporary situation it describes has ended — these turns or the earlier records shown above may be the evidence. A trait [t] is the same: name it only when the person plainly is no longer like that (the story reversed it), never because they merely acted otherwise once. Write "STALE: none" when nothing changed. This line is filing metadata, not part of the record.'
+      ? '\n\nSTALE CHECK: the file also lists standing records tagged like [s1], [i2], [m3], [r4], [p5] — a status value, an item, a remembered fact, a canon line about the world or a person, one trait on the card of a person — all written before these turns. After the record, add ONE final line "STALE: s1, m3" naming every listed record that these turns show is no longer true or no longer matters: healed, left behind, used up, handed over, overturned, carried out. Not being mentioned is NOT a reason — name a record only when the turns show the change. A canon line [r] is meant to last: name it only when the story has plainly overturned it or the temporary situation it describes has ended — these turns or the earlier records shown above may be the evidence. A mistaken belief is stale once its holder has learned the truth or been told otherwise. A trait [p] is the same: name it only when the person plainly is no longer like that (the story reversed it), never because they merely acted otherwise once. Write "STALE: none" when nothing changed. This line is filing metadata, not part of the record.'
       : '';
     let text = '', unverified: string[] = [];
     try {
@@ -1358,7 +1365,10 @@ export const part3: Part3 & ThisType<MemoryApi> = {
       // 늘 따라붙는 조건은 단서 · 상황이 실제로 닿았을 때 확실히 앞세운다 (이름만 불린 잡담에는 싣지 않는다)
       const lastingBonus = m.lasting && !m.retired && topicHit ? 0.08 : 0;
       const bonus = (entityHit ? 0.08 + Math.min(0.1, (hitEnts.length - 1) * 0.05) : 0) + (indirectEntityHit ? 0.04 : 0) + (hintSure ? (ownCue ? (entityHit ? 0.2 : 0.13) : 0.07) : 0) + (presenceHit ? 0.05 : 0) + lastingBonus + rareBoost;
-      const score = (W.c * Math.max(0, c) + W.lex * lex + W.imp * (m.importance || 0) + W.rec * rec + bonus + quoteBonus + temporalBias) * cool * era * settled * retiredMult;
+      // 많이 실린 기억은 조금씩 뒤로 — 연달아 실린 것은 쉬어가기가 미루지만, 몇 턴 건너 한 번씩 계속 불려 나오는 것(센 초반 장면이 비슷한 장면마다 다시 실려 58턴에 열두 번)은 막지 못했다.
+      // 네 번째부터 한 번에 4%씩, 많아야 30%. 그 일을 직접 꺼냈거나(드문 낱말 · 단서) 옛일을 묻는 말이면 그대로 둔다
+      const worn = (m.shown || 0) > 3 && !m.lasting && !rare && !hintSure && !pastQ && !earlyQ ? 1 - Math.min(0.3, ((m.shown || 0) - 3) * 0.04) : 1;
+      const score = (W.c * Math.max(0, c) + W.lex * lex + W.imp * (m.importance || 0) + W.rec * rec + bonus + quoteBonus + temporalBias) * cool * era * settled * retiredMult * worn;
       // 상황이 담긴 말("이안, 크림 수프 먹어 봐")에서 불린 사람에게 늘 따라붙는 것 — 점수가 낮아도 후보에 남긴다 (아래에서 자리를 따로 준다)
       const situationalLasting = !!(m.lasting && !m.retired && entityHit && !selfOnly && !casual && !shortQ && !pastQ && !earlyQ && substance >= 2);
       if (score < cfg.minScore && !situationalLasting) continue;
