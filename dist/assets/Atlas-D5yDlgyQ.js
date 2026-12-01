@@ -1,1 +1,0 @@
-import{t as e}from"./ui-CS6Ai1Cv.js";var t={name:`atlas`,Component:e};export{t as page};

@@ -1,1 +1,0 @@
-export{n as PersonPanel}from"./ui-CS6Ai1Cv.js";
