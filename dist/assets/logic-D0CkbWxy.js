@@ -1,0 +1,1 @@
+export{vt as cfg,Tt as translate}from"./boot-B0_iss0-.js";

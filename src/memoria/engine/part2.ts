@@ -223,7 +223,7 @@ export const part2: Part2 & ThisType<MemoryApi> = {
   /** 인용이 원문의 실제 부분 문자열일 때만 남긴다 (지어낸 증거 차단) — 공백 차이는 허용. 문단 통짜 인용은 받지 않는다 */
   validExcerpt(excerpt, userText, assistantText) {
     const e = String(excerpt || '').trim(); if (!e || e.length < 3 || e.length > 160) return null;
-    const squash: (s: string) => string = s => String(s || '').normalize('NFKC').replace(/\s+/g, ' '), en = squash(e);   // 전각 · 반각 문장부호 차이로 진짜 인용을 버리지 않게
+    const squash: (s: string) => string = s => String(s || '').normalize('NFKC').replace(/[“”„‟«»]/g, '"').replace(/[‘’‚‛]/g, "'").replace(/[*_~`]+/g, '').replace(/\s+/g, ' '), en = squash(e);   // 전각 · 반각 문장부호 차이로 진짜 인용을 버리지 않게
     return squash(userText).includes(en) || squash(assistantText).includes(en) ? e : null;
   },
   /** 남긴 말 검증 — 모델이 덧씌운 따옴표를 벗긴 뒤, 원문에 그대로 있는 한 줄만 받는다 */

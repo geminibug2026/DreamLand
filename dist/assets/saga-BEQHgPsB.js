@@ -1,0 +1,1 @@
+export{Fr as BOSS_PROMPT,Rr as readBoss}from"./boot-B0_iss0-.js";
