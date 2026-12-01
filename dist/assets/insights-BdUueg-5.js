@@ -1,1 +1,0 @@
-export{n as openInsights}from"./insights-DNy-nj4V.js";
