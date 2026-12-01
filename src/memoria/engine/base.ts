@@ -64,7 +64,7 @@ export const MEMORY_DEFAULTS: Cfg = {
   chunkTurns: 30, chunkTurnsTalk: 0, talkBatch: 10, rpBatch: 4, arcMergeAt: 6, consolidateEvery: 30, arcConsolidateEvery: 100, maxMemories: 400, responseTokens: 24000, summaryContextCount: 3, fossil: { settling: 12, fossilized: 40, deep: 120 }, language: 'auto',
   cast: true, lockEdited: true, items: false, milestones: false, storyClock: true, refProfile: true, refLore: false,
   timeRoles: true, evidence: true, recallTune: true, embedCenter: true,   // 회상 · 꿈 · 들은 이야기는 지금 상태를 바꾸지 않는다 · 상태 변화 · 비밀 · 무거운 기억은 원문 근거 글귀가 맞아야 받는다
-  trim: false, keepRecent: 20, autoHide: true, preserveRecent: 20, keepTurns: 20, hideUnit: 20, hideAtOnce: false, chapterRecall: false,   // 자동 숨김: 최근 메시지 20개(내 말 · 답 모두)는 늘 원문, 그 앞은 20개씩 묶어 숨긴다 · 옛 묶음 떠올리기는 기본 끔
+  trim: false, keepRecent: 20, autoHide: true, preserveRecent: 20, keepTurns: 30, hideUnit: 20, hideAtOnce: false, chapterRecall: false,   // 자동 숨김: 최근 메시지 30개(내 말 · 답 모두)는 늘 원문, 그 앞은 20개씩 묶어 숨긴다 · 옛 묶음 떠올리기는 기본 끔
     // 요약된 옛 메시지는 기본으로 AI 에게서 숨긴다 (요약이 대신한다 — 긴 대화의 프롬프트가 일정하게 유지된다)
   supervisor: false, associative: true, authorizePrivate: true, perspective: '', audit: true, reasoningHeadroom: 8000,
   position: 'split', depth: 1, prompt: '',
@@ -197,10 +197,27 @@ export const snake: (s: unknown) => string = s => str(s).toLowerCase().replace(/
 export const clip = <S,>(s: S | string, n: number) => { s = str(s); return s.length > n ? s.slice(0, n) + '…' : s; };
 export const low: (s: unknown) => string = s => String(s ?? '').toLowerCase();
 /** 공백을 한 칸으로 접고 max 자에서 자른다 */
-export const cleanStr = (s: unknown, max = 400) => String(s ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
+/**
+ * 글자 수 상한을 글의 문자에 맞춘다 — 라틴 · 키릴 문자 글은 같은 뜻에 글자가 두 배쯤 든다 (토큰은 오히려 적다).
+ * 한글 기준 상한을 그대로 대면 영어 기록이 죄다 단어 중간에서 잘린다 (묶음 요약이 2000자에서 끊겨 끝의 OPEN 줄까지 잃는다). 이름 · 꼬리표 같은 짧은 칸(100자 미만)은 그대로
+ */
+export const roomFor = (t: string, max: number) => {
+  if (!(max >= 100) || max === Infinity) return max;
+  const head = t.slice(0, 400), wide = (head.match(/[\u3040-\u30FF\u3400-\u9FFF\uAC00-\uD7AF]/g) || []).length, thin = (head.match(/[A-Za-z\u00C0-\u024F\u0400-\u04FF]/g) || []).length;
+  return thin > wide * 2 && thin > head.length * 0.4 ? Math.round(max * 1.8) : max;
+};
+/** 상한에서 자르되 낱말 한가운데는 가르지 않는다 (띄어 쓰는 글에서만 · 버리는 양이 3할을 넘으면 그냥 자른다) */
+export const cutWhole = (t: string, max: number) => {
+  if (t.length <= max) return t;
+  const head = t.slice(0, max);
+  if (!/\s/.test(t[max]) && !/\s/.test(head[head.length - 1])) { const at = Math.max(head.lastIndexOf(' '), head.lastIndexOf('\n')); if (at > max * 0.7) return head.slice(0, at).trimEnd(); }
+  return head.trimEnd();
+};
+export const cleanStr = (s: unknown, max = 400) => { const t = String(s ?? '').replace(/\s+/g, ' ').trim(); return cutWhole(t, roomFor(t, max)); };
 /** 자동 기록용 자르기 — 문장 · 단어 경계에서 끊어 단어 중간에서 잘리지 않게 한다 */
 export const clipStr = (s: unknown, max: number) => {
-  const t = cleanStr(s, max * 2); if (t.length <= max) return t;
+  max = roomFor(String(s ?? ''), max);
+  const t = String(s ?? '').replace(/\s+/g, ' ').trim().slice(0, max * 2); if (t.length <= max) return t;
   const head = t.slice(0, max), sentence = Math.max(head.lastIndexOf('. '), head.lastIndexOf('! '), head.lastIndexOf('? '), head.lastIndexOf('｡'), head.lastIndexOf('。'), head.lastIndexOf('！'), head.lastIndexOf('？'));
   if (sentence > max * 0.6) return head.slice(0, sentence + 1).trim();
   const space = head.lastIndexOf(' ');
@@ -373,7 +390,7 @@ export const indexText: (m: Pick<MemItem, 'summary' | 'entities' | 'tags' | 'hin
   return `${m.summary} ${(m.entities || []).join(' ')} ${(m.tags || []).join(' ')} ${(m.hints || []).join(' ')}${cues}${differs ? ` ${m.quote}` : ''}`;
 };
 export const vecOf: (m: Pick<MemItem, 'id' | 'summary' | 'quote' | 'entities' | 'tags' | 'hints' | 'cues'>) => VecPair = m => { const it = indexText(m), c = cueText(m), k = m.id + ':' + hash(it + '|' + c); if (!vcache.has(k)) { if (vcache.size > 6000) vcache.clear(); vcache.set(k, { sum: vec(it), cue: c.length >= 4 ? vec(c) : null }); } return vcache.get(k)!; };
-export const cleanMultiline = (s: unknown, max = 2000) => String(s ?? '').replace(/\r/g, '').replace(/[ \t]+/g, ' ').replace(/\n{3,}/g, '\n\n').trim().slice(0, max);
+export const cleanMultiline = (s: unknown, max = 2000) => { const t = String(s ?? '').replace(/\r/g, '').replace(/[ \t]+/g, ' ').replace(/\n{3,}/g, '\n\n').trim(); return cutWhole(t, roomFor(t, max)); };
 /** 같은 등급 · 같은 소유자의 기억인가 — 서고 정리와 연상 회상은 이 경계를 넘지 않는다 */
 export const normScope: (v: unknown) => string = v => String(v ?? '').normalize('NFKC').trim().toLowerCase();
 export const sameKnowledgeScope = (a: Pick<MemItem, 'visibility' | 'owner'>, b: Pick<MemItem, 'visibility' | 'owner'>) => (a.visibility || 'public') === (b.visibility || 'public') && normScope(a.owner) === normScope(b.owner);

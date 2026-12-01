@@ -221,6 +221,12 @@ export const part1: Part1 & ThisType<MemoryApi> = {
     if ((s.settingsRev || 1) < 6) { if (s.tokenBudget === 8000) s.tokenBudget = MEMORY_DEFAULTS.tokenBudget; s.settingsRev = 6; }
     // rev 7: 자동 숨김 때 늘 보이게 둘 답변 40 → 20 (40개면 20개 숨기고 20개 보인다 · 옛 기본값 그대로인 것만)
     if ((s.settingsRev || 1) < 7) { if (s.keepTurns === 40 && (s.hideUnit ?? 20) === 20) s.keepTurns = 20; s.settingsRev = 7; }
+    // rev 8: 자동 숨김을 답변 수가 아니라 메시지 수(내 말 · 답 모두)로 센다. 옛 기본값은 새 기본값(30 · 20)으로, 직접 바꾼 값은 두 배로 옮겨 보이는 양이 반토막 나지 않게 한다
+    if ((s.settingsRev || 1) < 8) {
+      const k = Number(s.keepTurns), u = Number(s.hideUnit) || 20;
+      if (s.keepTurns != null) { if ((k === 40 || k === 20) && u === 20) s.keepTurns = 30; else if (Number.isFinite(k) && k > 0) { s.keepTurns = Math.min(1000, Math.round(k * 2)); s.hideUnit = Math.min(500, Math.round(u * 2)); } }
+      s.settingsRev = 8;
+    }
     return true;
   },
   /** 기본 프롬프트 글 (key: archivist · supervisor · chunk · arc) */

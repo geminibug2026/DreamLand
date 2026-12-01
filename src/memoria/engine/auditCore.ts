@@ -33,7 +33,7 @@ export interface AuditState {
   /** 「괜찮아요」로 넘긴 점검 항목 */
   skip?: string[];
 }
-export type SumIssueType = 'tail' | 'gap' | 'overlap' | 'order' | 'range' | 'dead' | 'empty' | 'short' | 'date' | 'name';
+export type SumIssueType = 'tail' | 'gap' | 'overlap' | 'order' | 'range' | 'dead' | 'empty' | 'short' | 'cut' | 'date' | 'name';
 export type SumFix = '' | 'extend' | 'queue' | 'sort' | 'trim' | 'clamp' | 'sync' | 'unfix';
 /** 점검에 걸린 곳 한 건. from · to · cov · sec 는 메시지 번호, turns 는 턴 번호(0부터) */
 export interface SumIssue { key: string; type: SumIssueType; fix: SumFix; sum?: string; sum2?: string; from?: number; to?: number; cov?: number; sec?: number; turns?: [number, number]; said?: string; real?: string; name?: string; n?: number; queued?: boolean; what?: string }
@@ -208,6 +208,8 @@ export function sumChecks(mem: Mem, msgs: Msg[], known: string[] = []): SumIssue
     const text = String(x.s.text || '').trim(), turns = mem.turns.slice(x.s.from, x.s.to + 1), notes = turns.filter(t => t.digest && !t.failed), size = notes.reduce((a, t) => a + String(t.digest).length, 0);
     if (!text) { out.push({ key: `empty:${x.s.id}`, type: 'empty', fix: '', sum: x.s.id, from: x.from, to: x.to }); continue; }
     if ((text.length < 40 && notes.length >= 2) || (size >= 600 && text.length < size * 0.06)) out.push({ key: `short:${x.s.id}:${text.length}`, type: 'short', fix: '', sum: x.s.id, from: x.from, to: x.to, n: text.length });
+    // 예전 글자 수 상한(2000 · 2400 · 2800)에 딱 걸려 문장 한가운데서 끊긴 요약 — 끝의 OPEN 줄까지 잃었다
+    if ([2000, 2400, 2800].includes(text.length) && !/[.!?。！？…)\]"'”’]$/.test(text)) out.push({ key: `cut:${x.s.id}`, type: 'cut', fix: '', sum: x.s.id, from: x.from, to: x.to });
     const when = parseRecord(text).when;
     if (when) {
       const said = daysSaid(when), onFile = dayAt.slice(x.s.from, x.s.to + 1).filter(Boolean);

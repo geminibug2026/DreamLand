@@ -256,10 +256,10 @@ export const Auditor = {
   },
   /** 고쳐 달라고 보낼 요약 — 채점에 걸린 것(그 뒤로 글이 바뀌지 않은 것)과 비었거나 너무 짧은 것. 넷까지 */
   repairPlan(chat: ChatM, mem: Mem, msgs: Msg[]): { x: SumSec; notes: string[]; refs: number[]; weak: boolean }[] {
-    const st = mem.audit || {}, items = st.grade?.items || [], done = new Set(st.grade?.fixed || []), weak = new Set(this.sumIssues(chat, mem, msgs).list.filter(i => i.type === 'short' || i.type === 'empty').map(i => i.sum));
+    const st = mem.audit || {}, items = st.grade?.items || [], done = new Set(st.grade?.fixed || []), weak = new Set(this.sumIssues(chat, mem, msgs).list.filter(i => i.type === 'short' || i.type === 'empty' || i.type === 'cut').map(i => i.sum));
     return sumSecs(mem, msgs).filter(x => x.from > 0).map(x => {
       const mine = done.has(x.s.id) || st.graded?.[x.s.id] !== textHash(x.s.text) ? [] : items.filter(i => i.sum === x.s.id);
-      return { x, weak: weak.has(x.s.id), refs: mine.flatMap(i => i.refs), notes: [...mine.map(i => `(${i.kind}) ${i.text}${i.refs.length ? ` [${i.refs.map(n => `#${n}`).join(', ')}]` : ''}`), ...(weak.has(x.s.id) ? ['(too short) the record is far shorter than the stretch it covers — write it out in full from the notes and excerpts'] : [])] };
+      return { x, weak: weak.has(x.s.id), refs: mine.flatMap(i => i.refs), notes: [...mine.map(i => `(${i.kind}) ${i.text}${i.refs.length ? ` [${i.refs.map(n => `#${n}`).join(', ')}]` : ''}`), ...(weak.has(x.s.id) ? ['(too short or cut off) the record is far shorter than the stretch it covers, or it was cut off mid-sentence at a length limit — write it out in full from the notes and excerpts, ending with its closing lines'] : [])] };
     }).filter(p => p.notes.length).slice(-4);
   },
   /**
