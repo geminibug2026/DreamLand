@@ -1,0 +1,1 @@
+export{a as openArchive}from"./Archive-BbC2e_w6.js";

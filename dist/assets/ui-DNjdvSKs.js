@@ -1,1 +1,0 @@
-export{n as PersonPanel}from"./ui-DIBS_2Db.js";

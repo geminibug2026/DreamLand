@@ -1,1 +1,0 @@
-export{t as openDiary}from"./Book-C-4FMPhb.js";
