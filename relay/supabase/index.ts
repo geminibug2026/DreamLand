@@ -284,8 +284,8 @@ async function openaiInner(request, region, parts, url, authed) {
   const chained = request.headers.get('x-relay-chain') === '1';
   return keepAlive(async () => {
     // 캐시 지키기: 구글의 암시적 캐시는 요청이 나간 곳마다 따로 잡힌다. 429 가 왔다고 바로 다른 지역 함수로 넘기면 답은 받아도 캐시가 통째로 빗나가니,
-    // 처음 받은 함수는 먼저 이 지역에서 잠깐 버텨 보고(STICK_SEC, 기본 20초 · 0 이면 예전처럼 바로 넘긴다) 그래도 막힐 때만 다른 지역으로 넘긴다
-    const stick = entry ? Math.max(0, Math.min(120, Number(ENV().STICK_SEC ?? 20) || 0)) * 1000 : 0;
+    // 처음 받은 함수는 먼저 이 지역에서 잠깐 버텨 보고(STICK_SEC 초 — 기본 0: 버티지 않고 예전처럼 바로 넘긴다. 켜고 싶을 때만 값을 넣는다) 그래도 막힐 때만 다른 지역으로 넘긴다
+    const stick = entry ? Math.max(0, Math.min(120, Number(ENV().STICK_SEC ?? 0) || 0)) * 1000 : 0;
     let r = await attempt(model, stick > 0);
     if (!entry) return r;
     if (stick > 0 && (r.status === 429 || r.status === 503)) {
@@ -343,7 +343,7 @@ async function handle(req) {
   const fname = parts.shift() || 'relay', base = String(Deno.env.get('SUPABASE_URL') || url.origin).replace(/\/+$/, ''), self = `${base}/functions/v1/${fname}`;
   const regions = (l => l.length ? l : SB_REGIONS)(String(E.HOP_REGIONS || '').split(/[\s,]+/).filter(r => SB_REGIONS.includes(r) || /^[a-z]{2}-[a-z]+-\d$/.test(r)));
   const at = req.headers.get('x-relay-at') || '', here = at || Deno.env.get('SB_REGION') || 'edge';
-  if (parts[0] === 'health') return sbJson(200, { ok: true, rev: 4, key: !!String(E.RELAY_KEY || '').trim(), region: Deno.env.get('SB_REGION') || '', regions, googleKeys: keyCount(), studioKeys: studioCount(), unreadable: bad.slice() });
+  if (parts[0] === 'health') return sbJson(200, { ok: true, rev: 5, key: !!String(E.RELAY_KEY || '').trim(), region: Deno.env.get('SB_REGION') || '', regions, googleKeys: keyCount(), studioKeys: studioCount(), unreadable: bad.slice() });
   const toRegion = (region, path, init) => fetch(`${self}${path}${path.includes('?') ? '&' : '?'}forceFunctionRegion=${region}`, { ...init, headers: { ...Object.fromEntries(new Headers(init.headers || {})), 'x-region': region, 'x-relay-at': region } });
   // 처음 받은 곳(보통 내게 가까운 서울 · 도쿄)에서 바로 구글로 보내지 않는다: 주소에 지역이 있으면 그 지역, 없으면 첫 지역에서 시작한다
   const isRegion = r => SB_REGIONS.includes(r) || /^[a-z]{2}-[a-z]+-\d$/.test(r);

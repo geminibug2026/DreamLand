@@ -283,8 +283,8 @@ async function openaiInner(request, region, parts, url, authed) {
   const chained = request.headers.get('x-relay-chain') === '1';
   return keepAlive(async () => {
     // 캐시 지키기: 구글의 암시적 캐시는 요청이 나간 곳마다 따로 잡힌다. 429 가 왔다고 바로 다른 지역 함수로 넘기면 답은 받아도 캐시가 통째로 빗나가니,
-    // 처음 받은 함수는 먼저 이 지역에서 잠깐 버텨 보고(STICK_SEC, 기본 20초 · 0 이면 예전처럼 바로 넘긴다) 그래도 막힐 때만 다른 지역으로 넘긴다
-    const stick = entry ? Math.max(0, Math.min(120, Number(ENV().STICK_SEC ?? 20) || 0)) * 1000 : 0;
+    // 처음 받은 함수는 먼저 이 지역에서 잠깐 버텨 보고(STICK_SEC 초 — 기본 0: 버티지 않고 예전처럼 바로 넘긴다. 켜고 싶을 때만 값을 넣는다) 그래도 막힐 때만 다른 지역으로 넘긴다
+    const stick = entry ? Math.max(0, Math.min(120, Number(ENV().STICK_SEC ?? 0) || 0)) * 1000 : 0;
     let r = await attempt(model, stick > 0);
     if (!entry) return r;
     if (stick > 0 && (r.status === 429 || r.status === 503)) {
