@@ -116,11 +116,9 @@ export function toGemini(body) {
 
 // ── Gemini 답 → OpenAI 답 ──
 const finishOf = r => !r ? null : r === 'STOP' ? 'stop' : r === 'MAX_TOKENS' ? 'length' : 'content_filter';
-// 캐시로 읽힌 입력 · 생각에 쓴 출력 · 실제로 나간 티어도 같이 넘긴다 — 프엔이 "캐시가 맞았는지 · 절감 티어로 나갔는지"를 볼 수 있게
-const tierOf = t => /FLEX/i.test(t || '') ? 'flex' : /PRIORITY/i.test(t || '') ? 'priority' : t ? 'default' : '';
-let SELF_REGION = '';   // 이 함수가 도는 지역 (한 함수는 한 지역에서만 돈다) — 사용량에 실어 보내 어느 지역에서 나갔는지 알 수 있게
-const usageOf = u => u ? { ...(SELF_REGION ? { relay_region: SELF_REGION } : {}), prompt_tokens: u.promptTokenCount || 0, completion_tokens: (u.candidatesTokenCount || 0) + (u.thoughtsTokenCount || 0), total_tokens: u.totalTokenCount || 0,
-  prompt_tokens_details: { cached_tokens: u.cachedContentTokenCount || 0 }, completion_tokens_details: { reasoning_tokens: u.thoughtsTokenCount || 0 }, ...(tierOf(u.trafficType) ? { service_tier: tierOf(u.trafficType) } : {}) } : undefined;
+// 사용량: 캐시로 읽힌 입력 · 생각에 쓴 출력도 같이 넘긴다 (OpenAI 꼴: prompt_tokens_details.cached_tokens · completion_tokens_details.reasoning_tokens)
+const usageOf = u => u ? { prompt_tokens: u.promptTokenCount || 0, completion_tokens: (u.candidatesTokenCount || 0) + (u.thoughtsTokenCount || 0), total_tokens: u.totalTokenCount || 0,
+  prompt_tokens_details: { cached_tokens: u.cachedContentTokenCount || 0 }, completion_tokens_details: { reasoning_tokens: u.thoughtsTokenCount || 0 } } : undefined;
 function pieces(j) {   // 한 조각에서 { text, think, finish, usage, blocked }
   const c = j?.candidates?.[0]; let text = '', think = '';
   for (const p of c?.content?.parts || []) { if (typeof p.text !== 'string') continue; if (p.thought) think += p.text; else text += p.text; }
@@ -166,13 +164,10 @@ function jsonOut(up, model) {   // 스트리밍을 안 쓰는 요청: 다 모아
   } });
 }
 
-// tier: 요청 본문의 service_tier ("flex" 절감 · "priority" 우선). OpenAI 꼴 요청을 구글 꼴로 다시 짓기 때문에 따로 옮겨 주지 않으면 버려져 정가로 나간다.
-// AI Studio 는 본문의 service_tier 로, Vertex 는 헤더 둘로 받는다 (Vertex 의 절감 티어는 global 위치에서만 된다)
-async function callVertex(cred, model, payload, tier = '') {
-  if (cred.studio) return fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': cred.studio }, body: JSON.stringify(tier ? { ...payload, service_tier: tier } : payload) });
+async function callVertex(cred, model, payload) {
+  if (cred.studio) return fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': cred.studio }, body: JSON.stringify(payload) });
   const loc = String(ENV().VERTEX_LOCATION || 'global').trim() || 'global', host = loc === 'global' ? 'https://aiplatform.googleapis.com' : `https://${loc}-aiplatform.googleapis.com`;
   const headers = { 'Content-Type': 'application/json' }; let path;
-  if (tier) { headers['X-Vertex-AI-LLM-Request-Type'] = 'shared'; headers['X-Vertex-AI-LLM-Shared-Request-Type'] = tier; }
   if (cred.sa) { headers.Authorization = 'Bearer ' + await accessToken(cred.sa); path = `/v1/projects/${cred.sa.project_id}/locations/${loc}/publishers/google/models/${encodeURIComponent(model)}`; }
   else { headers['x-goog-api-key'] = cred.key; path = `/v1/publishers/google/models/${encodeURIComponent(model)}`; }
   return fetch(host + path + ':streamGenerateContent?alt=sse', { method: 'POST', headers, body: JSON.stringify(payload) });
@@ -205,7 +200,6 @@ export async function openai(request, region, parts, url, authed) {
   catch (e) { return fail(500, '중계 안에서 오류가 났어요: ' + String(e && e.message || e)); }
 }
 async function openaiInner(request, region, parts, url, authed) {
-  SELF_REGION = String(region || '');
   const KEY = String(ENV().RELAY_KEY || '').trim();
   if (!KEY) return fail(500, 'RELAY_KEY is not set on this project.');
   const bearer = (request.headers.get('authorization') || '').replace(/^Bearer\s+/i, '').trim();
@@ -223,33 +217,25 @@ async function openaiInner(request, region, parts, url, authed) {
   const tried = (request.headers.get('x-relay-tried') || '').split(',').map(s => s.trim()).filter(Boolean), entry = !tried.length;
   const sleep = ms => new Promise(r => setTimeout(r, ms));
   /** 한 바퀴: 열쇠를 차례로 (Vertex → AI Studio, 방금 막힌 것은 뒤로) → 다 막히면 아직 안 가 본 지역의 함수에 넘긴다(here 면 이 지역만) */
-  const attempt = async (mdl, here, noTier = false) => {
+  const attempt = async (mdl, here) => {
     let payload = toGemini({ ...body, model: mdl }), last = '';
-    const asked = ['flex', 'priority'].includes(String(body.service_tier || '').toLowerCase()) ? String(body.service_tier).toLowerCase() : '';
-    const tier = noTier ? '' : asked;
-    let seed = 0; { const m0 = Array.isArray(body.messages) ? body.messages[0] : null, t0 = typeof m0?.content === 'string' ? m0.content : JSON.stringify(m0?.content ?? ''); for (let i = 0; i < Math.min(t0.length, 2000); i++) seed = (seed * 31 + t0.charCodeAt(i)) >>> 0; }
-    const now = Date.now(), vx = list.filter(c => !c.studio), st = list.filter(c => c.studio), turn = a => { const k = seed % (a.length || 1); return [...a.slice(k), ...a.slice(0, k)]; };   // 같은 대화는 같은 열쇠부터 — 암시적 캐시는 프로젝트마다 따로라, 매번 다른 열쇠로 가면 캐시가 안 맞는다
+    const now = Date.now(), vx = list.filter(c => !c.studio), st = list.filter(c => c.studio), turn = a => { const k = Math.floor(Math.random() * (a.length || 1)); return [...a.slice(k), ...a.slice(0, k)]; };
     const stOk = (studioMissing.get(mdl) || 0) > now ? [] : st;
     const order = [...turn(vx), ...turn(stOk)].map((c, i) => ({ c, i, cool: (cooling.get(c.name) || 0) > now })).sort((x, y) => (x.cool - y.cool) || (x.i - y.i)).map(x => x.c);
-    let thrown = 0, busy = 0, tierNo = '';
+    let thrown = 0, busy = 0;
     for (const cred of order) {
       let r;
       try {
-        r = await callVertex(cred, mdl, payload, tier);
-        // 400: 이 모델이 받지 않는 설정이면 그것만 빼고 한 번씩 더 (추론 설정 · 반복 벌점). 그래도 400 이면 구글이 댄 까닭을 그대로 알린다
-        for (let fix = 0; fix < 2 && r.status === 400; fix++) {
-          const why = await errorOf(r), g = payload.generationConfig;
-          if (/think/i.test(why) && g.thinkingConfig) { payload = { ...payload, generationConfig: { ...g } }; delete payload.generationConfig.thinkingConfig; }
-          else if (/penalt/i.test(why) && (g.frequencyPenalty != null || g.presencePenalty != null)) { payload = { ...payload, generationConfig: { ...g } }; delete payload.generationConfig.frequencyPenalty; delete payload.generationConfig.presencePenalty; }
-          else if (tier && /flex|priority|service.?tier|request.?type/i.test(why)) { tierNo = why; break; }   // 이 열쇠 쪽(Vertex · AI Studio)이 이 모델에 그 티어를 안 받는다 — 다른 쪽 열쇠로, 받는 곳이 없으면 아래에서 보통 티어로
-          else return fail(400, why + (tier ? ` (요청에 service_tier: ${tier} 가 들어 있어요. 이 모델 · 위치가 그 티어를 받지 않으면 그 줄을 빼 보세요.)` : ''));
-          r = await callVertex(cred, mdl, payload, tier);
+        r = await callVertex(cred, mdl, payload);
+        if (r.status === 400 && payload.generationConfig.thinkingConfig) {   // 이 모델이 그 추론 설정을 받지 않으면 빼고 한 번 더
+          const why = await errorOf(r);
+          if (/think/i.test(why)) { payload = { ...payload, generationConfig: { ...payload.generationConfig } }; delete payload.generationConfig.thinkingConfig; r = await callVertex(cred, mdl, payload); }
+          else return fail(400, why);
         }
-        if (r.status === 400 && tierNo) { last = tierNo; continue; }
       } catch (e) { last = String(e && e.message || e); thrown++; continue; }
       if (r.ok) {
         cooling.delete(cred.name);
-        const head = { ...CORS, 'Cache-Control': 'no-store', 'X-Relay-Region': region, 'X-Relay-Key': cred.name, 'X-Relay-Model': mdl, ...(asked && !tier ? { 'X-Relay-Tier': `standard (${asked} not supported for this model)` } : {}) };
+        const head = { ...CORS, 'Cache-Control': 'no-store', 'X-Relay-Region': region, 'X-Relay-Key': cred.name, 'X-Relay-Model': mdl };
         return body.stream ? new Response(streamOut(r, mdl), { status: 200, headers: { ...head, 'Content-Type': 'text/event-stream' } }) : new Response(jsonOut(r, mdl), { status: 200, headers: { ...head, 'Content-Type': 'application/json' } });
       }
       last = await errorOf(r);
@@ -258,23 +244,15 @@ async function openaiInner(request, region, parts, url, authed) {
       if (r.status === 404 && cred.studio) { studioMissing.set(mdl, Date.now() + 600000); continue; }   // AI Studio 에 아직 없는 모델이면 그 키는 건너뛴다 (Vertex 전용 모델)
       if (r.status !== 429 && r.status !== 503) return fail(r.status, last);   // 키 · 요청이 잘못된 것은 다른 곳으로 넘겨도 소용없다
     }
-    // 그 티어를 받는 열쇠가 하나도 없었다: 요청을 튕기지 않고 보통 티어로 한 번 더 보낸다 (이 모델은 그 티어가 없다는 뜻이라 값은 정가다).
-    // 응답 머리글 X-Relay-Tier 와 사용량의 service_tier 로 "절감 티어로 나가지 않았다"는 것을 알린다. STRICT_TIER=1 이면 예전처럼 400 으로 알린다.
-    if (tierNo && !noTier) {
-      if (ENV().STRICT_TIER === '1') return fail(400, `${tierNo} (이 모델은 service_tier: ${tier} 를 받지 않아요. 그 줄을 빼고 보내 주세요.)`);
-      return attempt(mdl, here, true);
-    }
     // 모든 열쇠가 구글 인증에서 막혔다 (429 가 아니다): 다른 지역으로 넘겨도 소용없으니 까닭을 그대로 알린다
     if (thrown === list.length) return fail(502, '구글 인증에 실패했어요. 서비스 계정 JSON 이 맞는지, 그 계정에 Vertex AI 사용자 권한이 있는지 확인하세요. (' + last + ')', 'auth_error');
     // 이 지역에서는 모든 키가 막혔다: 아직 안 가 본 지역의 함수에 넘긴다 (버티는 중의 다시 해 보기는 이 지역에서만 — 지역마다 함수를 또 부르지 않게)
-    const maxHops = Math.max(0, Math.min(5, Number(ENV().MAX_HOPS ?? 3) || 0));   // 넘기는 횟수 제한: 함수가 함수를 너무 여러 번 이어 부르면 Vercel 이 무한 루프로 보고 끊는다(Infinite loop detected · 508)
-    const next = here || ENV().RELAY_HOPS === '0' || tried.length >= maxHops ? null : hop.regions.find(x => x !== region && !tried.includes(x));   // 내 PC 중계처럼 지역 함수가 없는 곳은 넘기지 않는다
+    const next = here || ENV().RELAY_HOPS === '0' ? null : hop.regions.find(x => x !== region && !tried.includes(x));   // 내 PC 중계처럼 지역 함수가 없는 곳은 넘기지 않는다
     if (next) {
       try {
         const sib = await hop.send(url, next, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + KEY, 'x-relay-tried': [...tried, region].join(','), ...(busy || request.headers.get('x-relay-busy') === '1' ? { 'x-relay-busy': '1' } : {}) }, body: JSON.stringify({ ...body, model: mdl }) });
         const head = new Headers(CORS); for (const k of ['content-type', 'x-relay-region', 'x-relay-key', 'x-relay-model']) { const v = sib.headers.get(k); if (v) head.set(k, v); } head.set('Cache-Control', 'no-store');
-        if (sib.status !== 508) return new Response(sib.body, { status: sib.status, headers: head });   // 508 은 Vercel 이 이어 부르기를 끊은 것 — 답이 아니므로 그대로 넘기지 않고 429 로 알려 처음 받은 함수가 버티게 한다
-        last = last || 'Vercel 이 지역 넘기기를 끊었어요 (508)';
+        return new Response(sib.body, { status: sib.status, headers: head });
       } catch (e) { last = last || String(e && e.message || e); }
     }
     // 503 은 한도가 아니라 구글 쪽 모델이 붐비는 것 — 키 · 지역을 다 돌아도 그대로면 그렇다고 알린다
@@ -285,16 +263,8 @@ async function openaiInner(request, region, parts, url, authed) {
   // 8초 안에 끝나지 않으면 먼저 200 으로 답을 열고 5초마다 '아직 연결돼 있음' 신호를 보내며 기다린다 (스트리밍: SSE 주석 줄, 아니면 공백 — 둘 다 받는 쪽이 무시한다)
   const chained = request.headers.get('x-relay-chain') === '1';
   return keepAlive(async () => {
-    // 캐시 지키기: 구글의 암시적 캐시는 요청이 나간 곳마다 따로 잡힌다. 429 가 왔다고 바로 다른 지역 함수로 넘기면 답은 받아도 캐시가 통째로 빗나가니,
-    // 처음 받은 함수는 먼저 이 지역에서 잠깐 버텨 보고(STICK_SEC 초 — 기본 0: 버티지 않고 예전처럼 바로 넘긴다. 켜고 싶을 때만 값을 넣는다) 그래도 막힐 때만 다른 지역으로 넘긴다
-    const stick = entry ? Math.max(0, Math.min(120, Number(ENV().STICK_SEC ?? 0) || 0)) * 1000 : 0;
-    let r = await attempt(model, stick > 0);
-    if (!entry) return r;
-    if (stick > 0 && (r.status === 429 || r.status === 503)) {
-      const s0 = Date.now(); let d = 2000;
-      while ((r.status === 429 || r.status === 503) && Date.now() - s0 + d <= stick) { await sleep(d * (0.8 + Math.random() * 0.4)); d = Math.min(d * 2, 8000); r = await attempt(model, true); }
-      if (r.status === 429 || r.status === 503) r = await attempt(model, false);
-    }   // 다른 지역에서 넘겨받은 요청은 버티지 않는다 (처음 받은 함수가 버틴다)
+    let r = await attempt(model, false);
+    if (!entry) return r;   // 다른 지역에서 넘겨받은 요청은 버티지 않는다 (처음 받은 함수가 버틴다)
     // 다른 중계로: 이 중계의 지역이 다 막혔으면, 다른 곳(예: Vercel ↔ Cloudflare ↔ Supabase)에 올린 중계의 지역들을 한 바퀴 더 (같은 계정 그대로, 나가는 곳만 바뀐다)
     const nextRelay = String(ENV().NEXT_RELAY || '').trim().replace(/\/+$/, '').replace(/\/chat\/completions$/, '');
     if ((r.status === 429 || r.status === 503) && nextRelay && !chained) {
@@ -345,7 +315,7 @@ async function handle(req) {
   const fname = parts.shift() || 'relay', base = String(Deno.env.get('SUPABASE_URL') || url.origin).replace(/\/+$/, ''), self = `${base}/functions/v1/${fname}`;
   const regions = (l => l.length ? l : SB_REGIONS)(String(E.HOP_REGIONS || '').split(/[\s,]+/).filter(r => SB_REGIONS.includes(r) || /^[a-z]{2}-[a-z]+-\d$/.test(r)));
   const at = req.headers.get('x-relay-at') || '', here = at || Deno.env.get('SB_REGION') || 'edge';
-  if (parts[0] === 'health') return sbJson(200, { ok: true, rev: 6, key: !!String(E.RELAY_KEY || '').trim(), region: Deno.env.get('SB_REGION') || '', regions, googleKeys: keyCount(), studioKeys: studioCount(), unreadable: bad.slice() });
+  if (parts[0] === 'health') return sbJson(200, { ok: true, rev: 7, key: !!String(E.RELAY_KEY || '').trim(), region: Deno.env.get('SB_REGION') || '', regions, googleKeys: keyCount(), studioKeys: studioCount(), unreadable: bad.slice() });
   const toRegion = (region, path, init) => fetch(`${self}${path}${path.includes('?') ? '&' : '?'}forceFunctionRegion=${region}`, { ...init, headers: { ...Object.fromEntries(new Headers(init.headers || {})), 'x-region': region, 'x-relay-at': region } });
   // 처음 받은 곳(보통 내게 가까운 서울 · 도쿄)에서 바로 구글로 보내지 않는다: 주소에 지역이 있으면 그 지역, 없으면 첫 지역에서 시작한다
   const isRegion = r => SB_REGIONS.includes(r) || /^[a-z]{2}-[a-z]+-\d$/.test(r);
@@ -365,7 +335,7 @@ async function handle(req) {
   const rest = '/' + parts.slice(1).join('/');
   if (!/^\/v1(beta1)?\/(projects|publishers)\//.test(rest)) return sbJson(404, { error: 'Use /v1/chat/completions (OpenAI-compatible) or a Vertex AI path.' });
   const loc = (rest.match(/\/locations\/([a-z0-9-]+)\//) || [])[1] || 'global', host = loc === 'global' ? 'https://aiplatform.googleapis.com' : `https://${loc}-aiplatform.googleapis.com`;
-  const headers = new Headers(); for (const k of ['authorization', 'x-goog-api-key', 'x-goog-user-project', 'content-type', 'accept', 'x-vertex-ai-llm-request-type', 'x-vertex-ai-llm-shared-request-type', 'x-goog-api-service-tier']) { const v = req.headers.get(k); if (v) headers.set(k, v); }   // 절감 · 우선 티어 머리글도 넘긴다
+  const headers = new Headers(); for (const k of ['authorization', 'x-goog-api-key', 'x-goog-user-project', 'content-type', 'accept']) { const v = req.headers.get(k); if (v) headers.set(k, v); }
   // Supabase 는 150초 안에 답을 시작하지 않으면 504 로 끊는다: 8초 안에 구글이 답하지 않으면 200 으로 먼저 열고 신호를 보내며 기다린다 (빨리 온 429 · 오류는 원래 상태 코드 그대로)
   const body = req.method === 'GET' || req.method === 'HEAD' ? undefined : await req.arrayBuffer();
   return keepAlive(async () => {

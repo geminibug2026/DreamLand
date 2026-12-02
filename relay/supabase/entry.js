@@ -26,7 +26,7 @@ async function handle(req) {
   const fname = parts.shift() || 'relay', base = String(Deno.env.get('SUPABASE_URL') || url.origin).replace(/\/+$/, ''), self = `${base}/functions/v1/${fname}`;
   const regions = (l => l.length ? l : SB_REGIONS)(String(E.HOP_REGIONS || '').split(/[\s,]+/).filter(r => SB_REGIONS.includes(r) || /^[a-z]{2}-[a-z]+-\d$/.test(r)));
   const at = req.headers.get('x-relay-at') || '', here = at || Deno.env.get('SB_REGION') || 'edge';
-  if (parts[0] === 'health') return sbJson(200, { ok: true, rev: 6, key: !!String(E.RELAY_KEY || '').trim(), region: Deno.env.get('SB_REGION') || '', regions, googleKeys: keyCount(), studioKeys: studioCount(), unreadable: bad.slice() });
+  if (parts[0] === 'health') return sbJson(200, { ok: true, rev: 7, key: !!String(E.RELAY_KEY || '').trim(), region: Deno.env.get('SB_REGION') || '', regions, googleKeys: keyCount(), studioKeys: studioCount(), unreadable: bad.slice() });
   const toRegion = (region, path, init) => fetch(`${self}${path}${path.includes('?') ? '&' : '?'}forceFunctionRegion=${region}`, { ...init, headers: { ...Object.fromEntries(new Headers(init.headers || {})), 'x-region': region, 'x-relay-at': region } });
   // 처음 받은 곳(보통 내게 가까운 서울 · 도쿄)에서 바로 구글로 보내지 않는다: 주소에 지역이 있으면 그 지역, 없으면 첫 지역에서 시작한다
   const isRegion = r => SB_REGIONS.includes(r) || /^[a-z]{2}-[a-z]+-\d$/.test(r);
@@ -46,7 +46,7 @@ async function handle(req) {
   const rest = '/' + parts.slice(1).join('/');
   if (!/^\/v1(beta1)?\/(projects|publishers)\//.test(rest)) return sbJson(404, { error: 'Use /v1/chat/completions (OpenAI-compatible) or a Vertex AI path.' });
   const loc = (rest.match(/\/locations\/([a-z0-9-]+)\//) || [])[1] || 'global', host = loc === 'global' ? 'https://aiplatform.googleapis.com' : `https://${loc}-aiplatform.googleapis.com`;
-  const headers = new Headers(); for (const k of ['authorization', 'x-goog-api-key', 'x-goog-user-project', 'content-type', 'accept', 'x-vertex-ai-llm-request-type', 'x-vertex-ai-llm-shared-request-type', 'x-goog-api-service-tier']) { const v = req.headers.get(k); if (v) headers.set(k, v); }   // 절감 · 우선 티어 머리글도 넘긴다
+  const headers = new Headers(); for (const k of ['authorization', 'x-goog-api-key', 'x-goog-user-project', 'content-type', 'accept']) { const v = req.headers.get(k); if (v) headers.set(k, v); }
   // Supabase 는 150초 안에 답을 시작하지 않으면 504 로 끊는다: 8초 안에 구글이 답하지 않으면 200 으로 먼저 열고 신호를 보내며 기다린다 (빨리 온 429 · 오류는 원래 상태 코드 그대로)
   const body = req.method === 'GET' || req.method === 'HEAD' ? undefined : await req.arrayBuffer();
   return keepAlive(async () => {

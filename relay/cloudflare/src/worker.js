@@ -16,8 +16,7 @@ import { openai, keepAlive, hop, keyCount, studioCount, bad } from './openai.js'
 
 const HINTS = ['enam', 'wnam', 'weur', 'eeur', 'sam', 'oc', 'apac', 'apac-ne', 'apac-se', 'afr', 'me'];
 const CORS = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*', 'Access-Control-Allow-Methods': 'GET, POST, OPTIONS', 'Access-Control-Max-Age': '86400' };
-// 절감 · 우선 티어를 고르는 헤더도 넘긴다 — 빼면 티어 지정이 중계에서 사라져 정가로 나간다
-const PASS = ['authorization', 'x-goog-api-key', 'x-goog-user-project', 'content-type', 'accept', 'x-vertex-ai-llm-request-type', 'x-vertex-ai-llm-shared-request-type', 'x-goog-api-service-tier'];
+const PASS = ['authorization', 'x-goog-api-key', 'x-goog-user-project', 'content-type', 'accept'];
 const json = (status, body) => new Response(JSON.stringify(body), { status, headers: { ...CORS, 'Content-Type': 'application/json' } });
 async function same(a, b) {
   const enc = new TextEncoder(), [x, y] = await Promise.all([a, b].map(s => crypto.subtle.digest('SHA-256', enc.encode(s))));
@@ -74,7 +73,7 @@ export default {
     if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS });
     setEnv(env);
     const url = new URL(request.url), parts = url.pathname.split('/').filter(Boolean);
-    if (parts[0] === 'health') return json(200, { ok: true, rev: 6, key: !!String(env.RELAY_KEY || '').trim(), colo: request.cf?.colo || '', country: request.cf?.country || '', regions: regionsOf(env), googleKeys: keyCount(), studioKeys: studioCount(), unreadable: bad.slice() });
+    if (parts[0] === 'health') return json(200, { ok: true, rev: 7, key: !!String(env.RELAY_KEY || '').trim(), colo: request.cf?.colo || '', country: request.cf?.country || '', regions: regionsOf(env), googleKeys: keyCount(), studioKeys: studioCount(), unreadable: bad.slice() });
     if (!env.HOP) return json(500, { error: 'Durable Object 연결(HOP)이 없어요. 배포 버튼으로 다시 만들거나 wrangler.toml 대로 배포해 주세요.' });
     // /<지역>/… 로 오면 그 지역에서, 아니면 첫 지역에서 시작한다 (워커가 뜬 곳 — 보통 내게 가까운 곳 — 에서 바로 구글로 보내지 않는다)
     if (HINTS.includes(parts[0])) { const rest = parts.slice(1).join('/'); return toRegion(env, parts[0], new Request(`${url.origin}/${rest}${url.search}`, request)); }
