@@ -246,12 +246,14 @@ async function openaiInner(request, region, parts, url, authed) {
     // 모든 열쇠가 구글 인증에서 막혔다 (429 가 아니다): 다른 지역으로 넘겨도 소용없으니 까닭을 그대로 알린다
     if (thrown === list.length) return fail(502, '구글 인증에 실패했어요. 서비스 계정 JSON 이 맞는지, 그 계정에 Vertex AI 사용자 권한이 있는지 확인하세요. (' + last + ')', 'auth_error');
     // 이 지역에서는 모든 키가 막혔다: 아직 안 가 본 지역의 함수에 넘긴다 (버티는 중의 다시 해 보기는 이 지역에서만 — 지역마다 함수를 또 부르지 않게)
-    const next = here || ENV().RELAY_HOPS === '0' ? null : hop.regions.find(x => x !== region && !tried.includes(x));   // 내 PC 중계처럼 지역 함수가 없는 곳은 넘기지 않는다
+    const maxHops = Math.max(0, Math.min(5, Number(ENV().MAX_HOPS ?? 3) || 0));   // 넘기는 횟수 제한: 함수가 함수를 너무 여러 번 이어 부르면 Vercel 이 무한 루프로 보고 끊는다(Infinite loop detected · 508)
+    const next = here || ENV().RELAY_HOPS === '0' || tried.length >= maxHops ? null : hop.regions.find(x => x !== region && !tried.includes(x));   // 내 PC 중계처럼 지역 함수가 없는 곳은 넘기지 않는다
     if (next) {
       try {
         const sib = await hop.send(url, next, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + KEY, 'x-relay-tried': [...tried, region].join(','), ...(busy || request.headers.get('x-relay-busy') === '1' ? { 'x-relay-busy': '1' } : {}) }, body: JSON.stringify({ ...body, model: mdl }) });
         const head = new Headers(CORS); for (const k of ['content-type', 'x-relay-region', 'x-relay-key', 'x-relay-model']) { const v = sib.headers.get(k); if (v) head.set(k, v); } head.set('Cache-Control', 'no-store');
-        return new Response(sib.body, { status: sib.status, headers: head });
+        if (sib.status !== 508) return new Response(sib.body, { status: sib.status, headers: head });   // 508 은 Vercel 이 이어 부르기를 끊은 것 — 답이 아니므로 429 로 알려 처음 받은 함수가 버티며 다시 보내게 한다
+        last = last || 'Vercel 이 지역 넘기기를 끊었어요 (508)';
       } catch (e) { last = last || String(e && e.message || e); }
     }
     // 503 은 한도가 아니라 구글 쪽 모델이 붐비는 것 — 키 · 지역을 다 돌아도 그대로면 그렇다고 알린다
