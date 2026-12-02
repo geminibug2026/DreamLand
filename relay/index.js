@@ -13,7 +13,8 @@ const crypto = require('crypto');
 
 const KEY = (process.env.RELAY_KEY || '').trim();
 const UPSTREAM = (process.env.UPSTREAM || '').trim().replace(/\/+$/, '');   // 시험용. 비워 두면 Vertex 로 보낸다
-const PASS = ['authorization', 'x-goog-api-key', 'x-goog-user-project', 'content-type', 'accept'];
+// 절감 · 우선 티어를 고르는 헤더도 넘긴다 — 빼면 티어 지정이 중계에서 사라져 정가로 나간다
+const PASS = ['authorization', 'x-goog-api-key', 'x-goog-user-project', 'content-type', 'accept', 'x-vertex-ai-llm-request-type', 'x-vertex-ai-llm-shared-request-type', 'x-goog-api-service-tier'];
 const CORS = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*', 'Access-Control-Allow-Methods': 'GET, POST, OPTIONS', 'Access-Control-Max-Age': '86400' };
 const same = (a, b) => { const x = crypto.createHash('sha256').update(a).digest(), y = crypto.createHash('sha256').update(b).digest(); return crypto.timingSafeEqual(x, y); };
 

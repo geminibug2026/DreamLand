@@ -10,7 +10,8 @@
 // 변수(설정 › 변수 및 비밀 — "비밀"로)
 //   RELAY_KEY  (필수) 남이 내 워커를 쓰지 못하게 하는 암호. 주소에 들어간다. 길고 추측하기 어렵게.
 
-const PASS = ['authorization', 'x-goog-api-key', 'x-goog-user-project', 'content-type', 'accept'];
+// 절감 · 우선 티어를 고르는 헤더도 넘긴다 — 빼면 티어 지정이 중계에서 사라져 정가로 나간다
+const PASS = ['authorization', 'x-goog-api-key', 'x-goog-user-project', 'content-type', 'accept', 'x-vertex-ai-llm-request-type', 'x-vertex-ai-llm-shared-request-type', 'x-goog-api-service-tier'];
 const CORS = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*', 'Access-Control-Allow-Methods': 'GET, POST, OPTIONS', 'Access-Control-Max-Age': '86400' };
 const json = (status, body) => new Response(JSON.stringify(body), { status, headers: { ...CORS, 'Content-Type': 'application/json' } });
 async function same(a, b) {   // 걸린 시간으로 암호를 짐작하지 못하게 해시끼리 비교

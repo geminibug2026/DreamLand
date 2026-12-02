@@ -10,7 +10,8 @@ import{i as e,t}from"./vendor-D3KKCRyF.js";import{$b as n,AS as r,Ab as i,Ax as 
 // 변수(설정 › 변수 및 비밀 — "비밀"로)
 //   RELAY_KEY  (필수) 남이 내 워커를 쓰지 못하게 하는 암호. 주소에 들어간다. 길고 추측하기 어렵게.
 
-const PASS = ['authorization', 'x-goog-api-key', 'x-goog-user-project', 'content-type', 'accept'];
+// 절감 · 우선 티어를 고르는 헤더도 넘긴다 — 빼면 티어 지정이 중계에서 사라져 정가로 나간다
+const PASS = ['authorization', 'x-goog-api-key', 'x-goog-user-project', 'content-type', 'accept', 'x-vertex-ai-llm-request-type', 'x-vertex-ai-llm-shared-request-type', 'x-goog-api-service-tier'];
 const CORS = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*', 'Access-Control-Allow-Methods': 'GET, POST, OPTIONS', 'Access-Control-Max-Age': '86400' };
 const json = (status, body) => new Response(JSON.stringify(body), { status, headers: { ...CORS, 'Content-Type': 'application/json' } });
 async function same(a, b) {   // 걸린 시간으로 암호를 짐작하지 못하게 해시끼리 비교
@@ -202,10 +203,13 @@ function jsonOut(up, model) {   // 스트리밍을 안 쓰는 요청: 다 모아
   } });
 }
 
-async function callVertex(cred, model, payload) {
-  if (cred.studio) return fetch(\`https://generativelanguage.googleapis.com/v1beta/models/\${encodeURIComponent(model)}:streamGenerateContent?alt=sse\`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': cred.studio }, body: JSON.stringify(payload) });
+// tier: 요청 본문의 service_tier ("flex" 절감 · "priority" 우선). OpenAI 꼴 요청을 구글 꼴로 다시 짓기 때문에 따로 옮겨 주지 않으면 버려져 정가로 나간다.
+// AI Studio 는 본문의 service_tier 로, Vertex 는 헤더 둘로 받는다 (Vertex 의 절감 티어는 global 위치에서만 된다)
+async function callVertex(cred, model, payload, tier = '') {
+  if (cred.studio) return fetch(\`https://generativelanguage.googleapis.com/v1beta/models/\${encodeURIComponent(model)}:streamGenerateContent?alt=sse\`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': cred.studio }, body: JSON.stringify(tier ? { ...payload, service_tier: tier } : payload) });
   const loc = String(ENV().VERTEX_LOCATION || 'global').trim() || 'global', host = loc === 'global' ? 'https://aiplatform.googleapis.com' : \`https://\${loc}-aiplatform.googleapis.com\`;
   const headers = { 'Content-Type': 'application/json' }; let path;
+  if (tier) { headers['X-Vertex-AI-LLM-Request-Type'] = 'shared'; headers['X-Vertex-AI-LLM-Shared-Request-Type'] = tier; }
   if (cred.sa) { headers.Authorization = 'Bearer ' + await accessToken(cred.sa); path = \`/v1/projects/\${cred.sa.project_id}/locations/\${loc}/publishers/google/models/\${encodeURIComponent(model)}\`; }
   else { headers['x-goog-api-key'] = cred.key; path = \`/v1/publishers/google/models/\${encodeURIComponent(model)}\`; }
   return fetch(host + path + ':streamGenerateContent?alt=sse', { method: 'POST', headers, body: JSON.stringify(payload) });
@@ -257,6 +261,7 @@ async function openaiInner(request, region, parts, url, authed) {
   /** 한 바퀴: 열쇠를 차례로 (Vertex → AI Studio, 방금 막힌 것은 뒤로) → 다 막히면 아직 안 가 본 지역의 함수에 넘긴다(here 면 이 지역만) */
   const attempt = async (mdl, here) => {
     let payload = toGemini({ ...body, model: mdl }), last = '';
+    const tier = ['flex', 'priority'].includes(String(body.service_tier || '').toLowerCase()) ? String(body.service_tier).toLowerCase() : '';
     const now = Date.now(), vx = list.filter(c => !c.studio), st = list.filter(c => c.studio), turn = a => { const k = Math.floor(Math.random() * (a.length || 1)); return [...a.slice(k), ...a.slice(0, k)]; };
     const stOk = (studioMissing.get(mdl) || 0) > now ? [] : st;
     const order = [...turn(vx), ...turn(stOk)].map((c, i) => ({ c, i, cool: (cooling.get(c.name) || 0) > now })).sort((x, y) => (x.cool - y.cool) || (x.i - y.i)).map(x => x.c);
@@ -264,10 +269,10 @@ async function openaiInner(request, region, parts, url, authed) {
     for (const cred of order) {
       let r;
       try {
-        r = await callVertex(cred, mdl, payload);
+        r = await callVertex(cred, mdl, payload, tier);
         if (r.status === 400 && payload.generationConfig.thinkingConfig) {   // 이 모델이 그 추론 설정을 받지 않으면 빼고 한 번 더
           const why = await errorOf(r);
-          if (/think/i.test(why)) { payload = { ...payload, generationConfig: { ...payload.generationConfig } }; delete payload.generationConfig.thinkingConfig; r = await callVertex(cred, mdl, payload); }
+          if (/think/i.test(why)) { payload = { ...payload, generationConfig: { ...payload.generationConfig } }; delete payload.generationConfig.thinkingConfig; r = await callVertex(cred, mdl, payload, tier); }
           else return fail(400, why);
         }
       } catch (e) { last = String(e && e.message || e); thrown++; continue; }
