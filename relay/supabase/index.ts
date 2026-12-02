@@ -116,7 +116,10 @@ export function toGemini(body) {
 
 // ── Gemini 답 → OpenAI 답 ──
 const finishOf = r => !r ? null : r === 'STOP' ? 'stop' : r === 'MAX_TOKENS' ? 'length' : 'content_filter';
-const usageOf = u => u ? { prompt_tokens: u.promptTokenCount || 0, completion_tokens: (u.candidatesTokenCount || 0) + (u.thoughtsTokenCount || 0), total_tokens: u.totalTokenCount || 0 } : undefined;
+// 캐시로 읽힌 입력 · 생각에 쓴 출력 · 실제로 나간 티어도 같이 넘긴다 — 프엔이 "캐시가 맞았는지 · 절감 티어로 나갔는지"를 볼 수 있게
+const tierOf = t => /FLEX/i.test(t || '') ? 'flex' : /PRIORITY/i.test(t || '') ? 'priority' : t ? 'default' : '';
+const usageOf = u => u ? { prompt_tokens: u.promptTokenCount || 0, completion_tokens: (u.candidatesTokenCount || 0) + (u.thoughtsTokenCount || 0), total_tokens: u.totalTokenCount || 0,
+  prompt_tokens_details: { cached_tokens: u.cachedContentTokenCount || 0 }, completion_tokens_details: { reasoning_tokens: u.thoughtsTokenCount || 0 }, ...(tierOf(u.trafficType) ? { service_tier: tierOf(u.trafficType) } : {}) } : undefined;
 function pieces(j) {   // 한 조각에서 { text, think, finish, usage, blocked }
   const c = j?.candidates?.[0]; let text = '', think = '';
   for (const p of c?.content?.parts || []) { if (typeof p.text !== 'string') continue; if (p.thought) think += p.text; else text += p.text; }
