@@ -1,0 +1,1 @@
+export{n as openInsights}from"./insights-CFex0j4A.js";

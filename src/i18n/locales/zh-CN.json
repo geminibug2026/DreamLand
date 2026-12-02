@@ -5246,7 +5246,7 @@
   "conns.adv.context": "上下文模板",
   "conns.adv.contextHint": "故事字符串和分隔符。",
   "conns.adv.extraBody": "附加到请求体的值（JSON）",
-  "conns.adv.extraBodyHint": "用于原样传递提供商专用选项。",
+  "conns.adv.extraBodyHint": "用于原样传递提供方专用选项。要用谷歌的 Flex 档，填写 {\"service_tier\": \"flex\"} 即可（Vertex 连接会改用对应的请求头发送，仅限 global 位置）。",
   "conns.adv.extraHeaders": "附加请求头（JSON）",
   "conns.adv.extraHeadersPh": "{ \"X-Custom\": \"值\" }",
   "conns.title": "API 连接",

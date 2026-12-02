@@ -337,7 +337,7 @@ async function handle(req) {
   const rest = '/' + parts.slice(1).join('/');
   if (!/^\/v1(beta1)?\/(projects|publishers)\//.test(rest)) return sbJson(404, { error: 'Use /v1/chat/completions (OpenAI-compatible) or a Vertex AI path.' });
   const loc = (rest.match(/\/locations\/([a-z0-9-]+)\//) || [])[1] || 'global', host = loc === 'global' ? 'https://aiplatform.googleapis.com' : `https://${loc}-aiplatform.googleapis.com`;
-  const headers = new Headers(); for (const k of ['authorization', 'x-goog-api-key', 'x-goog-user-project', 'content-type', 'accept']) { const v = req.headers.get(k); if (v) headers.set(k, v); }
+  const headers = new Headers(); for (const k of ['authorization', 'x-goog-api-key', 'x-goog-user-project', 'content-type', 'accept', 'x-vertex-ai-llm-request-type', 'x-vertex-ai-llm-shared-request-type', 'x-goog-api-service-tier']) { const v = req.headers.get(k); if (v) headers.set(k, v); }   // 절감 · 우선 티어 머리글도 넘긴다
   // Supabase 는 150초 안에 답을 시작하지 않으면 504 로 끊는다: 8초 안에 구글이 답하지 않으면 200 으로 먼저 열고 신호를 보내며 기다린다 (빨리 온 429 · 오류는 원래 상태 코드 그대로)
   const body = req.method === 'GET' || req.method === 'HEAD' ? undefined : await req.arrayBuffer();
   return keepAlive(async () => {

@@ -1773,7 +1773,13 @@ async function streamChatRaw(conn: Conn | null | undefined, Pin: Params, message
     Object.assign(body, extra);
     const id = encodeURIComponent(model.replace(/^models\//, '')), method = stream ? 'streamGenerateContent?alt=sse' : 'generateContent';
     const t = kind === 'vertex' ? await vertexTarget(conn, 'google', id, method) : { url: `${base}/v1beta/models/${id}:${method}`, headers: { 'x-goog-api-key': conn.apiKey as string } };
-    const res = await call(conn, t.url, { headers: { 'Content-Type': 'application/json', ...t.headers }, body, signal });
+    // 절감 · 우선 티어: AI Studio 는 본문의 service_tier 로 받지만 Vertex 는 머리글 둘로만 받는다 — "추가 본문"에 service_tier 를 적어 둔 Vertex 연결은 머리글로 옮겨 보낸다 (본문에 두면 Vertex 가 모르는 칸이라며 거절한다)
+    const tierHead: Record<string, string> = {};
+    if (kind === 'vertex' && typeof (body as Obj).service_tier === 'string') {
+      const tier = String((body as Obj).service_tier).toLowerCase(); delete (body as Obj).service_tier;
+      if (tier === 'flex' || tier === 'priority') { tierHead['X-Vertex-AI-LLM-Request-Type'] = 'shared'; tierHead['X-Vertex-AI-LLM-Shared-Request-Type'] = tier; }
+    }
+    const res = await call(conn, t.url, { headers: { 'Content-Type': 'application/json', ...t.headers, ...tierHead }, body, signal });
     const eat = (jIn: unknown) => {
       let j = jIn as GemJson;
       if (Array.isArray(j)) j = j[0] || {};

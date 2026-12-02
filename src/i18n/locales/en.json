@@ -5299,7 +5299,7 @@
   "conns.adv.context": "Context template",
   "conns.adv.contextHint": "Story string and separators.",
   "conns.adv.extraBody": "Extra request body values (JSON)",
-  "conns.adv.extraBodyHint": "Passes provider-specific options as-is.",
+  "conns.adv.extraBodyHint": "Passes provider-specific options through as they are. For Google's Flex tier, enter {\"service_tier\": \"flex\"} (a Vertex connection sends it as the matching headers instead — global location only).",
   "conns.adv.extraHeaders": "Extra headers (JSON)",
   "conns.adv.extraHeadersPh": "{ \"X-Custom\": \"value\" }",
   "conns.title": "API Connections",

@@ -5246,7 +5246,7 @@
   "conns.adv.context": "컨텍스트 템플릿",
   "conns.adv.contextHint": "스토리 스트링과 구분자.",
   "conns.adv.extraBody": "요청 본문에 덧붙일 값 (JSON)",
-  "conns.adv.extraBodyHint": "제공자 전용 옵션을 그대로 넘길 때 씁니다.",
+  "conns.adv.extraBodyHint": "제공자 전용 옵션을 그대로 넘길 때 씁니다. 구글의 절감 티어(Flex)는 {\"service_tier\": \"flex\"} 를 적으면 됩니다 (Vertex 연결은 알맞은 머리글로 바꿔 보냅니다 · global 위치에서만).",
   "conns.adv.extraHeaders": "추가 헤더 (JSON)",
   "conns.adv.extraHeadersPh": "{ \"X-Custom\": \"값\" }",
   "conns.title": "API 연결",
