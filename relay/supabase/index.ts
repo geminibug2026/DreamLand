@@ -232,10 +232,13 @@ async function openaiInner(request, region, parts, url, authed) {
       let r;
       try {
         r = await callVertex(cred, mdl, payload, tier);
-        if (r.status === 400 && payload.generationConfig.thinkingConfig) {   // 이 모델이 그 추론 설정을 받지 않으면 빼고 한 번 더
-          const why = await errorOf(r);
-          if (/think/i.test(why)) { payload = { ...payload, generationConfig: { ...payload.generationConfig } }; delete payload.generationConfig.thinkingConfig; r = await callVertex(cred, mdl, payload, tier); }
-          else return fail(400, why);
+        // 400: 이 모델이 받지 않는 설정이면 그것만 빼고 한 번씩 더 (추론 설정 · 반복 벌점). 그래도 400 이면 구글이 댄 까닭을 그대로 알린다
+        for (let fix = 0; fix < 2 && r.status === 400; fix++) {
+          const why = await errorOf(r), g = payload.generationConfig;
+          if (/think/i.test(why) && g.thinkingConfig) { payload = { ...payload, generationConfig: { ...g } }; delete payload.generationConfig.thinkingConfig; }
+          else if (/penalt/i.test(why) && (g.frequencyPenalty != null || g.presencePenalty != null)) { payload = { ...payload, generationConfig: { ...g } }; delete payload.generationConfig.frequencyPenalty; delete payload.generationConfig.presencePenalty; }
+          else return fail(400, why + (tier ? ` (요청에 service_tier: ${tier} 가 들어 있어요. 이 모델 · 위치가 그 티어를 받지 않으면 그 줄을 빼 보세요.)` : ''));
+          r = await callVertex(cred, mdl, payload, tier);
         }
       } catch (e) { last = String(e && e.message || e); thrown++; continue; }
       if (r.ok) {
