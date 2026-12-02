@@ -1553,7 +1553,7 @@ export const part3: Part3 & ThisType<MemoryApi> = {
       cands.sort((x, y) => y.score - x.score);
       // 이름은 고리로 치지 않는다 — 성과 이름이 따로 쪼개진 것("teodor")과 조사가 붙은 것("하린은")까지
       const nameBits = new Set(knownNames.flatMap(n => [n, ...String(n).split(/\s+/)]).filter(Boolean));
-      const plainWords = (id: string) => [...(lexW.docs.get(id)?.words || [])].filter(w => !w.startsWith('~') && [...w].length >= 2 && !LEX_FUNC_LOW.has(w) && !koCommon(w) && !enStop(w) && !cjkStop(w) && !nameBits.has(w) && !nameBits.has(looseStem(w)));
+      const plainWords = (id: string) => [...(lexW.docs.get(id)?.words || [])].filter(w => !w.startsWith('~') && [...w].length >= 2 && !LEX_FUNC_LOW.has(w) && !koCommon(w) && !enStop(w) && !cjkStop(w) && !/^[a-z]{1,3}$/.test(w) && !nameBits.has(w) && !nameBits.has(looseStem(w)));   // 영어 짧은 말(to · on · by)은 고리가 못 된다
       for (const old of cands.slice(0, 3)) {
         if (!old.topicHit || old.m.retired || !(old.m.entities || []).length) continue;
         const oldWords = new Set(plainWords(old.m.id));

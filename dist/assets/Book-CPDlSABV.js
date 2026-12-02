@@ -1,0 +1,1 @@
+export{t as openDiary}from"./Book-CcOfS2gM.js";
