@@ -113,7 +113,7 @@ function looksBack(text: string): boolean {
  * 정작 떠올라야 할 것("복숭아 깎아 줄래?"의 알레르기, "문 잠그고 들어가자"의 금기)이 막혔다.
  */
 /** 바뀌었다고 적은 글 — 지금을 묻는 말에서 같은 일의 옛 기록보다 앞세운다 */
-const CHANGED_RE = /옮겼|옮기|이사했|이사하|바꿨|바꾸었|바뀌었|그만두|그만뒀|관두|떠났|헤어졌|화해했|새로\s|이제는|더는|더 이상|\b(?:now|no longer|moved|left|quit|switched|changed|replaced|made peace|started)\b|辞め|引っ越|替え|変え|始めた|やめ|搬到|搬家|换了|辞职|不再|改成|和好/i;
+const CHANGED_RE = /옮겼|옮기|이사했|이사하|바꿨|바꾸었|바뀌었|그만두|그만뒀|관두|떠났|헤어졌|화해했|새로\s|이제는|더는|더 이상|\b(?:now|no longer|moved|left(?!\s+(?:a|an|the|behind|him|her|them|me|us|it|some|his|their|my|our)\b)|quit|switched|changed|replaced|made peace|started)\b|辞め|引っ越|替え|変え|始めた|やめ|搬到|搬家|换了|辞职|不再|改成|和好/i;
 const INTIMATE_RE = /성기|음경|귀두|고환|사정했|사정할|사정하[고며려자]|사정시|사정감|정액|쿠퍼액|삽입|피스톤|추삽|구강성교|펠라|성교|성관계|섹스|자위|수음|애무|유두|젖꼭지|엉덩이|항문|후장|전립선|질내|질 안|(?<![가-힣])(?:보지|자지)[가를에는도의로이]?(?![가-힣])(?!\s*(?:못|않|말|마))|발기|절정|오르가|신음|알몸|나체|속옷|브래지어|팬티|벗기|벗게|벗겨|핥|빨아(?:들|올|당|댔|대[며고는])|결박|\b(?:sex|cock|dick|penis|pussy|vagina|anal|orgasm|cum|came inside|ejaculat|blowjob|handjob|nipple|naked|nude|underwear|panties|thrust|moan|masturbat|erection|foreplay)\w*|セックス|性器|射精|挿入|愛撫|乳首|喘|全裸|下着|絶頂|自慰|勃起|性交|阴茎|插入|爱抚|乳头|呻吟|裸体|内衣|高潮/i;
 /** 기록이 있는 턴 번호 — 요약 둘이 이어져 있는지 볼 때 쓴다 */
 const recorded = (mem: Mem) => mem.turns.map((_, i) => i);
@@ -1206,7 +1206,7 @@ export const part3: Part3 & ThisType<MemoryApi> = {
     const earlyRaw = /(?:처음|초반|첫날|첫\s*만남|맨\s*처음|원래|예전|옛날|이전에|전에는|한때|at first|first time|originally|in the beginning|used to|back then|formerly|最初|当初|以前|昔|第一次|从前|原来)/i.test(ql);
     // 끝이 어떻게 됐는지를 묻는 말("결국 어떻게 됐더라 · 그래서 어떻게 됐어") — 그 일의 나중 쪽 기록이 답이다. "예전에 보냈던"의 '예전'에 끌려 처음 쪽을 앞세우면 안 된다
     const outcomeAsk = /결국|어떻게\s*(?:됐|되었|된)|그래서\s*어떻게|끝내\s|in the end|what became of|how did (?:it|that) (?:end|turn out)|結局|どうなった|后来|最后怎么/i.test(ql);
-    const latestRaw = /(?:가장\s*최근|제일\s*최근|지금|현재|요즘|방금|최근에|아직도|여전히|이제는|이젠|이제\s*와서|(?:^|[^가-힣])이제(?=\s|$)|still\b|anymore|any longer|most recent|latest|right now|currently|nowadays|these days|lately|at the moment|at present|如今|目前|この頃|近頃|最近|现在|今)/i.test(ql);
+    const latestRaw = /(?:가장\s*최근|제일\s*최근|지금|현재|요즘|방금|최근에|아직도|여전히|이제는|이젠|이제\s*와서|(?:^|[^가-힣])이제(?=\s|$)|still\b|anymore|any longer|most recent|latest|right now|currently|nowadays|these days|lately|at the moment|at present|如今|目前|この頃|近頃|最近|现在|今(?![日夜朝年週月回後度晩]))/i.test(ql);
     // 예전과 지금을 함께 말하면("이제 단 커피도 마셔? 예전엔 아메리카노만 마시더니") 견주는 말이다 — 어느 쪽도 앞세우지 않는다 (물린 옛 사실보다 지금 사실이 앞선다)
     const earlyQ = earlyRaw && !latestRaw && !outcomeAsk, latestQ = latestRaw || outcomeAsk;   // 견주는 말은 지금 쪽을 묻는 것이다 — 옛 사실은 그 뒤에 온다
     const continuing = inp.continuing === true;
@@ -1551,7 +1551,9 @@ export const part3: Part3 & ThisType<MemoryApi> = {
     // 옛 기록은 물음의 낱말("알바 · job")을 그대로 들고 있어 점수가 높고, 바뀐 뒤의 기록("편의점을 그만두고 빵집에서 일한다")은 그 낱말이 없어 밀렸다
     if (cands.length > 1 && latestQ && !earlyQ && !(earlyRaw && latestRaw)) {
       cands.sort((x, y) => y.score - x.score);
-      const plainWords = (id: string) => [...(lexW.docs.get(id)?.words || [])].filter(w => !w.startsWith('~') && [...w].length >= 2 && !LEX_FUNC_LOW.has(w) && !koCommon(w) && !enStop(w) && !cjkStop(w) && !knownNames.includes(w));
+      // 이름은 고리로 치지 않는다 — 성과 이름이 따로 쪼개진 것("teodor")과 조사가 붙은 것("하린은")까지
+      const nameBits = new Set(knownNames.flatMap(n => [n, ...String(n).split(/\s+/)]).filter(Boolean));
+      const plainWords = (id: string) => [...(lexW.docs.get(id)?.words || [])].filter(w => !w.startsWith('~') && [...w].length >= 2 && !LEX_FUNC_LOW.has(w) && !koCommon(w) && !enStop(w) && !cjkStop(w) && !nameBits.has(w) && !nameBits.has(looseStem(w)));
       for (const old of cands.slice(0, 3)) {
         if (!old.topicHit || old.m.retired || !(old.m.entities || []).length) continue;
         const oldWords = new Set(plainWords(old.m.id));

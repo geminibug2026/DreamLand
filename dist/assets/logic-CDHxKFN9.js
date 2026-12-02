@@ -1,0 +1,1 @@
+export{vt as cfg,Tt as translate}from"./boot-B25CAy24.js";

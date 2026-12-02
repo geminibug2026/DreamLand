@@ -1,1 +1,0 @@
-export{t as shelf}from"./shelf-DKAfJc5B.js";
