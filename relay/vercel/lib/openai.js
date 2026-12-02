@@ -117,7 +117,8 @@ export function toGemini(body) {
 const finishOf = r => !r ? null : r === 'STOP' ? 'stop' : r === 'MAX_TOKENS' ? 'length' : 'content_filter';
 // 캐시로 읽힌 입력 · 생각에 쓴 출력 · 실제로 나간 티어도 같이 넘긴다 — 프엔이 "캐시가 맞았는지 · 절감 티어로 나갔는지"를 볼 수 있게
 const tierOf = t => /FLEX/i.test(t || '') ? 'flex' : /PRIORITY/i.test(t || '') ? 'priority' : t ? 'default' : '';
-const usageOf = u => u ? { prompt_tokens: u.promptTokenCount || 0, completion_tokens: (u.candidatesTokenCount || 0) + (u.thoughtsTokenCount || 0), total_tokens: u.totalTokenCount || 0,
+let SELF_REGION = '';   // 이 함수가 도는 지역 (한 함수는 한 지역에서만 돈다) — 사용량에 실어 보내 어느 지역에서 나갔는지 알 수 있게
+const usageOf = u => u ? { ...(SELF_REGION ? { relay_region: SELF_REGION } : {}), prompt_tokens: u.promptTokenCount || 0, completion_tokens: (u.candidatesTokenCount || 0) + (u.thoughtsTokenCount || 0), total_tokens: u.totalTokenCount || 0,
   prompt_tokens_details: { cached_tokens: u.cachedContentTokenCount || 0 }, completion_tokens_details: { reasoning_tokens: u.thoughtsTokenCount || 0 }, ...(tierOf(u.trafficType) ? { service_tier: tierOf(u.trafficType) } : {}) } : undefined;
 function pieces(j) {   // 한 조각에서 { text, think, finish, usage, blocked }
   const c = j?.candidates?.[0]; let text = '', think = '';
@@ -203,6 +204,7 @@ export async function openai(request, region, parts, url, authed) {
   catch (e) { return fail(500, '중계 안에서 오류가 났어요: ' + String(e && e.message || e)); }
 }
 async function openaiInner(request, region, parts, url, authed) {
+  SELF_REGION = String(region || '');
   const KEY = String(ENV().RELAY_KEY || '').trim();
   if (!KEY) return fail(500, 'RELAY_KEY is not set on this project.');
   const bearer = (request.headers.get('authorization') || '').replace(/^Bearer\s+/i, '').trim();
@@ -280,8 +282,16 @@ async function openaiInner(request, region, parts, url, authed) {
   // 8초 안에 끝나지 않으면 먼저 200 으로 답을 열고 5초마다 '아직 연결돼 있음' 신호를 보내며 기다린다 (스트리밍: SSE 주석 줄, 아니면 공백 — 둘 다 받는 쪽이 무시한다)
   const chained = request.headers.get('x-relay-chain') === '1';
   return keepAlive(async () => {
-    let r = await attempt(model, false);
-    if (!entry) return r;   // 다른 지역에서 넘겨받은 요청은 버티지 않는다 (처음 받은 함수가 버틴다)
+    // 캐시 지키기: 구글의 암시적 캐시는 요청이 나간 곳마다 따로 잡힌다. 429 가 왔다고 바로 다른 지역 함수로 넘기면 답은 받아도 캐시가 통째로 빗나가니,
+    // 처음 받은 함수는 먼저 이 지역에서 잠깐 버텨 보고(STICK_SEC, 기본 20초 · 0 이면 예전처럼 바로 넘긴다) 그래도 막힐 때만 다른 지역으로 넘긴다
+    const stick = entry ? Math.max(0, Math.min(120, Number(ENV().STICK_SEC ?? 20) || 0)) * 1000 : 0;
+    let r = await attempt(model, stick > 0);
+    if (!entry) return r;
+    if (stick > 0 && (r.status === 429 || r.status === 503)) {
+      const s0 = Date.now(); let d = 2000;
+      while ((r.status === 429 || r.status === 503) && Date.now() - s0 + d <= stick) { await sleep(d * (0.8 + Math.random() * 0.4)); d = Math.min(d * 2, 8000); r = await attempt(model, true); }
+      if (r.status === 429 || r.status === 503) r = await attempt(model, false);
+    }   // 다른 지역에서 넘겨받은 요청은 버티지 않는다 (처음 받은 함수가 버틴다)
     // 다른 중계로: 이 중계의 지역이 다 막혔으면, 다른 곳(예: Vercel ↔ Cloudflare ↔ Supabase)에 올린 중계의 지역들을 한 바퀴 더 (같은 계정 그대로, 나가는 곳만 바뀐다)
     const nextRelay = String(ENV().NEXT_RELAY || '').trim().replace(/\/+$/, '').replace(/\/chat\/completions$/, '');
     if ((r.status === 429 || r.status === 503) && nextRelay && !chained) {
