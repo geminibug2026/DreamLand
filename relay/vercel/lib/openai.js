@@ -224,7 +224,8 @@ async function openaiInner(request, region, parts, url, authed) {
     let payload = toGemini({ ...body, model: mdl }), last = '';
     const asked = ['flex', 'priority'].includes(String(body.service_tier || '').toLowerCase()) ? String(body.service_tier).toLowerCase() : '';
     const tier = noTier ? '' : asked;
-    const now = Date.now(), vx = list.filter(c => !c.studio), st = list.filter(c => c.studio), turn = a => { const k = Math.floor(Math.random() * (a.length || 1)); return [...a.slice(k), ...a.slice(0, k)]; };
+    let seed = 0; { const m0 = Array.isArray(body.messages) ? body.messages[0] : null, t0 = typeof m0?.content === 'string' ? m0.content : JSON.stringify(m0?.content ?? ''); for (let i = 0; i < Math.min(t0.length, 2000); i++) seed = (seed * 31 + t0.charCodeAt(i)) >>> 0; }
+    const now = Date.now(), vx = list.filter(c => !c.studio), st = list.filter(c => c.studio), turn = a => { const k = seed % (a.length || 1); return [...a.slice(k), ...a.slice(0, k)]; };   // 같은 대화는 같은 열쇠부터 — 암시적 캐시는 프로젝트마다 따로라, 매번 다른 열쇠로 가면 캐시가 안 맞는다
     const stOk = (studioMissing.get(mdl) || 0) > now ? [] : st;
     const order = [...turn(vx), ...turn(stOk)].map((c, i) => ({ c, i, cool: (cooling.get(c.name) || 0) > now })).sort((x, y) => (x.cool - y.cool) || (x.i - y.i)).map(x => x.c);
     let thrown = 0, busy = 0, tierNo = '';
