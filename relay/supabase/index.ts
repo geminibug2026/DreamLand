@@ -221,9 +221,10 @@ async function openaiInner(request, region, parts, url, authed) {
   const tried = (request.headers.get('x-relay-tried') || '').split(',').map(s => s.trim()).filter(Boolean), entry = !tried.length;
   const sleep = ms => new Promise(r => setTimeout(r, ms));
   /** 한 바퀴: 열쇠를 차례로 (Vertex → AI Studio, 방금 막힌 것은 뒤로) → 다 막히면 아직 안 가 본 지역의 함수에 넘긴다(here 면 이 지역만) */
-  const attempt = async (mdl, here) => {
+  const attempt = async (mdl, here, noTier = false) => {
     let payload = toGemini({ ...body, model: mdl }), last = '';
-    const tier = ['flex', 'priority'].includes(String(body.service_tier || '').toLowerCase()) ? String(body.service_tier).toLowerCase() : '';
+    const asked = ['flex', 'priority'].includes(String(body.service_tier || '').toLowerCase()) ? String(body.service_tier).toLowerCase() : '';
+    const tier = noTier ? '' : asked;
     const now = Date.now(), vx = list.filter(c => !c.studio), st = list.filter(c => c.studio), turn = a => { const k = Math.floor(Math.random() * (a.length || 1)); return [...a.slice(k), ...a.slice(0, k)]; };
     const stOk = (studioMissing.get(mdl) || 0) > now ? [] : st;
     const order = [...turn(vx), ...turn(stOk)].map((c, i) => ({ c, i, cool: (cooling.get(c.name) || 0) > now })).sort((x, y) => (x.cool - y.cool) || (x.i - y.i)).map(x => x.c);
@@ -237,7 +238,7 @@ async function openaiInner(request, region, parts, url, authed) {
           const why = await errorOf(r), g = payload.generationConfig;
           if (/think/i.test(why) && g.thinkingConfig) { payload = { ...payload, generationConfig: { ...g } }; delete payload.generationConfig.thinkingConfig; }
           else if (/penalt/i.test(why) && (g.frequencyPenalty != null || g.presencePenalty != null)) { payload = { ...payload, generationConfig: { ...g } }; delete payload.generationConfig.frequencyPenalty; delete payload.generationConfig.presencePenalty; }
-          else if (tier && /flex|priority|service.?tier|request.?type/i.test(why)) { tierNo = why; break; }   // 이 열쇠 쪽(Vertex · AI Studio)이 이 모델에 그 티어를 안 받는다 — 다른 쪽 열쇠로
+          else if (tier && /flex|priority|service.?tier|request.?type/i.test(why)) { tierNo = why; break; }   // 이 열쇠 쪽(Vertex · AI Studio)이 이 모델에 그 티어를 안 받는다 — 다른 쪽 열쇠로, 받는 곳이 없으면 아래에서 보통 티어로
           else return fail(400, why + (tier ? ` (요청에 service_tier: ${tier} 가 들어 있어요. 이 모델 · 위치가 그 티어를 받지 않으면 그 줄을 빼 보세요.)` : ''));
           r = await callVertex(cred, mdl, payload, tier);
         }
@@ -245,7 +246,7 @@ async function openaiInner(request, region, parts, url, authed) {
       } catch (e) { last = String(e && e.message || e); thrown++; continue; }
       if (r.ok) {
         cooling.delete(cred.name);
-        const head = { ...CORS, 'Cache-Control': 'no-store', 'X-Relay-Region': region, 'X-Relay-Key': cred.name, 'X-Relay-Model': mdl };
+        const head = { ...CORS, 'Cache-Control': 'no-store', 'X-Relay-Region': region, 'X-Relay-Key': cred.name, 'X-Relay-Model': mdl, ...(asked && !tier ? { 'X-Relay-Tier': `standard (${asked} not supported for this model)` } : {}) };
         return body.stream ? new Response(streamOut(r, mdl), { status: 200, headers: { ...head, 'Content-Type': 'text/event-stream' } }) : new Response(jsonOut(r, mdl), { status: 200, headers: { ...head, 'Content-Type': 'application/json' } });
       }
       last = await errorOf(r);
@@ -254,8 +255,12 @@ async function openaiInner(request, region, parts, url, authed) {
       if (r.status === 404 && cred.studio) { studioMissing.set(mdl, Date.now() + 600000); continue; }   // AI Studio 에 아직 없는 모델이면 그 키는 건너뛴다 (Vertex 전용 모델)
       if (r.status !== 429 && r.status !== 503) return fail(r.status, last);   // 키 · 요청이 잘못된 것은 다른 곳으로 넘겨도 소용없다
     }
-    // 그 티어를 받는 열쇠가 하나도 없었다: 정가로 몰래 바꿔 보내지 않고, 까닭을 알린다
-    if (tierNo) return fail(400, `${tierNo} (이 모델은 service_tier: ${tier} 를 받지 않아요. 그 줄을 빼고 보내 주세요.${list.some(c => c.studio) ? '' : ' Vertex 가 안 받는 모델이라도 AI Studio 는 받는 경우가 있어요 — 중계에 AI Studio 키(STUDIO_1)를 넣으면 그쪽으로도 보내 봐요.'})`);
+    // 그 티어를 받는 열쇠가 하나도 없었다: 요청을 튕기지 않고 보통 티어로 한 번 더 보낸다 (이 모델은 그 티어가 없다는 뜻이라 값은 정가다).
+    // 응답 머리글 X-Relay-Tier 와 사용량의 service_tier 로 "절감 티어로 나가지 않았다"는 것을 알린다. STRICT_TIER=1 이면 예전처럼 400 으로 알린다.
+    if (tierNo && !noTier) {
+      if (ENV().STRICT_TIER === '1') return fail(400, `${tierNo} (이 모델은 service_tier: ${tier} 를 받지 않아요. 그 줄을 빼고 보내 주세요.)`);
+      return attempt(mdl, here, true);
+    }
     // 모든 열쇠가 구글 인증에서 막혔다 (429 가 아니다): 다른 지역으로 넘겨도 소용없으니 까닭을 그대로 알린다
     if (thrown === list.length) return fail(502, '구글 인증에 실패했어요. 서비스 계정 JSON 이 맞는지, 그 계정에 Vertex AI 사용자 권한이 있는지 확인하세요. (' + last + ')', 'auth_error');
     // 이 지역에서는 모든 키가 막혔다: 아직 안 가 본 지역의 함수에 넘긴다 (버티는 중의 다시 해 보기는 이 지역에서만 — 지역마다 함수를 또 부르지 않게)
