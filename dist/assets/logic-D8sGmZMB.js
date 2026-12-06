@@ -1,1 +1,0 @@
-export{vt as cfg,Tt as translate}from"./boot-BSviv_1V.js";

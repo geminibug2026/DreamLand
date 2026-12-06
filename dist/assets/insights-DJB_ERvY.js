@@ -1,0 +1,1 @@
+export{n as openInsights}from"./insights-RrcM_S9I.js";

@@ -171,8 +171,18 @@ export function wordStem(word: unknown): string {
 
 /** 회상 낱말 축용 느슨한 줄기 — 조사와 체언에 붙는 '-야 · -이야 · -이랑 · -하고'를 한 글자가 남을 때까지 뗀다 (낱말 그대로와 함께 쓴다) */
 const LOOSE_TAILS = ['이었지', '이었어', '이에요', '에게서', '한테서', '으로부터', '이라는', '이라고', '이란', '라는', '이랑', '하고', '이야', '예요', '였지', '였어', '이다', '마다', ...KO_PARTICLES, '랑', '야', '다'];
+// 같은 낱말의 줄기는 늘 같다 — 회상 한 번에 수만 번 불리므로 한 번 풀면 적어 둔다 (드림랜드: 장부 짓는 시간 줄이기)
+const looseMemo = new Map<string, string>();
 export function looseStem(word: unknown): string {
-    let w = String(word || '').toLowerCase();
+    const k = String(word || ''), hit = looseMemo.get(k);
+    if (hit !== undefined) return hit;
+    const made = looseStemOf(k);
+    if (looseMemo.size > 60000) looseMemo.clear();
+    looseMemo.set(k, made);
+    return made;
+}
+function looseStemOf(word: string): string {
+    let w = word.toLowerCase();
     if (!/^[가-힣]{2,}$/.test(w)) return w;
     let ones = 0;
     for (let guard = 0; guard < 3; guard++) {
@@ -1605,7 +1615,7 @@ export function findConflicts<C extends Claim>(claims: C[] | null | undefined, {
     const seen = new Set<string>();
     for (const list of groups.values()) {
         const recent = list.sort((x, y) => (y.turn || 0) - (x.turn || 0)).slice(0, perGroup)
-            .map(c => ({ c, m: measuresIn(c.text), neg: negated(c.text), g: bigramsOf(c.text, drop) }));
+            .map(c => ({ c, m: measuresIn(c.text), neg: negated(c.text), g: bigramsOf(c.text, drop), rest: null as Set<string> | null }));
         for (let i = 0; i < recent.length; i++) {
             for (let j = i + 1; j < recent.length; j++) {
                 const A = recent[i], B = recent[j];
@@ -1621,7 +1631,7 @@ export function findConflicts<C extends Claim>(claims: C[] | null | undefined, {
                 if (!why && A.neg !== B.neg) {
                     // 부정한 쪽에서 부정하는 말을 떼어 낸 나머지가 다른 쪽에 거의 다 들어 있어야 같은 일을 두고 엇갈린 것이다
                     const [N, P] = A.neg ? [A, B] : [B, A];
-                    const rest = bigramsOf(stripNegation(N.c.text), drop);
+                    const rest = N.rest ||= bigramsOf(stripNegation(N.c.text), drop);   // 드림랜드: 기록마다 한 번만 (짝마다 다시 풀어 서고 화면을 여는 데 오래 걸리던 것)
                     let hit = 0;
                     for (const x of rest) if (P.g.has(x)) hit++;
                     if (rest.size >= 2 && P.g.size >= 2 && hit / rest.size >= 0.66) why = 'negation';

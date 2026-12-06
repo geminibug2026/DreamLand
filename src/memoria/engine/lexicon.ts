@@ -102,22 +102,32 @@ export function toCharGrams(text: unknown): Set<string> {
 /** 낱말 축의 낱말들 — 낱말 그대로와, 끝의 조사 · '-야 · -이랑'을 뗀 꼴 · 용언 줄기 · 한중일 한자 기준 열쇠(~h:) · 외래어 · 오타 음운 열쇠(~p:)를 함께 넣는다 ("봄에"와 "봄이"가 "봄"에서 만난다) */
 export function stemSet(text: unknown, pre: string[] | null = null): Set<string> {
   const out = new Set<string>();
-  for (const w of (pre || wordsOf(text))) {
-    out.add(w);
-    for (const js of jaStems(w)) out.add(js);
-    for (const es of enStems(w)) out.add(es);
-    const st = looseStem(w); if (st !== w) out.add(st);
-    for (const vs of verbStems(w)) out.add(vs);   // 용언 줄기 ("빚졌다" → 빚지 · 빚)
-    // 일본 신자체 · 번체 · 간체를 한 열쇠로 (剣=劍=剑, 駅=驛=驿, 长剑 → ~h:剑)
-    if (/\p{Script=Han}/u.test(w)) {
-      const hc = hanCanon(w); if (hc !== w) out.add(hc);
-      const chars = [...hc];
-      if (chars.length >= 1 && chars.length <= 3) for (const ch of chars) if (/^\p{Script=Han}$/u.test(ch) && !cjkStop(ch) && !CJK_ONE_CHAR_SKIP.has(ch)) out.add(`~h:${ch}`);
-    }
-    // 세 글자 넘는 한국어 외래어 · 오타 흔들림의 음운 열쇠 (세바스찬↔세바스챤, 에스더↔에스터, 라벤더↔라벤다)
-    if (/^[가-힣]{3,}$/.test(st)) { const pk = phoneticKey(st); if (pk) out.add(`~p:${pk}`); }
-  }
+  for (const w of (pre || wordsOf(text))) for (const f of stemForms(w)) out.add(f);
   return out;
+}
+// 낱말 하나에서 나오는 꼴은 늘 같다 — 기억 · 대화 원문 수천 줄에서 같은 낱말을 거듭 풀지 않게 적어 둔다 (드림랜드: 장부 짓는 시간 줄이기).
+// 번체 맞추기 꼴이 바뀌면 syncSimpMode 가 비운다
+const formsMemo = new Map<string, string[]>();
+function stemForms(w: string): string[] {
+  const hit = formsMemo.get(w); if (hit) return hit;
+  const out = new Set<string>();
+  out.add(w);
+  for (const js of jaStems(w)) out.add(js);
+  for (const es of enStems(w)) out.add(es);
+  const st = looseStem(w); if (st !== w) out.add(st);
+  for (const vs of verbStems(w)) out.add(vs);   // 용언 줄기 ("빚졌다" → 빚지 · 빚)
+  // 일본 신자체 · 번체 · 간체를 한 열쇠로 (剣=劍=剑, 駅=驛=驿, 长剑 → ~h:剑)
+  if (/\p{Script=Han}/u.test(w)) {
+    const hc = hanCanon(w); if (hc !== w) out.add(hc);
+    const chars = [...hc];
+    if (chars.length >= 1 && chars.length <= 3) for (const ch of chars) if (/^\p{Script=Han}$/u.test(ch) && !cjkStop(ch) && !CJK_ONE_CHAR_SKIP.has(ch)) out.add(`~h:${ch}`);
+  }
+  // 세 글자 넘는 한국어 외래어 · 오타 흔들림의 음운 열쇠 (세바스찬↔세바스챤, 에스더↔에스터, 라벤더↔라벤다)
+  if (/^[가-힣]{3,}$/.test(st)) { const pk = phoneticKey(st); if (pk) out.add(`~p:${pk}`); }
+  const made = [...out];
+  if (formsMemo.size > 60000) formsMemo.clear();
+  formsMemo.set(w, made);
+  return made;
 }
 /** 턴 번호 → 그 턴의 장소 (기록이 적은 where) — 기억 요약에 장소가 빠져 있어도 그 장소로 찾게 */
 const turnLocMemo = new WeakMap<Mem, { sig: string; map: Map<number, string> }>();
@@ -146,7 +156,7 @@ function wordTrigrams(text: unknown, pre: string[] | null = null): Set<string> {
 function lexPieces(text: string): LexDoc {
   const raw = wordsOf(text), words = stemSet(text, raw);   // 한 번 쪼개 세 곳에 나눠 쓴다
   // 낱말 하나에서 나온 꼴들("불렀다 · 불러 · 부르")은 한 묶음 — 길이를 잴 때 활용형이 많은 글이 길게 잡히지 않게
-  const groups = [...new Set(raw)].map(w => [...stemSet('', [w])]);
+  const groups = [...new Set(raw)].map(w => stemForms(w));   // 읽기만 한다 (적어 둔 꼴을 그대로 나눠 쓴다)
   for (const c of conceptTags(words)) { words.add(c); groups.push([c]); }   // 개념 묶음 ("싸웠다 ↔ 다투었다") — 낱말 축에만
   // (길이를 재는 묶음에는 넣지 않는다 — 넣으면 이름씨가 많은 글일수록 길게 잡혀 점수가 깎인다) 붙여 쓴 말과 띄어 쓴 말을 잇는다 ("생일선물" ↔ "생일 선물") — 이웃한 두 이름씨를 붙인 꼴과, 네 글자 넘는 한 낱말을 같은 조각으로
   const hangul = /^[가-힣]+$/, plain = (w: string) => hangul.test(w) && !koCommon(w) && !LEX_FUNC_LOW.has(w);
@@ -169,6 +179,27 @@ export const lexTermWeight = (t: string) => (t.startsWith('~j:') ? 0.5 : t.start
 /** 회상의 배경으로 세는 대화 한 줄 (최신부터, 막간 뺌) — obj 는 캐시 열쇠, raw 는 원문, text 는 보이는 이야기 */
 export interface BgLine { obj: object; raw: string; text: () => string }
 
+/** 기억 하나의 낱말 조각 (글이 그대로면 적어 둔 것) */
+function memDoc(mem: Mem, m: MemItem): LexDoc & { text: string } {
+  const text = memIndexText(mem, m); let d = lexDocCache.get(m.id);
+  if (!d || d.text !== text) {
+    d = { text, ...lexPieces(text) };
+    // 길이는 요약 · 인물 · 꼬리표로만 잰다 — 단서를 많이 단 기억이 글자 그대로 맞은 낱말에서 손해 보지 않게
+    if ((m.hints || []).length || (m.cues || []).length || m.quote) d.groups = lexPieces(`${m.summary} ${(m.entities || []).join(' ')} ${(m.tags || []).join(' ')}`).groups;
+    lexDocCache.set(m.id, d);
+  }
+  return d as LexDoc & { text: string };
+}
+/** 대화 원문 한 줄의 낱말 조각 (원문이 그대로면 적어 둔 것) */
+function lineDoc(c: BgLine): LexDoc & { empty?: boolean } {
+  let d = lexMesCache.get(c.obj);
+  if (!d || d.src !== c.raw) { const text = c.text(); d = { src: c.raw, empty: !text.trim(), ...lexPieces(text) }; lexMesCache.set(c.obj, d); }
+  return d;
+}
+/** 드림랜드: 한가할 때 미리 — 회상이 처음 돌 때 기억 · 대화 원문 수천 줄을 한꺼번에 푸느라 첫 보내기가 멈추던 것. 회상이 직접 풀 때와 같은 것을 같은 자리에 적어 둔다 */
+export const warmLexDoc = (mem: Mem, m: MemItem) => { memDoc(mem, m); };
+export const warmLexLine = (c: BgLine) => !lineDoc(c).empty;
+export { LEX_BACKGROUND };
 /** 서고 기억 + 대화 원문(최신 300개)으로 센 낱말 · 조각의 드문 정도. total: 대화 메시지 수 (다시 셀지 가늠한다) */
 export function lexStats(mem: Mem, active: MemItem[], bg: BgLine[], total: number): LexStats {
   // 회상 단서 · 채팅 말 단서 · 인용 · 꼬리표 · 턴 장소가 바뀌어도 다시 센다
@@ -181,23 +212,13 @@ export function lexStats(mem: Mem, active: MemItem[], bg: BgLine[], total: numbe
     for (const t of d.tris) triDf.set(t, (triDf.get(t) || 0) + 1);
   };
   const alive = new Set<string>();
-  for (const m of active) {
-    const text = memIndexText(mem, m); let d = lexDocCache.get(m.id);
-    if (!d || d.text !== text) {
-      d = { text, ...lexPieces(text) };
-      // 길이는 요약 · 인물 · 꼬리표로만 잰다 — 단서를 많이 단 기억이 글자 그대로 맞은 낱말에서 손해 보지 않게
-      if ((m.hints || []).length || (m.cues || []).length || m.quote) d.groups = lexPieces(`${m.summary} ${(m.entities || []).join(' ')} ${(m.tags || []).join(' ')}`).groups;
-      lexDocCache.set(m.id, d);
-    }
-    alive.add(m.id); docs.set(m.id, d); count(d);
-  }
+  for (const m of active) { const d = memDoc(mem, m); alive.add(m.id); docs.set(m.id, d); count(d); }
   if (lexDocCache.size > alive.size * 2 + 200) for (const id of lexDocCache.keys()) if (!alive.has(id)) lexDocCache.delete(id);
   let n0 = 0;
   for (const c of bg) {
     if (n0 >= LEX_BACKGROUND) break;
     if (!c.raw) continue;
-    let d = lexMesCache.get(c.obj);
-    if (!d || d.src !== c.raw) { const text = c.text(); d = { src: c.raw, empty: !text.trim(), ...lexPieces(text) }; lexMesCache.set(c.obj, d); }
+    const d = lineDoc(c);
     if (d.empty) continue;
     count(d); n0++;
   }
@@ -399,7 +420,7 @@ export function japaneseChat(mem: Mem | null | undefined, texts: string[]): bool
 /** 이 채팅의 번체 맞추기 판정을 적용한다. 꼴이 바뀌면 낱말 · 벡터 캐시를 비운다 (모델 호출 없음). 반환: 서고에 적힌 판정이 바뀌었는가 (부른 쪽이 저장한다) */
 export function syncSimpMode(mem: Mem, texts: string[]): boolean {
   const ja = japaneseChat(mem, texts);
-  if (setSimpMode(!ja)) { clearWordCaches(); lexDocCache.clear(); hintFormsCache.clear(); lexMesCache = new WeakMap(); lexCache.delete(mem); }
+  if (setSimpMode(!ja)) { clearWordCaches(); lexDocCache.clear(); hintFormsCache.clear(); formsMemo.clear(); lexMesCache = new WeakMap(); lexCache.delete(mem); }
   if ((mem.simpMode === 'ja') === ja) return false;
   if (ja) mem.simpMode = 'ja'; else delete mem.simpMode;
   lexCache.delete(mem);

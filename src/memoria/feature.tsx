@@ -20,6 +20,8 @@ import * as memMod from '../lib/memory';
 import * as core from '../lib/core';
 import { onFrame } from '../lib/frame';
 import { ensureCss } from '../lib/cssv';
+import { LEX_BACKGROUND, syncSimpMode, warmLexDoc, warmLexLine } from './engine/lexicon';
+import { vecOf, visibleProse } from './engine/base';
 
 const OWNER = 'memoria';
 
@@ -151,6 +153,40 @@ function warmAddress(chat?: ChatM | null, wait = 1500) {
       } while (d && !d.didTimeout && d.timeRemaining() > 6);
       later(step);
     } catch (e) { console.warn('[장기기억] 부르는 말 미리 읽기', e); }
+  };
+  setTimeout(() => later(step), wait);
+}
+
+/**
+ * 회상 준비 — 서고가 큰 대화에서 새로 켠 뒤 첫 요청이 늦게 떠나던 것: 회상이 처음 돌 때 기억 수천 개와 최근 대화 300줄의 낱말 조각 · 내장 문장 벡터를
+ * 한꺼번에 풀었다 (기억 2천 개면 휴대폰에서 몇 초). 쉬는 틈에 기억 하나 · 메시지 하나씩 미리 풀어 둔다 — 회상이 직접 풀 때와 같은 것을 같은 자리에
+ * 적어 둘 뿐이라 결과는 같다. 이미 풀어 둔 것은 건너뛴다. 장기기억이 꺼져 있거나 답변을 받는 중이면 쉬었다가 다음 기회(답변을 받은 뒤 · 기록한 뒤)에 잇는다
+ */
+function* recallWarmJobs(mem: Mem, msgs: Msg[]): Generator<void> {
+  const M = Memory, bg: { obj: object; raw: string; text: () => string }[] = [];
+  for (let i = msgs.length - 1; i >= 0 && bg.length < 400; i--) {   // 회상(recallEx)이 배경으로 읽는 줄과 같게
+    const m = msgs[i]; if (!m || m.role === 'system' || M.isSideMessage(m)) continue;
+    const raw = core.msgText(m); bg.push({ obj: m, raw, text: () => visibleProse(raw) });
+  }
+  syncSimpMode(mem, bg.filter(x => x.raw).slice(0, 12).map(x => x.text()));   // 번체 맞추기 꼴이 정해진 뒤에 푼다 (꼴이 바뀌면 적어 둔 것이 비워진다)
+  yield;
+  for (const m of mem.memories.slice()) { if (m.disabled) continue; warmLexDoc(mem, m); vecOf(m); yield; }
+  let n = 0;
+  for (const c of bg) { if (n >= LEX_BACKGROUND) break; if (!c.raw) continue; if (warmLexLine(c)) n++; yield; }
+}
+let recallJob = 0;
+function warmRecall(chat?: ChatM | null, wait = 1200) {
+  const job = ++recallJob, M = Memory; if (!chat || !M.cfg().enabled) return;
+  const later = (fn: (d?: IdleDeadline) => void) => { if (typeof window.requestIdleCallback === 'function') window.requestIdleCallback(fn, { timeout: 2000 }); else setTimeout(fn, 120); };
+  let it: Iterator<void> | null = null;
+  const step = (d?: IdleDeadline) => {
+    try {
+      const now = cur(); if (job !== recallJob || !M.cfg().enabled || !isCur(chat) || now.busy) return;
+      if (!it) { const mem = M.get(chat.id); if (!mem?.memories.length || !now.msgs.length) return; it = recallWarmJobs(mem, now.msgs); }
+      const t0 = performance.now();
+      do { if (it.next().done) return; } while (d && !d.didTimeout ? d.timeRemaining() > 4 : performance.now() - t0 < 6);
+      later(step);
+    } catch (e) { console.warn('[장기기억] 회상 미리 풀기', e); }
   };
   setTimeout(() => later(step), wait);
 }
@@ -304,14 +340,14 @@ export function setupMemoria() {
       if (!cfg.auto && !side && (cfg.supervisor || cfg.autoHide || cfg.embed?.mode === 'api')) { const prep = t('memoria.feat.ev.preparing'); setActivity(prep); try { await M.post(chat, msgs); } finally { if (activityText() === prep) setActivity(''); } }
     } catch (e) { console.warn('[장기기억]', e); M.logActivity?.('error', t('memoria.engine.log.eventError', { why: (e as Error)?.message || e })); }
   });
-  on('message:received', (a?: { chat?: ChatM }) => warmAddress(a?.chat, 800));   // 새 답변의 부르는 말도 다음 요청 전에 읽어 둔다
+  on('message:received', (a?: { chat?: ChatM }) => { warmAddress(a?.chat, 800); warmRecall(a?.chat, 1500); });   // 새 답변의 부르는 말도 다음 요청 전에 읽어 둔다
   on('memory:msgs', (chat?: ChatM) => { if (isCur(chat)) chatApi.redraw(); });
   on('memory:hidden-first', (d?: { chat: ChatM; n: number }) => { if (d && isCur(d.chat)) toast(t('memoria.feat.hiddenFirst', { n: d.n })); });
   on('memory:unhid', (d?: { chat: ChatM; n: number }) => { if (d && isCur(d.chat)) toast(t('memoria.feat.unhid', { n: d.n })); });
   on('memory:check', () => queueDecorate());   // 엔진이 점검 결과를 메시지에 붙였을 때
   // 뒤에서 도는 기억 작업(기록 · 검사 · 채점 · 수정)을 머리 · 패널의 「상태:」 줄에 띄운다
   let jobText = ''; on('memory:job', (j?: { text?: string } | null) => { const text = j?.text || ''; if (text || activityText() === jobText) setActivity(text); jobText = text; });
-  on('chat:open', (chat?: ChatM | null) => { setFocus(chat?.id); ensureCfg(); setTimeout(queueDecorate, 600); warmAddress(chat); });
+  on('chat:open', (chat?: ChatM | null) => { setFocus(chat?.id); ensureCfg(); setTimeout(queueDecorate, 600); warmAddress(chat); warmRecall(chat); });
   installConfigEvents();   // 대화를 열면 그 대화의 설정 세트로 갈아 끼운다 (옛 memoria-settings.js 의 chat:open)
 }
 
@@ -319,6 +355,6 @@ export function setupMemoria() {
 export function openNow(chat: ChatM) {
   void (async () => {
     try { ensureCfg(); await (Memory as unknown as { applyBundleForChat?(c: ChatM): unknown }).applyBundleForChat?.(chat); } catch (e) { console.warn('[장기기억]', e); }
-    memMod.catchUpOpen(chat); memMod.catchUpOwed(); setFocus(chat.id); setTimeout(queueDecorate, 300); warmAddress(chat);
+    memMod.catchUpOpen(chat); memMod.catchUpOwed(); setFocus(chat.id); setTimeout(queueDecorate, 300); warmAddress(chat); warmRecall(chat);
   })();
 }
