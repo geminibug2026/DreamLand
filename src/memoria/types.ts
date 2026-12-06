@@ -106,7 +106,7 @@ export interface TieWas { types?: TieTypeRow[]; word?: string; turn?: number; ms
 export interface Pivot { id: string; way: string; who: string; with?: string; was?: string; now: string; why?: string; turn: number; msgId?: string; span?: [number, number]; scan?: boolean; manual?: boolean; [k: string]: unknown }
 /** 캐논 · 상태 줄이 함께 갖는 이력 칸 (upsertRow) */
 export interface RowHistory { id: string; turn: number; createdTurn?: number; /** 지금 값이 처음 적힌 턴 (다시 확인만 한 턴은 turn 에) */ vt?: number; prev?: string | null; prevTurn?: number | null; prevMsgId?: string; msgId?: string; reMsgId?: string; manual?: boolean }
-export interface CanonRow extends RowHistory { key: string; value: string; scope: string; scopeName?: string; /** 요약 때 "뒤집혔다 · 끝났다"고 본 턴 (다시 적히면 지워진다) */ expired?: number | null; /** 낡은 기록 점검에 마지막으로 올린 턴 */ checkedTurn?: number; [k: string]: unknown }
+export interface CanonRow extends RowHistory { key: string; value: string; scope: string; scopeName?: string; /** 요약 때 "뒤집혔다 · 끝났다"고 본 턴 (다시 적히면 지워진다) */ expired?: number | null; /** 낡은 기록 점검에 마지막으로 올린 턴 */ checkedTurn?: number; /** 「묵은 기록」에서 세계관이 아니라고 내린 줄 — 같은 값이 또 적혀도 되살리지 않는다 */ offCanon?: boolean; [k: string]: unknown }
 export interface StatusRow extends RowHistory { /** 낡은 기록 점검에 마지막으로 올린 턴 */ checkedTurn?: number; entity: string; slot: string; value: string; claim?: string; owner?: string; /** 요약 때 "더는 맞지 않는다"고 본 턴 (다시 적히면 지워진다) */ expired?: number | null; [k: string]: unknown }
 export interface Pledge { id: string; kind: string; summary: string; status: string; turn?: number; msgId?: string; manual?: boolean; resolvedTurn?: number | null; resolution?: string | null; priority?: number; owner?: string; createdTurn?: number; created?: number; suggestResolved?: boolean; suggestTurn?: number | null; suggestBy?: string; resolvedBy?: string; updMsgId?: string; reMsgId?: string; prev?: { summary: string; status: string; priority?: number; owner?: string } | null; prevTurn?: number | null; /** prev 문구를 적은 답변 (처음 문구면 빈칸) · 그보다 앞선 문구들 (분기 · 되감기 때 그 시점으로) */ prevBy?: string; hist?: { summary: string; status: string; priority?: number; owner?: string; turn: number | null; by?: string }[]; sleptTurn?: number | null;
   /** 사서가 "풀린 듯"이라며 적은 경위 (근거가 모자라 닫지 않았을 때 — ✔로 확정하면 해소 경위가 된다) */
@@ -136,7 +136,7 @@ export interface PledgeDue { turn: number; in: number; msgId?: string; was?: Ple
 export interface SummarySrc { from: number; to: number; text: string }
 export interface Summary { id: string; from: number; to: number; text: string; carried?: boolean; carriedFrom?: string; saga?: boolean; src?: SummarySrc[]; av?: unknown; avm?: string; /** 검수에서 걸린 곳 — 원문에서 찾지 못한 숫자, 빠진 전환점(★tN) */ unverified?: string[]; [k: string]: unknown }
 export interface Item { /** 낡은 기록 점검에 마지막으로 올린 턴 */ checkedTurn?: number; id: string; name: string; holder?: string; meaning?: string; status?: string; disabled?: boolean; turn?: number; first?: number; updated?: number; msgId?: string; manual?: boolean; /** 요약 때 "더는 의미 없다"고 본 턴 (본문에 다시 나오면 지워진다) */ dormant?: number | null; [k: string]: unknown }
-export interface Milestone { id: string; title: string; summary?: string; participants?: string[]; turn?: number | null; msgId?: string; grade?: string; /** 직접 고정 — 오래돼도 장부에 늘 싣는다 */ pinned?: boolean; [k: string]: unknown }
+export interface Milestone { id: string; title: string; summary?: string; participants?: string[]; turn?: number | null; msgId?: string; grade?: string; /** 직접 고정 — 오래돼도 장부에 늘 싣는다 */ pinned?: boolean; /** 장부에 실을 때만: 가려 둔 일을 적은 전환점이면 그 일을 아는 사람 (저장하지 않는다) */ veil?: string[]; [k: string]: unknown }
 export interface DossierDoc { id: string; name?: string; title?: string; chunks: string[]; disabled?: boolean; [k: string]: unknown }
 export interface Plan { remember?: unknown[]; scene_goal?: unknown; ideas?: unknown[]; avoid?: unknown[]; tension?: unknown; /** 옛 이름 */ scene_mandate?: unknown; forbidden_moves?: unknown; next_beats?: unknown; pressure?: unknown }
 
@@ -147,6 +147,10 @@ export interface Mem {
   chunked: number; consolidatedAt: number; arcAt: number; clockDays: number; bondRev: number; arcCursor?: number;
   /** 대화마다 한 번 하는 손질을 했는지 — 소설 모드의 "누가 한 말" 다시 가리기 · 인물 카드의 밀린 칸 걷기 */
   speakerRev?: number; castRev?: number; statusRev?: number;
+  /** 요약 칸 · 이름 칸을 한 번 손질했는지 (서고 v2.31.53 · v2.31.56) */
+  sumRev?: number;
+  /** 지난 장면의 상태를 마지막으로 저절로 걷은 때 (그때까지 기록된 턴 수) */
+  lastStateTidy?: number;
   /** 되풀이된다고 이미 알린 표현 (다시 알리지 않는다) */
   echoSeen?: string[];
   packetPin?: { text: string; turn?: number; at?: number } | null;

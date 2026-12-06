@@ -8,7 +8,7 @@ import type { PrepResult } from './part3';
 import type { Freeze, PacketResult, StableOpts } from './part4';
 import type { findStatusBars } from '../scene';
 import * as MP from '../prompts';
-import { createActivityLog, wordsOf, jaStems, enStems, looseStem, verbStems, wordStem, toSimp } from '../craft';
+import { createActivityLog, wordsOf, jaStems, enStems, enStop, looseStem, verbStems, wordStem, toSimp, turnedSense } from '../craft';
 import type { RecallRun } from '../craft';
 
 /** 옛 모듈의 let 변수들 (다른 파일에서 바꿀 수 있게 한 객체에 모았다) */
@@ -133,10 +133,15 @@ export const SLOT_ALIASES: Record<string, string> = {
   outfit_state: 'outfit', clothing: 'outfit', clothes: 'outfit', attire: 'outfit', clothing_state: 'outfit', dress: 'outfit',
   emotion: 'mood', emotions: 'mood', feeling: 'mood', feelings: 'mood', emotional_state: 'mood', mood_state: 'mood', mental_state: 'mood',
   posture: 'activity', position: 'activity', pose: 'activity', stance: 'activity', body_position: 'activity',
-  held_items: 'holding', held_item: 'holding', carrying: 'holding', in_hand: 'holding',
+  held_items: 'holding', held_item: 'holding', carrying: 'holding', in_hand: 'holding', has_item: 'holding', possession: 'holding', possessions: 'holding', items_held: 'holding',
   place: 'location', current_location: 'location', whereabouts_now: 'location',
-  action: 'activity', current_action: 'activity', ongoing_action: 'activity', doing: 'activity',
+  action: 'activity', current_action: 'activity', ongoing_action: 'activity', doing: 'activity', task: 'activity',
 };
+/** 기록에 이만큼 안 나온 것은 한참 전 일로 본다 · 지어낸 칸은 사람마다 이만큼만 살려 둔다 */
+export const AWAY_TURNS = 40, LOOSE_SLOT_KEEP = 8;
+/** 사서에게 쓰라고 일러 둔 칸 (과 장면 칸). 이 밖의 이름은 사서가 그때그때 지어낸 칸이다 */
+export const STANDARD_SLOTS = new Set(['location', 'whereabouts', 'outfit', 'condition', 'injury', 'mood', 'holding', 'activity', 'goal', 'expression',
+  'present', 'date', 'time', 'time_of_day', 'weather', 'relationship', 'appearance']);
 export const VOLATILE = new Set(['mood', 'outfit', 'holding', 'activity', 'expression', 'condition']);
 export const PAST_QUERY_RE = /(처음|예전|옛날|그때|그 때|지난번|언제였|언제 였|기억나|기억 나|기억해|기억하|첫날|첫 만남|만났을 때|했었|였었|하던 때|remember when|back then|first met|first time|used to|at first|way back|as a child|昔|最初|あの時|あのとき|あの頃|あのころ|あの日|前回|幼い頃|小さい頃|覚えて|曾经|当年|当初|那时|那时候|那次|那天|上次|第一次|还记得|记得吗|小时候|从小)/i;
 /** 지금 형편을 묻는 말 — 최근 기억에 조금 더 무게를 둔다 (지난 일을 묻는 말이 먼저다) */
@@ -154,7 +159,7 @@ export const BREATHY_LINE_RX = /[아으흐하응]{1,3}[앗읏흣윽응][!….~�
 export const CHARACTER_LINES_MAX = 6, CHARACTER_GROWTH_MAX = 5, BOND_LOG_MAX = 8, BOND_SETTLE_TURNS = 4;
 export const PROMPT_KEYS: string[] = ['archivist', 'supervisor', 'chunk', 'arc'];
 
-export const empty: (id: string) => Mem = id => ({ id, turns: [], memories: [], canon: [], status: [], pledges: [], cast: [], chunks: [], arcs: [], items: [], milestones: [], dossier: [], bonds: [], chunked: 0, consolidatedAt: 0, arcAt: 0, clockDays: 0, bondRev: 1 });
+export const empty: (id: string) => Mem = id => ({ id, turns: [], memories: [], canon: [], status: [], pledges: [], cast: [], chunks: [], arcs: [], items: [], milestones: [], dossier: [], bonds: [], chunked: 0, consolidatedAt: 0, arcAt: 0, clockDays: 0, bondRev: 3 });
 export const cache = new Map<string, Mem>();
 /*
  * 지금 기다리는 사서 호출. 느린 모델은 정상으로도 몇 분 걸리므로 시간이 지났다고 끊지 않는다 —
@@ -203,7 +208,7 @@ export const low: (s: unknown) => string = s => String(s ?? '').toLowerCase();
  */
 export const roomFor = (t: string, max: number) => {
   if (!(max >= 100) || max === Infinity) return max;
-  const head = t.slice(0, 400), wide = (head.match(/[\u3040-\u30FF\u3400-\u9FFF\uAC00-\uD7AF]/g) || []).length, thin = (head.match(/[A-Za-z\u00C0-\u024F\u0400-\u04FF]/g) || []).length;
+  const head = t.slice(0, 1200), wide = (head.match(/[\u3040-\u30FF\u3400-\u9FFF\uAC00-\uD7AF]/g) || []).length, thin = (head.match(/[A-Za-z\u00C0-\u024F\u0400-\u04FF]/g) || []).length;
   return thin > wide * 2 && thin > head.length * 0.4 ? Math.round(max * 1.8) : max;
 };
 /** 상한에서 자르되 낱말 한가운데는 가르지 않는다 (띄어 쓰는 글에서만 · 버리는 양이 3할을 넘으면 그냥 자른다) */
@@ -242,7 +247,12 @@ export const untouchedPrompt = (key: string, text: unknown): boolean => {
   const k = key + '\u0001' + cur; if (!pastCache.has(k)) { if (pastCache.size > 40) pastCache.clear(); pastCache.set(k, (MP.PAST_DEFAULT_PROMPT_HASHES[key as keyof typeof MP.PAST_DEFAULT_PROMPT_HASHES] || []).includes(getStringHash(cur))); }
   return pastCache.get(k)!;
 };
-export const canonSlot: (s: unknown) => string = s => SLOT_ALIASES[snake(s)] || snake(s);
+export const canonSlot: (s: unknown) => string = s => {
+  const k = snake(s); if (SLOT_ALIASES[k]) return SLOT_ALIASES[k];
+  // "current_outfit" · "present_mood" — 앞에 붙인 "지금"을 떼면 정해 둔 칸 이름이다
+  const bare = k.replace(/^(?:current|present|now)_/, '');
+  return SLOT_ALIASES[bare] || (STANDARD_SLOTS.has(bare) ? bare : k);
+};
 export const na: (v: unknown) => string = v => { const t = str(v); return !t || /^(n\/?a|null|unknown|불명|없음|-)$/i.test(t) ? '' : t; };
 export const copy: <T>(o: T) => T = o => JSON.parse(JSON.stringify(o, (k, v) => k === 'av' || k === 'acv' ? undefined : v));   // 임베딩 벡터는 본문에서 다시 계산할 수 있으므로 복사·백업에서 뺀다
 export const cleanRecord: (t: unknown) => string = t => String(t || '').replace(/<(think|thinking|thought|reasoning|reflection)>[\s\S]*?<\/\1>/gi, '').replace(/^```[a-z]*\s*/i, '').replace(/\s*```\s*$/, '').trim();
@@ -411,6 +421,52 @@ export function placeLookFor(mem: Pick<Mem, 'turns'>, where: unknown): { name: s
   return { name: best.name, look: best.look.slice(-6) };
 }
 export const cleanMultiline = (s: unknown, max = 2000) => { const t = String(s ?? '').replace(/\r/g, '').replace(/[ \t]+/g, ' ').replace(/\n{3,}/g, '\n\n').trim(); return cutWhole(t, roomFor(t, max)); };
+/**
+ * 요약 글을 상한에 맞춘다 — 넘치면 꼬리부터 자르지 않고 PLOT 줄을 덜어 낸다.
+ * 꼬리의 SHIFTS(지금도 이어지는 변화) · OPEN(안 풀린 일)이 다음 요약과 장부가 기대는 줄이라, 통째로 잘려 나가면 그 구간의 결과가 사라진다.
+ * 구조 줄이 없는 글(옛 글 · 자유 글)은 전처럼 앞부분을 남긴다
+ */
+export function fitSummary(s: unknown, max = 2000): string {
+  const t = String(s ?? '').replace(/\r/g, '').replace(/[ \t]+/g, ' ').replace(/\n{3,}/g, '\n\n').trim();
+  const cap = roomFor(t, max);
+  if (t.length <= cap) return t;
+  type Block = { label: string; lines: string[] };
+  const blocks: Block[] = [];
+  for (const line of t.split('\n')) {
+    const m = line.match(/^\s*(WHEN|PLOT|SHIFTS|OPEN)\s*[:：]/i);
+    if (m) blocks.push({ label: m[1].toUpperCase(), lines: [line] });
+    else if (blocks.length) blocks[blocks.length - 1].lines.push(line);
+    else blocks.push({ label: '', lines: [line] });
+  }
+  const tails = blocks.filter(b => b.label === 'SHIFTS' || b.label === 'OPEN');
+  if (!tails.length || !blocks.some(b => b.label === 'PLOT' || b.label === '')) return cutWhole(t, cap);
+  const body = (b: Block) => b.lines.join('\n').trim();
+  // 꼬리 줄은 상한의 4할까지 — 넘치면 항목( · ) 경계에서 줄인다
+  const tailRoom = Math.floor(cap * 0.4 / tails.length);
+  const itemCut = (text: string, room: number) => {
+    if (text.length <= room) return text;
+    const head = text.slice(0, room);
+    const at = Math.max(head.lastIndexOf(' · '), head.lastIndexOf('\n'));
+    return at > room * 0.5 ? head.slice(0, at).trimEnd() : cutWhole(text, room);
+  };
+  const kept = new Map<Block, string>();
+  for (const b of tails) kept.set(b, itemCut(body(b), tailRoom));
+  for (const b of blocks) if (b.label === 'WHEN') kept.set(b, cutWhole(body(b), Math.floor(cap * 0.15)));
+  let room = cap - [...kept.values()].reduce((n, x) => n + x.length + 1, 0);
+  // 나머지 자리는 줄거리 — 줄 단위로 앞에서부터 채운다
+  for (const b of blocks) {
+    if (kept.has(b)) continue;
+    const lines: string[] = [];
+    for (const line of b.lines) {
+      if (line.length + 1 <= room) { lines.push(line); room -= line.length + 1; continue; }
+      if (room > 200 && lines.filter(l => l.trim()).length <= 1) { const part = cutWhole(line, room - 1); lines.push(part); room -= part.length + 1; }
+      room = 0;
+      break;
+    }
+    kept.set(b, lines.join('\n').trim());
+  }
+  return blocks.map(b => kept.get(b)).filter(Boolean).join('\n');
+}
 /** 같은 등급 · 같은 소유자의 기억인가 — 서고 정리와 연상 회상은 이 경계를 넘지 않는다 */
 export const normScope: (v: unknown) => string = v => String(v ?? '').normalize('NFKC').trim().toLowerCase();
 export const sameKnowledgeScope = (a: Pick<MemItem, 'visibility' | 'owner'>, b: Pick<MemItem, 'visibility' | 'owner'>) => (a.visibility || 'public') === (b.visibility || 'public') && normScope(a.owner) === normScope(b.owner);
@@ -432,9 +488,31 @@ export const gramOverlap = (q: Set<string>, text: unknown) => { if (q.size < 6) 
 export function overlap(a: unknown, b: unknown): number {
   const min = (sa: Set<string>, sb: Set<string>) => { if (!sa.size || !sb.size) return 0; let hit = 0; for (const w of sa) if (sb.has(w)) hit++; return hit / Math.min(sa.size, sb.size); };
   const w: (t: unknown) => Set<string> = t => new Set(toSimp(low(t)).match(/[\p{L}\p{N}]{2,}/gu) || []);   // 번체 · 간체를 같은 글로
+  // 로마자로 적힌 글(영어 기록)은 두 글자 조각으로 견주지 않는다 — 글자가 스물여섯뿐이라 상관없는 두 문장도 조각의 4할이 겹친다 (nd · ed · er …).
+  // 뜻 없는 낱말(and · the · of)을 빼고 낱말의 줄기로 견준다. 한글 · 가나 · 한자 글은 그대로다
+  const lat = (t: unknown): { on: false } | { on: true; bag: Set<string> } => {
+    const k = String(t || ''), letters = k.match(/\p{L}/gu) || [], roman = k.match(/[a-z]/gi) || [];
+    if (letters.length < 8 || roman.length / letters.length < 0.5) return { on: false };
+    const bag = new Set<string>();
+    for (const x of w(k)) { if (/^[a-z]+$/.test(x)) { if (!enStop(x)) bag.add(enStems(x)[0] || x); } else bag.add(x); }
+    return { on: true, bag };
+  };
+  const la = lat(a), lb = lat(b);
+  if (la.on && lb.on) return la.bag.size >= 2 && lb.bag.size >= 2 ? min(la.bag, lb.bag) : min(w(a), w(b));
   const ga = grams(a), gb = grams(b);
   return Math.max(min(w(a), w(b)), ga.size >= 8 && gb.size >= 8 ? min(ga, gb) : 0);
 }
+/** 낱말 줄기로 견준 겹침 — 조사 · 어미만 다른 같은 말("잡고 · 잡은", "도겸이 · 도겸은")을 같은 말로 센다 (짧은 쪽 기준) */
+export function stemOverlap(a: unknown, b: unknown): number {
+  const bag = (t: unknown) => new Set(wordsOf(t).map(x => verbStems(x)[0] || enStems(x)[0] || looseStem(x)).filter(x => [...x].length >= 2 || /\p{Script=Han}/u.test(x)));
+  const A = bag(a), B = bag(b);
+  if (A.size < 3 || B.size < 3) return 0;
+  let hit = 0;
+  for (const x of A) if (B.has(x)) hit++;
+  return hit / Math.min(A.size, B.size);
+}
+/** 글 겹침 · 줄기 겹침 중 높은 쪽 */
+export const nearText = (a: unknown, b: unknown) => Math.max(overlap(a || '', b || ''), stemOverlap(a || '', b || ''));
 export const calibrate = (c: number, floor: number) => c <= floor ? 0 : (c - floor) * (0.55 / (1 - floor));
 
 export { parseLoose, parseLooseEx, repairTruncatedJson } from '../loose';   // 가벼운 곳(삽화 · 사진 · 일기)에서도 엔진 없이 쓰게 따로 뺐다
@@ -526,7 +604,85 @@ export const recallRuns = new Map<string, RecallRun[]>();
 /** chatId → 다시 기록할 답변 id (기록에 든 내 말 · 묶음 속 답장이 고쳐지거나 지워져 걷어낸 턴 — 다음 기록 때 새 내용으로 다시 적는다) */
 export const redoTurns = new Map<string, Set<string>>();
 /** 이야기가 흘러가면 더는 맞지 않게 될 수 있는 종류 — 일어난 일(event) · 속마음(impression)은 지나가도 사실이다 */
+/**
+ * 사서가 쓴 "지금이 언제" 한 줄 속 날짜를 서고가 센 날짜에 맞춘다 ("late night of day 1" → "late night of day 8").
+ * 사서가 날을 잘못 세거나, 빠진 앞 턴을 나중에 기록해 날이 밀리면 장부에 두 날짜가 함께 실린다. 날짜 말이 없으면 그대로 둔다
+ */
+export function alignNowDay(note: string | null | undefined, day: number): string {
+  if (!note || !(day >= 1)) return note || '';
+  return String(note)
+    .replace(/\b(day\s*)(\d{1,5})\b/gi, (m, w, n) => (Number(n) === day ? m : `${w}${day}`))
+    .replace(/(\d{1,5})(\s*(?:일째|일차|日目))/g, (m, n, w) => (Number(n) === day ? m : `${day}${w}`))
+    .replace(/(第)(\d{1,5})(\s*[天日])/g, (m, a, n, w) => (Number(n) === day ? m : `${a}${day}${w}`));
+}
 export const STANDING_KINDS = new Set(['fact', 'preference', 'promise', 'goal', 'item', 'place', 'relationship']);
+/** 합쳐져 사라진 기억을 가리키던 고리를 남은 기억으로 옮긴다. gone: 사라진 id → 남은 id */
+export function relinkMemories(mem: Pick<Mem, 'memories'>, gone: Map<string, string>): void {
+  if (!gone.size) return;
+  for (const m of mem.memories) {
+    if (!m.links?.length || !m.links.some(id => gone.has(id))) continue;
+    m.links = [...new Set(m.links.map(id => gone.get(id) || id))].filter(id => id !== m.id);
+    if (!m.links.length) delete m.links;
+  }
+}
+/** 한 기억(a)이 들고 있던 것을 남는 기억(keep)에 잇는다 — 낱말 · 고리 · 아는 사람 · 인용 (출처는 답변 id 하나라 잇지 않는다) */
+export function absorbMemory(keep: MemItem, a: MemItem): void {
+  keep.entities = [...new Set([...(keep.entities || []), ...(a.entities || [])])].slice(0, 8);
+  keep.tags = [...new Set([...(keep.tags || []), ...(a.tags || [])])].slice(0, 8);
+  keep.hints = [...new Set([...(keep.hints || []), ...(a.hints || [])])].slice(0, 12);
+  keep.importance = Math.max(keep.importance ?? 0, a.importance ?? 0);
+  const uni = (x: string[] | undefined, y: string[] | undefined, n: number) => { const v = [...new Set([...(x || []), ...(y || [])])].slice(0, n); return v.length ? v : undefined; };
+  for (const [k, n] of [['cues', 12], ['links', 8], ['knowers', 6], ['unaware', 6], ['keepFrom', 6], ['guessers', 4]] as const) { const v = uni(keep[k], a[k], n); if (v) keep[k] = v; }
+  if (keep.links) keep.links = keep.links.filter(id => id !== keep.id && id !== a.id);
+  if (a.lasting) keep.lasting = true;
+  if (a.star) keep.star = true;
+  if (!keep.aspect && a.aspect) keep.aspect = a.aspect;
+  if (!keep.quote && a.quote) keep.quote = a.quote;
+}
+/**
+ * 연대기보다 앞 구간에 묶음 요약으로 남은 것을 연대기 칸으로 옮긴다 (모델을 부르지 않는다 · 글은 그대로).
+ * 뒤 구간이 먼저 연대기가 되면 그 앞의 묶음은 묶음 칸에 눌러앉아 개수 상한만 채우고, 정리 때마다 다시 물어보게 된다.
+ * 옮긴 것끼리 같은 사건이면 연대기 정리 · 옛 이야기 접기가 나중에 합친다. 반환: 옮긴 개수
+ */
+export function settleStrandedChunks(mem: Pick<Mem, 'chunks' | 'arcs'>): number {
+  const chunks = mem.chunks || [], local = (mem.arcs || []).filter(a => !a.carried);
+  if (!chunks.length || !local.length) return 0;
+  const arcEnd = local.reduce((mx, a) => Math.max(mx, a.to ?? 0), 0);
+  const moving = chunks.filter(c => (c.to ?? 0) < arcEnd && String(c.text || '').trim());
+  if (!moving.length) return 0;
+  for (const c of moving) mem.arcs.push({ id: c.id || 'a' + uid(), from: c.from, to: c.to, text: c.text, ...(c.av ? { av: c.av, ...(c.avm ? { avm: c.avm } : {}) } : {}), src: [{ from: c.from, to: c.to, text: c.text }] });
+  mem.chunks = chunks.filter(c => !moving.includes(c));
+  // 이어받은 이야기는 맨 앞 그대로, 나머지는 턴 차례로
+  mem.arcs.sort((a, b) => (b.carried ? 1 : 0) - (a.carried ? 1 : 0) || (a.carried ? 0 : (a.from || 0) - (b.from || 0)));
+  return moving.length;
+}
+/** 인물 카드에 그 이름(또는 별칭)이 있는가 */
+export function knownName(mem: Pick<Mem, 'cast'> | null | undefined, name: unknown): boolean {
+  const k = ekey(name);
+  return !!k && (mem?.cast || []).some(c => ekey(c.name) === k || (c.aka || []).some(a => ekey(a) === k));
+}
+/**
+ * 이름 칸 끝에 딸려 온 괄호 설명을 뗀다 — "Suiren (unconscious)" → "Suiren".
+ * 그 표기 그대로 카드에 있으면 두고, 괄호 앞이 아는 이름이거나 괄호 안이 풀어 쓴 말(띄어쓰기)일 때만 뗀다 ("X (clone)" 같은 딴 개체는 그대로)
+ */
+export function withoutNote(mem: Pick<Mem, 'cast'> | null | undefined, name: string): string {
+  const m = /^(.*?\S)\s*[(（\[]([^()（）\[\]]*)[)）\]]?\s*$/.exec(name);
+  if (!m || !/[(（\[]/.test(name) || knownName(mem, name)) return name;
+  return knownName(mem, m[1]) || /\s/.test(m[2].trim()) ? m[1] : name;
+}
+/**
+ * 서고 v2.31.53: 연대기 사이에 끼어 묶음 칸에 눌러앉은 요약을 연대기 칸으로 (호출 없음 · 한 번).
+ * 별칭 칸의 "-" · "없음", 같은 말이 두 번 붙은 시각("정오 직후 정오 직후")도 같이 걷는다
+ */
+export function settleSummaryShelves(mem: Mem): void {
+  if ((mem.sumRev || 0) >= 1) return;
+  try {
+    settleStrandedChunks(mem);
+    for (const c of mem.cast || []) for (const k of ['aka', 'aliases'] as const) { const v = c[k]; if (Array.isArray(v) && v.some(a => !looksLikeAlias(a))) c[k] = v.filter(looksLikeAlias); }
+    for (const t of mem.turns || []) if (t.when && / /.test(t.when)) t.when = String(t.when).replace(/(?<![^\s])((?=\S*[^\d\s])\S{2,}(?: \S+){0,3}) \1(?![^\s])/g, '$1');
+  } catch (e) { console.warn('[장기기억] 요약 칸 정리 실패', e); }
+  mem.sumRev = 1;
+}
 /** 요약이 닫은 서약의 풀린 경위 자리에 적는 글 (저장된 값이라 바꾸지 않는다) */
 export const SETTLED_AT_SUMMARY = '요약 때 정리됨';
 /* 같은 뜻의 특성 — "유약함"·"유약한", "체념"·"체념적", "다혈질"·"불같은 다혈질"처럼 끝만 다르거나 한쪽이 다른 쪽을 꾸민 것은 한 칸이다 (매 턴 장부에 실리므로 겹친 칸은 토큰만 먹는다).
@@ -537,6 +693,7 @@ const traitWords = (t: unknown) => String(t ?? '').toLowerCase().split(/[^\p{L}\
 export function sameTrait(a: unknown, b: unknown): boolean {
   const x = traitWords(a), y = traitWords(b); if (!x.length || !y.length) return false;
   if (x.join(' ') === y.join(' ')) return true;
+  if (turnedSense(a) !== turnedSense(b)) return false;   // "완전한 신뢰" ≠ "완전한 신뢰 붕괴"
   const [s, l, sRaw] = x.length <= y.length ? [x, y, a] : [y, x, b]; if (s.length === l.length || s.join('').length < 2) return false;
   // "강함" · "단호함" 같은 서술어 한 낱말은 남의 말을 꾸미는 쪽이라 긴 말 속에 들어 있어도 같은 칸이 아니다 ("강함" ≠ "자존심 강함")
   if (s.length === 1 && /(?:함|한|있음|없음|임|하다)$/.test(String(sRaw ?? '').trim())) return false;
@@ -562,7 +719,9 @@ export function capTraits(list: string[], max = 10): string[] {
 }
 /* 사서가 인물 칸을 밀려 적을 때가 있다 (다른 이름 칸에 "특성: …", 나이 칸에 "직업: …", 달라진 점에 "남긴 말: …") — 그런 값은 받지 않는다 */
 export const startsWithFieldLabel = (v: unknown) => /^\s*[^\s:：]{1,6}(?:\s[^\s:：]{1,4})?\s*[:：]/.test(String(v ?? ''));
-export const looksLikeAlias = (v: unknown) => { const t = String(v ?? '').trim(); return !!t && t.length <= 30 && !/[:：]/.test(t); };
+/** 별칭 칸에 "없다"는 뜻으로 적힌 것 — 줄표 · 없음 · none · n/a · unknown */
+const NO_ALIAS_RX = /^(?:[-–—―ー~.·?/\\\s]+|없음|없다|無し?|なし|无|無|none|n\/?a|null|nil|unknown|미상|불명)$/i;
+export const looksLikeAlias = (v: unknown) => { const t = String(v ?? '').trim(); return !!t && t.length <= 30 && !/[:：]/.test(t) && !NO_ALIAS_RX.test(t); };
 export const looksLikeAge = (v: unknown) => { const t = String(v ?? '').trim(); return !!t && t.length <= 24 && !/[:：]/.test(t); };
 export const lasts = new Map<string, PacketResult>();       // chatId → 직전에 실제로 실린 장부
 export const pendingEmbeds = new Map<string, Promise<boolean>>();     // 떠나 있는 질의 임베딩 호출 (같은 글을 두 번 부르지 않게)

@@ -4,7 +4,7 @@ import { createPortal, flushSync } from 'react-dom';
 import { Btn, Icon } from '../../kit';
 import { confirmBox, promptBox, toast } from '../../ui';
 import { THREAD_KINDS, keptMilestones } from '../craft';
-import { buildTimelineRows, filterTimelineRows, layoutTimelineGraph, timelineCsv, timelineMarkdown, type TimelineRow } from '../scene';
+import { buildTimelineRows, filterTimelineRows, joinWhen, layoutTimelineGraph, splitPresent, timelineCsv, timelineMarkdown, type TimelineRow } from '../scene';
 import { bondCardsHtml, bondMapSvg, flowHtml, heroHtml, pulseSvg, railHtml, statusListHtml, tableHtml } from '../story';
 import type { Milestone, Summary, Turn } from '../types';
 import { Del, Ib, None, Sec, busyBtn, confirmList, editBox, pct, useBump, type StOpen } from './parts';
@@ -31,7 +31,7 @@ export function Story({ st }: { st: StOpen }) {
   // ── 지금
   const sc = M.scene(mem), bar = M.latestStatus?.(st.msgs) || null, days = mem.turns.reduce((a, t) => a + (t.days || 0), 0), dayNo = dayOnFile(mem.turns);   // 날이 넘어갔으면 흐른 시간 대신 "며칠째" (장부의 장면 줄과 같은 셈)
   const openThreads = mem.pledges.filter(p => p.status === 'active' && THREAD_KINDS.includes(p.kind)).length;
-  const hero = heroHtml({ place: bar?.place || sc.location || '', when: bar?.when || [sc.date, sc.time].filter(Boolean).join(' '), present: String(sc.present ?? sceneSlot(mem, 'present') ?? '').split(/[,，、]/).map(x => x.trim()).filter(Boolean),
+  const hero = heroHtml({ place: bar?.place || sc.location || '', when: bar?.when || joinWhen([sc.date, sc.time]), present: splitPresent(sc.present ?? sceneSlot(mem, 'present') ?? ''),
     tiles: [{ value: T, label: t('memoria.story.tile.turns') }, { value: dayNo >= 2 ? t('memoria.story.tile.dayNo', { n: dayNo }) : days >= 1 / 24 ? koDuration(days) : '—', label: t('memoria.story.tile.inStory') }, { value: mem.chunks.length + mem.arcs.length, label: t('memoria.story.tile.summaries') }, { value: openThreads, label: t('memoria.story.tile.threads') }] });
 
   // ── 맥박: 막대를 누르면 그 턴의 기록을 보여준다

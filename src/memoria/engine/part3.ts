@@ -6,9 +6,9 @@ import type { MemoryApi } from './api';
 import type { StatusBar } from './part1';
 import type { CastCard, Cfg, ChatM, Mem, MemItem, Milestone, Msg, StatusRow, Summary, SummarySrc, Turn } from '../types';
 import { mainScript, turnMatches } from './base';
-import { G, NARRATOR, PUBLIC_ONLY, PAST_QUERY_RE, NOW_QUERY_RE, DETAIL_QUERY_RE, str, list, clip, low, cleanStr, visibleProse, sanitizeRecord, ekey, vec, cos, cueText, indexText, vecOf, cleanMultiline, normScope, sameKnowledgeScope, storyFossilWeight, grams, lexical, gramOverlap, calibrate, parseLoose, toDays, ago, dcache, dvec, normLockKind, normVisibility, overrides, pendingEmbeds, queryEmbedCache, preps, overlap, canonSlot, VOLATILE, STANDING_KINDS, SETTLED_AT_SUMMARY, recallRuns, mergeTraits, cache } from './base';
+import { G, NARRATOR, PUBLIC_ONLY, PAST_QUERY_RE, NOW_QUERY_RE, DETAIL_QUERY_RE, str, list, clip, low, cleanStr, visibleProse, sanitizeRecord, ekey, vec, cos, cueText, indexText, vecOf, cleanMultiline, fitSummary, normScope, sameKnowledgeScope, storyFossilWeight, grams, lexical, gramOverlap, calibrate, parseLoose, toDays, ago, dcache, dvec, normLockKind, normVisibility, overrides, pendingEmbeds, queryEmbedCache, preps, overlap, canonSlot, VOLATILE, STANDING_KINDS, SETTLED_AT_SUMMARY, recallRuns, mergeTraits, cache, absorbMemory, relinkMemories } from './base';
 import * as MP from '../prompts';
-import { chunkTurnsOf } from './base';
+import { chunkTurnsOf, settleStrandedChunks, STANDARD_SLOTS, LOOSE_SLOT_KEEP, AWAY_TURNS, freezes } from './base';
 import { THREAD_KINDS, SECRET_KINDS, withDeadline, hasPhrase, splitClosedLine, isEndedValue, ungroundedFigures, recallCooldown, rareQueryWords, rareStrong, koNumberForms, adjoiningRuns, nestedArcSplits, strayHidden, pickTranscript, transcriptTerms, wordsOf, contentWords, isNoSpaceCjk, looseStem, toSimp, adnominalStems, conceptTags, cjkStop, verbStems, koCommon, enStop, phoneticKey, extractFuriganaForms, crossScriptSame } from '../craft';
 import type { CommonNames } from './lexicon';
 import { COMMON_VERB_STEM, lexStats, queryVecOf, bareNamesInText, nameIn, cardNamedIn, toCharGrams, stemSet, lexScore, tokenSim, hintForms, syncSimpMode, chatSense, cueNameList, summaryScriptWithoutNames, assignTurnCues, lockCues, badKoCue, dropLexStats, ONE_CHAR_SKIP, CJK_ONE_CHAR_SKIP, ASK_FILLER, HINT_FILLER, type BgLine, type LexQuery, type CueCtx, ARC_ANCHOR, keyFactsBlock, newCallsIn, peopleLost, lexContentHit, memIndexText, turnLocationMap, summaryLinks, subjectWords, LEX_FUNC_LOW, ONE_CHAR_VERB, ONE_SYL_VERB_FORM, ONE_CHAR_TAILISH, BROAD_CUE, CASUAL_SMALLTALK_RE, FIRST_PERSON_RE, ABOUT_PERSON_RE, KO_FILLER_RE, EN_CHATTER, RECALL_KEEP_RATIO, askedAspects, MEMORY_ASPECTS } from './lexicon';
@@ -351,7 +351,7 @@ export const part3: Part3 & ThisType<MemoryApi> = {
       const userPrompt = [refBlock, this.previousSummariesForContext(mem, from), threadBlock, staleBlock, keyFactsBlock(mem, from, to, parts.join(' ')), `Turn digests to weave:\n${parts.join('\n')}`].filter(Boolean).join('\n');
       const sysPrompt = `${this.promptText('chunk')}${threadDirective}${staleDirective}\n\n${this.languageDirective()}`;
       let reply = splitClosedLine(await this.call(chat, sysPrompt, userPrompt, 4000, signal, 'summary'));
-      text = cleanMultiline(sanitizeRecord(reply.text), 2000);
+      text = fitSummary(sanitizeRecord(reply.text), 2000);
       // 기록 대신 거절 · 사과문이 돌아왔으면 요약으로 받지 않는다 — 받으면 그 글이 "지금까지의 이야기"로 매 턴 실린다 (아래에서 턴 기록을 이어 붙이거나, strict 면 실패로 알린다)
       if (this.refusedReply(text)) { this.logActivity('error', tr('memoria.engine.log.refused', { from: from + 1, to: to + 1 })); text = ''; }
       const pivotal = mem.turns.slice(from, to + 1).map((t, i) => ({ t, n: from + i + 1 })).filter(x => x.t.digest && (x.t.weight ?? 0) >= 0.75);
@@ -370,7 +370,7 @@ export const part3: Part3 & ThisType<MemoryApi> = {
         ].filter(Boolean).join('; and ');
         try {
           const again = splitClosedLine(await this.call(chat, sysPrompt, `${userPrompt}\n\n(Your previous record had problems: ${notes}. Write the record again in the same structure.)`, 4000, signal, 'summary'));
-          const retext = cleanMultiline(sanitizeRecord(again.text), 2000);
+          const retext = fitSummary(sanitizeRecord(again.text), 2000);
           if (retext) { const reloose = ungroundedFigures(retext, userPrompt), remissed = missedIn(retext), recalls = callsMissedIn(retext); if (reloose.length + remissed.length + recalls.length < loose.length + missed.length + callsMissed.length) { reply = again; text = retext; loose = reloose; missed = remissed; callsMissed = recalls; } }
         } catch (e: any) { if (e?.name === 'AbortError' || signal?.aborted) throw e; console.debug('[장기기억] 요약 다시 쓰기 실패 — 처음 것을 남깁니다', e); }   // 다시 쓰기가 실패해도 처음 요약은 쓸 수 있다 (표시만 남긴다)
         const left = [loose.length ? tr('memoria.engine.audit.figures', { list: loose.slice(0, 6).join(', ') }) : '', missed.length ? tr('memoria.engine.audit.missed', { n: missed.length }) : '', callsMissed.length ? tr('memoria.engine.audit.callsMissed', { n: callsMissed.length }) : ''].filter(Boolean).join(' · ');
@@ -483,7 +483,7 @@ export const part3: Part3 & ThisType<MemoryApi> = {
     try {
       // 사람 사이의 처음과 부르는 말은 끝까지 남긴다 (ARC_ANCHOR)
       const sys = `${this.promptText('arc')}${extra}${ARC_ANCHOR}\n\n${this.languageDirective()}`, user = parts.map(c => `[t${c.from + 1}–t${c.to + 1}]\n${c.text}`).join('\n\n'), span = { from: (parts[0]?.from ?? 0) + 1, to: (parts[parts.length - 1]?.to ?? 0) + 1 };
-      const ask = async (note = '') => cleanMultiline(sanitizeRecord(await this.call(chat, sys, user + note, 4000, signal, 'summary')), max);
+      const ask = async (note = '') => fitSummary(sanitizeRecord(await this.call(chat, sys, user + note, 4000, signal, 'summary')), max);
       const text = await ask();
       if (this.refusedReply(text)) { this.logActivity('error', tr('memoria.engine.log.refused', span)); return ''; }   // 거절 · 사과문은 연대기로 받지 않는다 (부른 쪽이 묶음을 이어 붙이거나 그대로 둔다)
       // 합치기 검수 (모델을 따로 부르지 않는다): 넣은 것에 비해 너무 짧거나 가장 앞 기록의 내용이 사라졌으면 무엇이 빠졌는지 짚어 한 번 다시 쓰게 하고, 그래도 그러면 합치지 않는다 — 부른 쪽이 옛 글을 그대로 둔다
@@ -543,6 +543,8 @@ export const part3: Part3 & ThisType<MemoryApi> = {
     // 사이에 다른 요약(연대기)이 낀 묶음끼리는 합치지 않는다 — 합친 글이 그 구간을 건너뛴 채 덮는다
     for (const g of groups.flatMap(x => adjoiningRuns(x, recorded(mem)))) { if (g.length < 2) { remaining.push(g[0]); continue; } if (await this.pushArcFromChunks(chat, mem, g, signal, true)) merged++; else remaining.push(...g); }   // 합친 글이 검수에 걸리면 묶음을 그대로 둔다
     mem.chunks = remaining;
+    // 뒤 구간이 연대기가 되면서 그 앞에 처진 묶음은 그대로 연대기 칸으로 옮긴다
+    settleStrandedChunks(mem);
     return merged;
   },
   regroup(chat, mem, signal) { return this.regroupChunksIntoArcs(chat, mem, signal); },
@@ -637,7 +639,7 @@ export const part3: Part3 & ThisType<MemoryApi> = {
       const head = cleanStr(response, 300); console.warn('[장기기억] 서고 정리: 사서 응답을 JSON 으로 읽지 못했습니다. 응답 앞부분:', head || '(빈 응답)');
       throw new Error(head ? tr('memoria.engine.err.curatorJson') : tr('memoria.engine.err.curatorEmpty'));
     }
-    const stats = { merged: 0, dropped: 0, reweighted: 0 }, removeIds = new Set<string>(), mergedKeepIds = new Set<string>(), tagOf: (t: unknown) => MemItem | undefined = t => idMap.get(String(t || '').trim());
+    const stats = { merged: 0, dropped: 0, reweighted: 0 }, removeIds = new Set<string>(), mergedKeepIds = new Set<string>(), absorbedInto = new Map<string, string>(), tagOf: (t: unknown) => MemItem | undefined = t => idMap.get(String(t || '').trim());
     for (const m of candidates) m.curatedTurn = mem.turns.length;   // 이번에 살펴본 것 — 다음에는 다른 기억 차례
     for (const mg of list(plan.merge).slice(0, 20) as CuratorMerge[]) {
       const keep = tagOf(mg?.keep), absorb = [...new Set(list(mg?.absorb))].map(tagOf).filter(m => m && m !== keep && !removeIds.has(m.id) && sameKnowledgeScope(keep || {}, m)) as MemItem[];
@@ -645,23 +647,47 @@ export const part3: Part3 & ThisType<MemoryApi> = {
       if (absorb.length !== new Set(list(mg.absorb).map(String)).size) continue;   // 일부만 허용된 병합의 요약에는 제외된 비밀이 섞일 수 있다 — 병합 전체를 거부한다
       mergedKeepIds.add(keep.id);
       const newSummary = cleanStr(mg?.summary, 300); if (newSummary) keep.summary = newSummary;
-      for (const a of absorb) {   // 흡수되는 기억의 인물 · 태그 · 단서를 합치고, 중요도는 최댓값
-        keep.entities = [...new Set([...(keep.entities || []), ...(a.entities || [])])].slice(0, 8); keep.tags = [...new Set([...(keep.tags || []), ...(a.tags || [])])].slice(0, 8); keep.hints = [...new Set([...(keep.hints || []), ...(a.hints || [])])].slice(0, 12);
-        keep.importance = Math.max(keep.importance, a.importance); removeIds.add(a.id);
-        if (a.lasting) keep.lasting = true; if (!keep.aspect && a.aspect) keep.aspect = a.aspect; if (!keep.excerpt && a.excerpt) keep.excerpt = a.excerpt;   // 합쳐지는 기억이 들고 있던 것도 잇는다
-        if (a.knowers?.length) keep.knowers = [...new Set([...(keep.knowers || []), ...a.knowers])].slice(0, 6);
-      }
+      for (const a of absorb) { absorbMemory(keep, a); removeIds.add(a.id); absorbedInto.set(a.id, keep.id); }   // 흡수되는 기억의 인물 · 태그 · 단서 · 고리 · 아는 사람을 합치고, 중요도는 최댓값
       delete keep.av; delete keep.acv;   // 임베딩은 다음 계산 때 다시
       stats.merged += absorb.length;
     }
     for (const tag of list(plan.drop).slice(0, 30)) { const m = tagOf(tag); if (m && !removeIds.has(m.id) && !mergedKeepIds.has(m.id)) { removeIds.add(m.id); stats.dropped++; } }
     for (const rw of list(plan.reweight).slice(0, 40) as CuratorReweight[]) { const m = tagOf(rw?.id), imp = Number(rw?.importance); if (m && !removeIds.has(m.id) && rw?.importance != null && Number.isFinite(imp)) { m.importance = Math.max(0, Math.min(1, imp)); stats.reweighted++; } }
     if (removeIds.size) mem.memories = mem.memories.filter(m => !removeIds.has(m.id));
+    relinkMemories(mem, absorbedInto);   // 합쳐져 사라진 기억을 가리키던 고리를 남은 기억으로
     return stats;
   },
   consolidate(chat, mem, signal) { return this.runConsolidation(chat, mem, signal); },
   /** N턴마다 자동 서고 정리 (설정 consolidateEvery, 0 = 끔). 모델 결과는 초안에만 적용하고, 그사이 서고가 바뀌지 않았을 때만 복구 지점을 남기고 바꿔 끼운다. 이어서 묶음을 사건별로 다시 묶는다 */
   async maybeConsolidate(chat, mem, signal) {
+    // 지난 장면의 순간 상태(하던 일 · 기분 · 든 것 · 있던 자리)는 열 턴마다 저절로 지나간 것으로 둔다 (모델을 부르지 않는다).
+    // 장부는 이미 걸러 싣지만 상태 탭에 수십 줄씩 살아 쌓였다. 다시 적히면 살아나고, 상태 탭에서 눌러 되살릴 수도 있다
+    if (mem.turns.length - (mem.lastStateTidy || 0) >= 10) {
+      mem.lastStateTidy = mem.turns.length;
+      try {
+        // 장부에 이미 안 실리는 줄만 건드린다 (고정해 둔 장부를 다시 짓지 않아도 된다)
+        const past = this.pastStatus(mem), ids = new Set(this.sweepQuick(mem).filter(f => f.type === 'state').map(f => f.id));
+        let n = 0;
+        for (const x of mem.status) if (ids.has(x.id) && x.expired == null && past(x)) { x.expired = x.turn ?? 0; n++; }
+        // 정해 둔 칸 밖의 이름으로 적힌 줄(기록 모델이 칸 이름을 지어내면 한 사람에게 수백 줄이 쌓인다)은 사람마다 새 것 여덟 줄만 살려 둔다
+        const made = new Map<string, StatusRow[]>();
+        for (const x of mem.status) {
+          if (x.expired != null || x.manual || x.pinned || ekey(x.entity) === 'scene' || STANDARD_SLOTS.has(canonSlot(x.slot))) continue;
+          const k = ekey(x.entity);
+          if (!made.has(k)) made.set(k, []);
+          made.get(k)!.push(x);
+        }
+        let old = 0;
+        const last = mem.turns.length - 1;
+        for (const rows of made.values()) {
+          if (rows.length <= LOOSE_SLOT_KEEP) continue;
+          rows.sort((a, b) => (b.turn ?? -1) - (a.turn ?? -1));
+          for (const x of rows.slice(LOOSE_SLOT_KEEP)) if (last - (x.turn ?? -1) > AWAY_TURNS) { x.expired = x.turn ?? 0; old++; }
+        }
+        if (old) freezes.delete(mem.id);
+        if (n || old) this.logActivity('update', tr('memoria.engine.log.statesPassed', { n: n + old }));
+      } catch (e) { console.warn('[장기기억] 지난 상태 정리 실패', e); }
+    }
     const every = +this.cfg().consolidateEvery || 0; if (every < 1) return;
     if (mem.turns.length - (mem.consolidatedAt || 0) < every) return;
     mem.consolidatedAt = mem.turns.length;   // 실패해도 다음 주기까지 기다린다 (호출 폭주 방지)
@@ -916,7 +942,12 @@ export const part3: Part3 & ThisType<MemoryApi> = {
   },
   authorized(chat, mem) { return this.authorizedEntities(chat, mem); },
   /** 이 시점(auth)이 비공개 기억을 아는가 — 소유자이거나, 아는 사람 목록에 있거나 */
-  knowsMemory(m, auth) { if (m.owner && auth.has(low(m.owner))) return true; return (m.knowers || []).some(k => auth.has(low(k))); },
+  knowsMemory(m, auth) {
+    if (m.owner && auth.has(low(m.owner))) return true;
+    if ((m.knowers || []).some(k => auth.has(low(k)))) return true;
+    // 주인도 아는 사람도 비어 있는 비공개 기억 — 그대로 두면 누구의 시점에서도 영영 떠오르지 않는다. 그 일에 나온 사람은 그 일을 안다
+    return !m.owner && !(m.knowers || []).length && (m.entities || []).some(k => auth.has(low(k)));
+  },
   /**
    * 이어진 기억 찾기 — 먼저 잡힌 기억(씨앗)에서 드문 고리(꼬리표 · 단서 · 요약 속 낱말)를 타고 한두 다리 건너간다 (HippoRAG 식 걸음).
    * 같은 앎의 범위(등급 · 소유자) 안에서만 잇는다 — 비밀 기억이 다른 사람 쪽으로 새지 않게. 물음에는 있는데 씨앗에는 없는 낱말을 채워 주는 기억은 조금 더 올린다
@@ -962,7 +993,7 @@ export const part3: Part3 & ThisType<MemoryApi> = {
       for (const s of scopeSeeds) reachedVia.set(s.m.id, s.m.id);
       // 한 번 흘릴 때마다 기억 → 고리 → 기억으로 한 다리를 간다. 두 다리까지만 — 네 번 흘리면 서너 다리 건넌 기억까지 섞여 자리를 차지했다
       for (let iter = 0; iter < Math.max(1, Math.min(2, maxHops)); iter++) {
-        const bridgeMass = new Map<string, number>(), bridgeOwner = new Map<string, { mid: string; delta: number }>();
+        const flows: [string, string, number][] = [], bridgeOwner = new Map<string, { mid: string; delta: number }>();   // [기억, 고리, 그 고리로 흘린 무게]
         for (const [mid, mass] of p) {
           if (mass < 1e-4) continue;
           const bridges = memToBridges.get(mid); if (!bridges?.length) continue;
@@ -970,15 +1001,16 @@ export const part3: Part3 & ThisType<MemoryApi> = {
           let wSum = 0; const ws = bridges.map(b => { const w = 1 / Math.sqrt(bridgeToMems.get(b)!.length); wSum += w; return w; });
           for (let i = 0; i < bridges.length; i++) {
             const b = bridges[i], delta = mass * (ws[i] / wSum);
-            bridgeMass.set(b, (bridgeMass.get(b) || 0) + delta);
+            flows.push([mid, b, delta]);
             if (!bridgeOwner.has(b) || delta > bridgeOwner.get(b)!.delta) bridgeOwner.set(b, { mid, delta });
           }
         }
         const next = new Map<string, number>();
         for (const [id, pr] of prior) next.set(id, (1 - alpha) * pr);
-        for (const [b, bMass] of bridgeMass) {
-          const targets = bridgeToMems.get(b); if (!targets?.length) continue;
-          const share = (alpha * bMass) / targets.length, fromMid = bridgeOwner.get(b)?.mid;
+        // 고리에서 기억으로 — 흘려보낸 기억 자신에게는 되돌리지 않는다. 둘만 가진 고리에서 무게의 절반이 제자리로 돌아와, 정작 건너편 기억에 닿는 몫이 반으로 줄었다
+        for (const [mid, b, delta] of flows) {
+          const targets = bridgeToMems.get(b)!.filter(tid => tid !== mid); if (!targets.length) continue;
+          const share = (alpha * delta) / targets.length, fromMid = bridgeOwner.get(b)?.mid;
           for (const tid of targets) {
             next.set(tid, (next.get(tid) || 0) + share);
             if (!seedIds.has(tid)) {
@@ -1212,12 +1244,27 @@ export const part3: Part3 & ThisType<MemoryApi> = {
     const continuing = inp.continuing === true;
     const beforeQ = !continuing && /(?:직전|하기\s*전|기\s*전|(?<![예이])전에|앞서|before|prior to|just before|直前|之前)/i.test(ql);
     const afterQ = !continuing && /(?:직후|난\s*뒤|한\s*뒤|고\s*난\s*뒤|그\s*뒤|그\s*후|이후에|afterwards|following|直後|之后|以后)/i.test(ql);
-    const whyQ = !continuing && /(?:왜|어쩌다|이유|까닭|때문|무슨\s*일|why|how come|what caused|reason|なぜ|なんで|どうして|为什么|为何)/i.test(ql);
+    // "때문"은 까닭을 물을 때만("뭐 때문에") — "멍 때문에 사과했던 날"은 까닭을 이미 말한 것이라, 그 앞 장면을 답 위에 올리지 않는다
+    const whyQ = !continuing && /(?:왜|어쩌다|이유|까닭|(?:뭐|뭣|무엇|누구|무슨\s*\S+|어떤\s*\S+)\s*때문|무슨\s*일|why|how come|what caused|reason|なぜ|なんで|どうして|为什么|为何)/i.test(ql);
     // 기억 글에서도, 대화 원문에서도 드물어야 한다 — 기억 한 곳에만 적힌 "받은 · 했던"이 직접 가리킨 것으로 잡혀 엉뚱한 기억을 밀어 올렸다.
     // 이름의 일부일 뿐인 말("리아"가 "아리아" 속에)은 드문 낱말로 치지 않는다 (이름 · 다른 이름 자체는 인물 일치가 맡는다). 원래 꼴과 간체 꼴을 함께.
     // 용언 꼴 · 어디에나 나오는 말 · 넓은 범주 낱말("음식 · 날씨")도 드문 낱말로 치지 않는다
     const allNames = [...new Set([...leads, ...mem.cast.flatMap(c => [c.name, ...(c.aka || [])])].map(n => low(n || '')).filter(Boolean).flatMap(n => [n, toSimp(n)]))];
-    const isNameBit = (w: string) => { const st = looseStem(w); return allNames.some(n => n.includes(st) || n.includes(w)); };
+    // 이름 바로 뒤에 붙여 부른 직함("서이건 편집장님 · 김 과장님")은 그 사람을 가리킨 말이다 — 이름으로 이미 쳤으니 드문 낱말로 한 번 더 치지 않는다
+    // 직함 · 호칭일 때만이다 — "서이건 계약서 · 윤시온 반지"의 뒷말은 물음의 알맹이라 그대로 드문 낱말로 친다.
+    // 직함인지는 말의 꼴(님 · 씨 · 장 · 선배 …)이나 그 사람 카드에 적힌 일 · 역할 · 부르는 말로 가린다
+    const titleAfterName = new Set<string>();
+    const TITLE_SHAPE = /(?:님|선배|후배|선생|교수|박사|작가|기자|형사|변호사|검사|판사|간호사|대표|사장|회장|원장|관장|국장|실장|팀장|부장|차장|과장|주임|반장|점장|편집장|소장|단장|감독|코치|매니저|비서|집사)$|^(?:씨|군|양|형|오빠|누나|언니|이모|삼촌|아저씨|아줌마|할머니|할아버지|도련님|아가씨|전하|폐하|공작|백작|남작)$/;
+    for (const c of [...leads.map(name => ({ name } as Partial<CastCard>)), ...mem.cast]) {
+      const noted = low(`${c.role || ''} ${c.occupation || ''} ${(c.aka || []).join(' ')} ${(mem.bonds || []).filter(b => !b.disabled && b.to === c.name).map(b => this.bondNow(b)?.calls || '').join(' ')}`);
+      for (const raw of [c.name, ...(c.aka || [])]) {
+        const n = low(raw || ''); if ([...n].length < 2) continue;
+        const at = ql.indexOf(n), next = at < 0 ? null : ql.slice(at + n.length).match(/^\s+([가-힣]{1,6})/); if (!next) continue;
+        const st = looseStem(next[1]);
+        if (TITLE_SHAPE.test(st) || TITLE_SHAPE.test(next[1]) || ([...st].length >= 2 && noted.includes(st))) { titleAfterName.add(next[1]); titleAfterName.add(st); }
+      }
+    }
+    const isNameBit = (w: string) => { const st = looseStem(w); return titleAfterName.has(w) || titleAfterName.has(st) || allNames.some(n => n.includes(st) || n.includes(w)); };
     const rareWords = rareQueryWords(query, [...indexLower.values()]).filter(r => (lexW.wordDf.get(r.word) || 0) <= Math.max(2, lexW.n * 0.02) && !isNameBit(r.word) && !isTemporalMeta(r.word) && !verbStems(r.word).length && !koCommon(r.word) && !ONE_SYL_VERB_FORM.test(r.word) && !BROAD_CUE.has(r.word) && !BROAD_CUE.has(looseStem(r.word))
       // 한 글자 이름씨에 조사가 붙은 말("문을 · 손이")은 글자 조각으로 세면 딴 낱말("방문을 · 양손이")에 걸린다 — 한 글자 이름씨는 아래에서 따로, 더 엄하게 센다
       && !(/^[가-힣]{2}$/.test(r.word) && [...looseStem(r.word)].length === 1)
@@ -1487,7 +1534,8 @@ export const part3: Part3 & ThisType<MemoryApi> = {
           if (whyAfter) after++;
           if (!(m.entities || []).some(e => anchorKeys.has(keyOf(e)))) continue;
           // 맨 위 일이 까닭을 스스로 말하지 않는 "왜" · 콕 집은 "직전 · 직후"면 그 바로 위로 올린다
-          const above = ((beforeQ && dt < 0) || (afterQ && dt > 0) || (whyQ && dt < 0 && !selfExplains)) && lifted < 2; if (above) lifted++;   // 앵커 위로 올리는 것은 둘까지
+          // "왜"만 물었을 때는 바로 앞 턴 하나만 올린다 — 두 턴 앞까지 둘을 올리면 정작 짚은 장면과 뒤에 온 해명이 넷째 아래로 밀렸다
+          const above = ((beforeQ && dt < 0) || (afterQ && dt > 0) || (whyQ && dt === -1 && !selfExplains)) && lifted < (whyQ && !beforeQ && !afterQ ? 1 : 2); if (above) lifted++;   // 앵커 위로 올리는 것은 둘까지
           const score = above ? anchor.score + 0.025 / Math.abs(dt) : whyAfter ? anchor.score - 0.004 * after : Math.max(0.24, anchor.score * 0.94);
           const had = findC(m.id);
           if (had) { if (had.score < score) had.score = score; } else cands.push({ m, score, v: vecOf(m).sum });

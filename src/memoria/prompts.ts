@@ -234,3 +234,16 @@ export const CUE_FILL_PROMPT = `You add recall cues to story memories that were 
 For each memory write 5-8 sharp, concrete cues for finding it again later, in the language of the chat (the language the memories are written in unless told otherwise). A later message will almost never repeat the summary's own words, so write specific synonyms, loose names, concrete places/tools/occasions, or at most one short question. One specific word or two-word phrase each. NEVER include a person's name, any word already in the summary, or broad everyday words that match casual chat (never: food, drink, weather, work, money, time, mood, face, hair, house, room, 음식, 식사, 날씨, 기분, 얼굴, 머리, 사이, 시간, 아침, 저녁, 일상, 건강, 대화).
 When the memory is a standing condition — a fear, an allergy or other bodily limit, a taboo, a diet, a habit, a like or dislike, a vow that forbids something — at least 4 of the cues must be CONCRETE TRIGGERS: specific things, places, or actions that would run into it later even if nobody names the condition.
 Answer with ONE JSON object and nothing else: {"1":["cue","cue","cue"],"2":[...],"lasting":[3,7],"aspect":{"4":"job"}} — one key per memory number, plus "lasting": the numbers of the memories that are standing conditions of a person, and "aspect": for memories that set or change a lasting state, which one — "job", "home", "relationship", "looks", "owner" (who holds an item) or "plan" (when or where something is set to happen).`;
+
+/** 이미 적힌 세계관을 사서에게 보여 줄 때 덧붙이는 지시 — 열쇠만 바꿔 또 적거나 바뀐 설정을 새 줄로 쌓지 않게 */
+export const CANON_ON_FILE_DIRECTIVE = '\n\nCANON ON FILE: the file lists world settings already shelved. Do not file a listed setting again under another key. If this exchange changes one of them, file the new value under the SAME scope and key as listed.';
+
+/** 묵은 기록 손질 — 깊은 손질에서 상태 · 세계관 · 오해 · 오래가는 기억이 지금 이야기와 맞는지 묻는다 (묶음마다 호출 1회) */
+export const SHELF_SWEEP_PROMPT = `You are re-checking the shelves of a long-running story against how the story stands NOW. You get STORY SO FAR (summaries oldest first, then the latest turns) and ENTRIES, each with a tag.
+Tags starting with t are status lines (where someone is, an injury, a standing condition). Tags starting with r are world settings on the canon shelf. Tags starting with m are mistaken beliefs a character holds. Tags starting with s are standing memories (facts, plans, preferences, ties).
+Give each entry one verdict:
+- "keep": still holds as far as the story shows, or the story says nothing against it. When unsure, keep.
+- "stale": the story clearly shows it no longer holds — the rule was lifted or replaced, the plan was done or dropped, the fact changed, the injury healed or the person moved on, the mistaken belief was corrected or the truth came out to that person.
+- "off_canon" (r tags only): it still holds but is not a setting of the world or a standing rule — it is one person's looks, body or past, or something that happened once.
+Judge only from the story given. Never mark an entry stale because it is old or unmentioned.
+Return ONLY JSON: {"verdicts":[{"tag":"r1","verdict":"stale","why":"one short clause naming what in the story shows it"}]} — list only the entries that are NOT "keep". If all hold, return {"verdicts":[]}.`;

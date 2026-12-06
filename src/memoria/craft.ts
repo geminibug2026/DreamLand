@@ -161,7 +161,7 @@ export function wordStem(word: unknown): string {
     if (!/^[가-힣]{3,}$/.test(w)) return w;
     let ones = 0;
     for (let guard = 0; guard < 3; guard++) {
-        const p = KO_PARTICLES.find(x => w.endsWith(x) && [...w].length - x.length >= 2 && tailFits(w.slice(0, -x.length), x) && !(x.length === 1 && ones));
+        const p = KO_PARTICLES.find(x => w.endsWith(x) && [...w].length - x.length >= 2 && tailFits(w.slice(0, -x.length), x) && !(x.length === 1 && ones) && !(x === '이' && KO_KEEP_I_NOUN.test(w)));
         if (!p) break;
         if (p.length === 1) ones++;
         w = w.slice(0, -p.length);
@@ -187,7 +187,7 @@ function looseStemOf(word: string): string {
     let ones = 0;
     for (let guard = 0; guard < 3; guard++) {
         // 한 글자 조사는 한 번만 뗀다 — 거듭 떼면 낱말의 끝 글자까지 나간다 ("고양이를" → 고양이 → 고양)
-        const p = LOOSE_TAILS.find(x => w.endsWith(x) && [...w].length - x.length >= 1 && tailFits(w.slice(0, -x.length), x) && !(x.length === 1 && ones));
+        const p = LOOSE_TAILS.find(x => w.endsWith(x) && [...w].length - x.length >= 1 && tailFits(w.slice(0, -x.length), x) && !(x.length === 1 && ones) && !(x[0] === '이' && KO_KEEP_I_NOUN.test(w.slice(0, w.length - x.length + 1))));
         if (!p) break;
         if (p.length === 1) ones++;
         w = w.slice(0, -p.length);
@@ -239,11 +239,17 @@ export function isNoSpaceCjk(text: unknown): boolean {
  */
 const T2S = new Map<string, string>(`燈灯 裡里 裏里 鑰钥 鎖锁 門门 開开 關关 間间 樓楼 橋桥 車车 馬马 鳥鸟 魚鱼 龍龙 樹树 葉叶 藥药 麵面 餅饼 湯汤 鹽盐 燭烛 煙烟 風风 雲云 電电 霧雾 島岛 嶺岭 廳厅 廟庙 獄狱 劍剑 槍枪 鎧铠 傷伤 醫医 癒愈 殺杀 屍尸 禮礼 約约 諾诺 語语 話话 說说 讀读 寫写 聽听 見见 觀观 買买 賣卖 錢钱 銀银 鐵铁 銅铜 鋼钢 鏡镜 書书 畫画 圖图 這这 誰谁 麼么 嗎吗 個个 們们 為为 與与 從从 對对 給给 讓让 問问 請请 謝谢 許许 願愿 覺觉 發发 髮发 現现 尋寻 歸归 離离 別别 會会 護护 幫帮 綁绑 毀毁 燒烧 滅灭 愛爱 戀恋 歡欢 厭厌 憤愤 淚泪 聲声 樂乐 詞词 紙纸 筆笔 寶宝 環环 鍊链 帶带 傘伞 櫃柜 鐘钟 錶表 歲岁 節节 溫温 熱热 陰阴 晝昼 夢梦 憶忆 舊旧 長长 遠远 輕轻 軟软 強强 貧贫 貴贵 勝胜 戰战 鬥斗 陳陈 張张 劉刘 楊杨 趙赵 黃黄 吳吴 鄭郑 孫孙 馮冯 蘇苏 盧卢 蔣蒋 韓韩 閻阎 顧顾 瑤瑶 嵐岚 衛卫 頭头 臉脸 腳脚 體体 東东 雖虽 機机 處处 號号 員员 學学 習习 題题 實实 驗验 經经 歷历 準准 備备 義义 務务 華华 麗丽 鳳凤 鎮镇 鄉乡 縣县 國国 區区 帳帐 兩两 莊庄 園园 閣阁 盜盗 竊窃 騙骗 謊谎 偽伪 戲戏 劇剧 藝艺 術术 錄录 記记 該该 認认 識识 誤误 試试 訴诉 證证 幾几 塊块 條条 隻只 雙双 頂顶 層层 齊齐 雜杂 難难 親亲 媽妈 爺爷 兒儿 婦妇 師师 傳传 統统 隊队 軍军 將将 營营 職职 業业 價价 貨货 賬账 債债 費费 貸贷 錯错 補补 換换 後后 邊边 進进 過过 還还 運运 達达 遞递 遲迟 適适 選选 連连 涼凉 凍冻 飯饭 飲饮 餓饿 飽饱 雞鸡 豬猪 貓猫 蝦虾 龜龟 蟲虫 鴿鸽 鷹鹰 鶴鹤 獅狮 陽阳 濕湿 漢汉 灣湾 灘滩 礦矿 鍋锅 盤盘 壺壶 繩绳 線线 網网 紅红 綠绿 藍蓝 點点 盞盏 騰腾 總总 廚厨 並并 紮扎 錘锤 衝冲 擊击 鬱郁 蓋盖 鹹咸 聞闻 顏颜 純纯 復复 憐怜 蕭萧 輩辈 歎叹 嘆叹 聯联 擔担 憂忧 驚惊 懼惧 嚇吓 夠够 喚唤 啞哑 鬧闹 賴赖 暫暂 敵敌 揮挥 獲获 誘诱 罰罚 審审 時时 來来 無无 氣气 樣样 種种 當当 應应 動动 結结 斷断 壞坏 懷怀 隱隐 沒没 館馆 鏈链 裝装 續续 終终 際际 報报 謎谜 爐炉 飾饰 遺遗 諒谅 獨独 擁拥 繃绷 療疗 畢毕 項项 紀纪 慶庆 閃闪 懸悬 墜坠 菸烟 紋纹 彈弹 監监 銬铐 謀谋 據据 兇凶 偵侦 詛诅 靈灵 縫缝 贈赠 鑽钻`.split(' ').map(p => [p[0], p[1]] as [string, string]));
 for (const p of T2S_MORE.split(' ')) if (p && !T2S.has(p[0])) T2S.set(p[0], p[1]);   // 공개 표(OpenCC)로 빈 곳을 채운다 — 손으로 고른 것이 먼저다
-const HAS_T2S = new RegExp(`[${[...T2S.keys()].join('')}]`);
 // 일본 신자체 → 간체자 기준표 (한·중·일 한자 맞추기 전용 — 저장된 글은 바꾸지 않고 검색 키에만 쓴다)
 // 鋼 · 魚는 번체 표의 钢 · 鱼와 같게 둔다 (제 글자로 적으면 아래 합친 표에서 번체 → 간체 줄을 덮어 鋼↔钢이 안 맞는다)
 const JP2S = new Map<string, string>(`剣剑 桜樱 駅驿 売卖 読读 気气 図图 変变 広广 転转 軽轻 鉄铁 銭钱 薬药 楽乐 焼烧 帰归 聴听 戦战 蔵藏 隠隐 絵绘 紙纸 経经 総总 線线 続续 実实 発发 辺边 満满 黙默 両两 霊灵 歴历 労劳 録录 払拂 脳脑 拝拜 弁辩 予预 鍵键 鎖锁 門门 開开 関关 鏡镜 書书 銀银 銅铜 鋼钢 傷伤 殺杀 語语 話话 説说 買买 問问 謝谢 願愿 覚觉 現现 離离 護护 壊坏 涙泪 鳴鸣 鳥鸟 魚鱼 馬马 車车 橋桥 島岛 雲云 電电 霧雾 葉叶 夢梦 憶忆 長长 遠远 強强 貧贫 貴贵 勝胜 頭头 顔颜 東东 機机 処处 員员 習习 題题 験验 準准 備备 義义 華华 麗丽 郷乡 県县 帳帐 園园 騙骗 偽伪 戯戏 劇剧 芸艺 術术 記记 認认 識识 誤误 試试 訴诉 証证 塊块 條条 隻只 層层 斉齐 雑杂 難难 親亲 児儿 婦妇 師师 伝传 統统 隊队 軍军 営营 職职 業业 価价 貨货 債债 費费 貸贷 錯错 補补 換换 後后 進进 過过 還还 運运 達达 遅迟 適适 選选 連连 涼凉 凍冻 飯饭 飲饮 餓饿 飽饱 鶏鸡 亀龟 鶴鹤 陽阳 漢汉 鉱矿 鍋锅 盤盘 縄绳 紅红 緑绿 藍蓝 鬱郁 蓋盖 鹹咸 聞闻 復复 憐怜 輩辈 嘆叹 聯联 憂忧 驚惊 懼惧 喚唤 頼赖 敵敌 揮挥 獲获 誘诱 罰罚 審审 時时 無无 様样 種种 応应 動动 結结 懐怀 館馆 終终 際际 報报 謎谜 飾饰 悪恶 竜龙 拡扩 検检 権权 険险 厳严 単单 団团 闘斗 訳译 揺摇 覧览 齢龄 贈赠 髪发 獄狱 歯齿`.split(' ').map(p => [p[0], p[1]] as [string, string]));
 for (const p of JP2S_MORE.split(' ')) if (p && !JP2S.has(p[0]) && !T2S.has(p[0])) JP2S.set(p[0], p[1]);
+// 이미 기준 꼴인 글자는 다시 바꾸지 않는다 — 번체에서 온 "坏"와 처음부터 간체로 쓴 "坏"가 서로 다른 글자(坏 · 坯)로 갈렸다.
+// 다른 글자가 바뀌어 닿는 글자, 그리고 간체 글에서 제 뜻으로 흔히 쓰는 글자는 그대로 둔다
+{
+    const settled = new Set([...T2S.values(), ...JP2S.values(), ...'么俱像哩坏沈覆藉沪']);
+    for (const table of [T2S, JP2S]) for (const k of [...table.keys()]) if (settled.has(k)) table.delete(k);
+}
+const HAS_T2S = new RegExp(`[${[...T2S.keys()].join('')}]`);
 const HAN_CANON_ALL = new Map<string, string>([...T2S, ...JP2S]);
 /** 일본 신자체 · 번체 · 간체를 하나의 한자 기준 키로 맞춘다 (원문은 건드리지 않는다) */
 export function hanCanon(text: unknown): string {
@@ -535,7 +541,7 @@ function verbStemsOf(w: string): string[] {
                 add(base);
                 { const d = base.slice(0, -1) + sylMake(bj.cho, bj.jung, 7); if (d === '듣' || d === '싣') add(d); } // 들리 → 듣
             } else if ((tailCh === '히' || tailCh === '기' || tailCh === '이') && bj && (tailCh === '이' ? bj.jong === 0 || bj.jong === 27 || bj.jong === 1 || bj.jong === 2 : bj.jong > 0)) {
-                add(base);
+                if (stem !== '잠기') add(base);   // "잠기"(잠그다)의 뿌리는 "잠"(자다)이 아니다
                 if (base.length === 2 && /^(?:붙|되|내|들|끌|떼|찢|꺾|부)/.test(base)) add(base.slice(1)); // 붙잡히 → 잡
             }
         }
@@ -587,7 +593,7 @@ function verbStemsOf(w: string): string[] {
         if (head && (j.jung === 1 || j.jung === 3)) {
             if (/^(?:이|그|저|요|고|조)랬$/.test(head + last)) add(`${head}렇`);
             else if (head + last === '어땠') add('어떻');
-            else add(head + sylMake(j.cho, j.jung === 3 ? 2 : 0, 27));
+            else { const hh = sylMake(j.cho, j.jung === 3 ? 2 : 0, 27); if ('갛랗맣얗떻렇겋멓옇'.includes(hh)) add(head + hh); }   // "화냈 · 보냈"을 화낳 · 보낳으로 풀지 않는다
         }
         return true;
     };
@@ -616,15 +622,25 @@ function verbStemsOf(w: string): string[] {
         if (/^다/.test(end) && j?.jong === 4) { light(r.slice(0, -1) + sylMake(j.cho, j.jung)); return [...out]; }
         if ([...r].length >= 2 || (VERB_ONLY_ENDS.has(end) && j && (j.jong !== 0 || !ONE_SYL_SKIP.has(r)))) { light(r); return [...out]; }
     }
-    const eo = w.match(/^(.+)[어아](?:서|도|야)?$/);
-    if (eo && !EO_NOUNS.has(w)) {
+    const eo = w.match(/^(.+)[어아](?:서|도|야|요)?$/);
+    if (eo && !EO_NOUNS.has(w) && !EO_NOUNS.has(w.replace(/요$/, ''))) {
         const j = sylOf(eo[1].slice(-1));
         if (j && !EO_JONG_SKIP.has(j.jong)) { light(eo[1]); addIrregFromVowelHead(eo[1]); }
     }
     // ㅂ 불규칙 모음 연결 ("도와 · 추워 · 구워 · 무거워") 및 르 불규칙 ("불러 · 몰라 · 잘라 · 흘러") — 모음조화(ㅏ/ㅗ→라, 그 외→러)와 외래어(달러·컬러·킬러·딜러 등) 제외
     const bw = w.match(/^(.+)[워와](?:서|도|야|요)?$/);
     // "-와"로 잇는 ㅂ 불규칙은 돕다 · 곱다 둘뿐이다 — 나머지 "…와"는 명사에 붙은 조사다
-    if (bw && (!/와(?:서|도|야|요)?$/.test(w) || /^(?:도|고)$/.test(bw[1]))) { const h = sylOf(bw[1].slice(-1)); if (h && h.jong === 0 && h.jung !== 20) add(bw[1].slice(0, -1) + sylMake(h.cho, h.jung, 17)); }
+    if (bw && (!/와(?:서|도|야|요)?$/.test(w) || /^(?:도|고)$/.test(bw[1]))) {
+        const h = sylOf(bw[1].slice(-1));
+        // "-워"는 "-우다" 움직씨의 이음꼴이기도 하다 ("싸워 · 배워 · 세워" → 싸우 · 배우 · 세우) — 아는 ㅂ 그림씨가 아니면 그 꼴을 먼저 낸다
+        const bAdj = B_ADJ.has(bw[1]) || /(?:스러|로|다)$/.test(bw[1]);
+        if (h && h.jong === 0 && /워(?:서|도|야|요)?$/.test(w) && !bAdj) light(`${bw[1]}우`);
+        if (h && h.jong === 0 && h.jung !== 20) add(bw[1].slice(0, -1) + sylMake(h.cho, h.jung, 17));
+    }
+    // "-돼"는 되 + 어가 줄어든 꼴 ("안돼 · 잘돼서" → 안되 · 잘되)
+    { const dwae = w.match(/^(.+)돼(?:서|도|야|요)?$/); if (dwae) light(`${dwae[1]}되`); }
+    // 받침 뒤의 "-는"은 움직씨의 꾸밈꼴이다 ("먹는 · 웃는 · 읽는") — 받침 있는 이름씨에는 "은"이 붙는다. 지난 일 받침(ㅆ)과 "있 · 없"은 뺀다
+    { const nn = w.match(/^(.+)는$/), j = nn && sylOf(nn[1].slice(-1)); if (j && j.jong > 0 && j.jong !== 8 && j.jong !== 20 && j.jong !== 4 && !/[없]$/.test(nn[1])) light(nn[1]); }
     const RL_LOAN = new Set(['달러', '컬러', '킬러', '딜러', '셀러', '롤러', '힐러', '필러', '쿨러', '텔러', '볼러', '스텔라', '빌라', '콜라', '벨라']);
     const rl = !RL_LOAN.has(w) && w.match(/^(.+)([러라])(?:서|도|야|요)?$/);
     if (rl) {
@@ -802,7 +818,7 @@ const KO_CASE_MULTI: [string, number][] = [
     ['와는', 2], ['과는', 1], ['와도', 2], ['과도', 1], ['로는', 2], ['로도', 2],
     ['까지', 0], ['부터', 0], ['처럼', 0], ['보다', 0], ['라고', 2], ['이랑', 1], ['하고', 0], ['마다', 0], ['이나', 1], ['라도', 2],
 ]; // 0 받침 무관 · 1 받침 있는 말 뒤 · 2 받침 없는 말 뒤 · 3 받침 있는 말 뒤(ㄹ 받침 제외)
-const KO_KEEP_I_NOUN = /(?:고양이|호랑이|부엉이|거북이|어린이|목걸이|귀걸이|손잡이|떡볶이|개구리|꾀꼬리)$/;
+const KO_KEEP_I_NOUN = /(?:고양이|호랑이|부엉이|거북이|어린이|목걸이|귀걸이|손잡이|떡볶이|개구리|꾀꼬리|원숭이|지팡이|곰팡이|달팽이|올챙이|지렁이|구렁이|몽둥이|주둥이|엉덩이|궁둥이|젊은이|늙은이|종이|놀이|먹이|깜빡이|옷걸이|책꽂이|재떨이|손톱깎이)$/;
 const KO_TWO_I_NOUN = new Set(['종이', '길이', '높이', '깊이', '넓이', '놀이', '먹이', '벌이', '풀이', '살이', '맞이', '몰이']);
 const KO_VERB_END_LONG = /(?:면서|려고|으려고|도록|지만|는데|더니|니까|으니까|거든|잖아|구나|더라|던가|던지|는지|을까|을지|다면|다며|다고|다는|다가|느라|려다|자마자|더라도|려니|는걸|는구나|는군|는대|는래)$/;
 const KO_VERB_EU_END = /(?:으면|으니|으며|으나|으므로|을수록|으려)$/;
@@ -1233,10 +1249,10 @@ export function pledgeHeldBack(l: { status?: string; manual?: boolean; priority?
  */
 export function splitClosedLine(raw: unknown): { text: string; closed: string[]; stale: string[] } {
     const closed: string[] = [], stale: string[] = [];
-    const text = String(raw ?? '').replace(/^[ \t]*CLOSED[ \t]*[:：](.*)$/gim, (m: string, rest: typeof m) => {
+    const text = String(raw ?? '').replace(/^[ \t>*_#-]*CLOSED[*_ \t]*[:：](.*)$/gim, (m: string, rest: typeof m) => {
         for (const tag of String(rest).toLowerCase().match(/\bo\d{1,2}\b/g) || []) if (!closed.includes(tag)) closed.push(tag);
         return '';
-    }).replace(/^[ \t]*STALE[ \t]*[:：](.*)$/gim, (m: string, rest: typeof m) => {
+    }).replace(/^[ \t>*_#-]*STALE[*_ \t]*[:：](.*)$/gim, (m: string, rest: typeof m) => {
         // "STALE: s2, m1" — 이 구간을 읽고 보니 더는 맞지 않는 상태·물건·기억 (같은 호출에 얹어 묻는다)
         for (const tag of String(rest).toLowerCase().match(/\b[smirp]\d{1,2}\b/g) || []) if (!stale.includes(tag)) stale.push(tag);
         return '';
@@ -1373,6 +1389,8 @@ export function ungroundedFigures(text: unknown, source: unknown): string[] {
         const s = String(t ?? '').normalize('NFKC');
         const out: string[] = s.replace(/(\d),(?=\d{3})/g, '$1').match(/\d+(?:\.\d+)?/g) || [];
         for (const m of s.match(/[零〇一二两兩三四五六七八九十百千万萬]{2,}/g) || []) { const v = cjkNumber(m); if (v) out.push(v); }
+        // 한글로 적은 수("오백만 원")도 숫자로 세어 견준다 — 원문이 한글로 적은 수를 요약이 숫자로 옮긴 것은 지어낸 숫자가 아니다
+        for (const f of koNumberForms(s)) { const d = f.match(/\d+/); if (d) out.push(d[0]); }
         return out;
     };
     const have = new Set(digits(source));
@@ -1533,7 +1551,9 @@ export function rareQueryWords(queryText: unknown, docs: string[], { share = 0.0
         const bare = /^[가-힣]{3,}님$/.test(raw) ? raw.slice(0, -1) : '';
         for (const word of bare ? [raw, bare] : [raw]) {
             let df = 0;
-            for (const d of docs) { if (d.includes(word) && ++df > limit) break; }
+            // 짧은 로마자 낱말은 낱말로 설 때만 센다 — "tea"를 "instead · steady · tears" 속에서 세면 드문 낱말이 흔한 낱말로 보여 빠진다
+            const whole = /^[a-z]{2,5}$/.test(word) ? new RegExp(`(?<![a-z])${word}(?:s|es|ed|ing)?(?![a-z])`) : null;
+            for (const d of docs) { if ((whole ? whole.test(d) : d.includes(word)) && ++df > limit) break; }
             if (df >= 1 && df <= limit) { out.push({ word, idf: Math.log((n + 1) / df) }); break; }
             if (df > limit) break;
         }
@@ -1573,6 +1593,10 @@ const NEGATION_RE = /((?:^|\s)못(?:\s|[하한해했할])|\S지\s?못|않|없|�
 export function negated(text: unknown): boolean {
     return NEGATION_RE.test(String(text ?? ''));
 }
+
+// 뜻을 뒤집는 말 — 한쪽에만 있으면 글이 거의 같아도 반대말이다 ("완전한 신뢰" ≠ "완전한 신뢰 붕괴", "믿게 되었다" ≠ "안 믿게 되었다")
+const TURNED_RE = /붕괴|상실|파탄|무너[지졌짐진]|깨[지졌짐진]|잃[었음은고]|사라[지졌짐진]|끝[났남난]|식[었음은]|철회|거두[었음]|\b(?:lost|broken|gone|collapsed?|ended|shattered|faded)\b/i;
+export const turnedSense = (t: unknown): boolean => negated(t) || TURNED_RE.test(String(t ?? ''));
 
 /** 부정하는 말을 뗀다 — "마시지 않는다" → "마시", "cannot swim" → "swim" */
 export function stripNegation(text: unknown): string {
@@ -1779,9 +1803,23 @@ const nameSkeleton = (name: unknown): string => {
 const hasHangul = (s: string) => /[가-힣]/.test(s), plainLatin = (s: string) => /[a-z]/i.test(s) && !/[^\x00-\x7fÀ-ɏ]/.test(s), hasKana = (s: string) => /[\u3041-\u3096\u30A1-\u30FC]/.test(s);
 const scriptClass = (s: string) => (hasHangul(s) ? 'ko' : hasKana(s) ? 'ja' : plainLatin(s) ? 'la' : '');
 /** 서로 다른 글자(한글 · 가나 · 로마자)로 적은 두 이름이 같은 이름의 다른 표기로 보이는가 — 후리가나 표기(桜(さくら))는 읽는 법으로도 본다 */
+/**
+ * 이름에 자주 쓰이는 한자의 한국어 소리 (성씨 · 이름 글자 · 호칭 글자). 간체 · 번체를 함께 싣고, 두음법칙으로 갈리는 소리는 둘 다 적는다.
+ * 같은 사람이 한자 이름과 한글 이름으로 따로 적혔는지 볼 때만 쓴다 — 글을 바꾸지 않는다
+ */
+const HAN_NAME_SOUNDS = new Map("金김금 李이리 朴박 崔최 鄭정 郑정 姜강 趙조 赵조 尹윤 張장 张장 林임림 韓한 韩한 吳오 吴오 徐서 申신 權권 权권 黃황 黄황 安안 宋송 柳유류 劉유류 刘유류 全전 洪홍 高고 文문 梁양량 孫손 孙손 裵배 裴배 白백 許허 许허 南남 沈심 盧노로 卢노로 河하 郭곽 成성 車차 车차 朱주 禹우 具구 閔민 闵민 兪유 俞유 陳진 陈진 池지 嚴엄 严엄 蔡채 元원 千천 方방 孔공 康강 玄현 咸함 卞변 廉염렴 楊양 杨양 邊변 边변 呂여려 吕여려 秋추 魯노로 鲁노로 都도 蘇소 苏소 愼신 石석 宣선 薛설 馬마 马마 吉길 周주 延연 房방 魏위 表표 明명 奇기 潘반 羅나라 罗나라 王왕 琴금 玉옥 陸육륙 陆육륙 印인 孟맹 諸제 诸제 葛갈 牟모 蔣장 蒋장 卓탁 鞠국 余여 秦진 魚어 鱼어 殷은 片편 丁정 龍용룡 龙용룡 芮예 慶경 庆경 奉봉 史사 夫부 皇황 甫보 賈가 贾가 卜복 太태 睦목 晉진 晋진 邢형 桂계 杜두 智지 陰음 阴음 溫온 温온 董동 章장 景경 夏하 胡호 毛모 錢전 钱전 彭팽 曹조 曺조 袁원 鄧등 邓등 馮풍 冯풍 傅부 曾증 蕭소 萧소 田전 程정 謝사 谢사 鍾종 钟종 汪왕 任임 范범 範범 姚요 鄒추 邹추 熊웅 郝학 邵소 龔공 龚공 萬만 万만 段단 雷뢰뇌 侯후 賀하 贺하 顧고 顾고 郎랑낭 關관 关관 司사 歐구 欧구 陽양 阳양 上상 官관 西서 門문 门문 東동 东동 公공 慕모 容용 令영령 狐호 尉위 遲지 迟지 宇우 獨독 独독 孤고 端단 木목 百백 里리이 甘감 管관 荀순 典전 龐방 庞방 甄견 貂초 蟬선 蝉선 雲운 云운 亮량양 備비 备비 羽우 飛비 飞비 操조 策책 瑜유 布포 紹소 绍소 術술 术술 堅견 坚견 肅숙 肃숙 蒙몽 遜손 逊손 懿의 昭소 師사 师사 炎염 忠충 超초 岱대 維유 维유 禪선 禅선 統통 统통 庶서 嘉가 彧욱 攸유 褚저 韋위 韦위 遼료요 辽료요 郃합 淵연 渊연 惇돈 仁인 丕비 植식 叡예 睿예 芳방 髦모 奐환 奂환 泰태 順순 顺순 宮궁 宫궁 登등 琮종 琦기 璋장 焉언 騰등 腾등 遂수 松송 繇요 會회 会회 艾애 德덕 英영 俊준 秀수 賢현 贤현 浩호 哲철 民민 敏민 永영 泳영 正정 貞정 贞정 淑숙 姬희 熙희 喜희 善선 美미 恩은 惠혜 慧혜 珍진 眞진 真진 鎭진 镇진 鎬호 镐호 赫혁 奎규 圭규 基기 起기 相상 尙상 尚상 聖성 圣성 誠성 诚성 星성 世세 洙수 守수 壽수 寿수 承승 勝승 胜승 昇승 升승 時시 时시 始시 信신 新신 雅아 娥아 愛애 爱애 蓮연련 莲연련 妍연 姸연 榮영 荣영 映영 禮예례 礼예례 藝예 艺예 完완 勇용 祐우 佑우 雨우 旭욱 雄웅 源원 媛원 苑원 月월 有유 裕유 潤윤 润윤 允윤 銀은 银은 義의 义의 益익 寅인 日일 一일 逸일 子자 慈자 在재 載재 载재 宰재 才재 靜정 静정 廷정 庭정 晶정 濟제 济제 祚조 宗종 柱주 珠주 準준 准준 中중 重중 志지 知지 芝지 燦찬 灿찬 昌창 彩채 天천 淸청 清청 青청 靑청 春춘 澤택 泽택 弼필 學학 学학 漢한 汉한 海해 香향 憲헌 宪헌 鉉현 铉현 炫현 亨형 炯형 好호 豪호 虎호 弘홍 和화 華화 华화 花화 煥환 焕환 桓환 孝효 曉효 晓효 勳훈 勋훈 輝휘 辉휘 少소 年년연 女녀여 生생 先선 老노로 大대 小소 山산 水수 風풍 风풍 光광 國국 国국 人인 氏씨 君군 主주 帝제 后후 妃비 冬동 黑흑 紅홍 红홍 綠록녹 绿록녹 紫자 雪설 夜야 霜상 霞하 露로노 蘭란난 兰란난 梅매 菊국 竹죽 鶴학 鹤학 鳳봉 凤봉 麟린인 龜구귀 龟구귀 灰회 衣의 伯백 叔숙 仲중 季계 兄형 弟제 姉자 妹매 父부 母모 爺야 爷야 婆파 翁옹 娘낭랑 姐저 哥가".split(" ").map((t): [string, string[]] => { const cs = [...t]; return [cs[0], cs.slice(1)]; }));
+/** 한자로만 적힌 이름과 한글로만 적힌 이름이 글자마다 같은 소리인가 (글자 수가 같아야 한다) */
+function hanReadsAs(han: string, hangul: string): boolean {
+    const hs = [...han], ks = [...hangul];
+    if (!hs.length || hs.length !== ks.length) return false;
+    return hs.every((c, i) => (HAN_NAME_SOUNDS.get(c) || []).includes(ks[i]));
+}
+const ALL_HAN_RX = /^[\u3400-\u9FFF]+$/, ALL_HANGUL_RX = /^[\uAC00-\uD7A3]+$/;
 export function crossScriptSame(a: unknown, b: unknown): boolean {
     const x = String(a ?? '').trim(), y = String(b ?? '').trim();
     if (!x || !y) return false;
+    if (ALL_HAN_RX.test(x) && ALL_HANGUL_RX.test(y) && hanReadsAs(x, y)) return true;
+    if (ALL_HAN_RX.test(y) && ALL_HANGUL_RX.test(x) && hanReadsAs(y, x)) return true;
     const fx = extractFuriganaForms(x), fy = extractFuriganaForms(y);
     for (const ax of fx) {
         const sx = scriptClass(ax);
@@ -1875,7 +1913,14 @@ function koBelowMan(s: string): number | null {
 export function koNumberForms(text: unknown): string[] {
   const out: string[] = [];
   // 앞에 다른 한글이 붙어 있으면 수의 머리가 아니다 ("수천만 원"의 "천만")
-  for (const m of String(text || '').matchAll(/(?<![가-힣])([일이삼사오육칠팔구십백천]+)(만|억)?\s?(원|명|살|개|번|년|달러|평|층|시간|분|퍼센트|프로)?/g)) {
+  // "삼만 오천 원" — 만 단위와 그 아래가 이어진 수는 한 수다 (뒤쪽 "오천 원"만 읽어 5000으로 적지 않는다)
+  const joined = /(?<![가-힣])([일이삼사오육칠팔구십백천]+)만\s?([일이삼사오육칠팔구십백천]+)\s?(원|명|개|번|년|달러|평)/g;
+  const rest = String(text || '').replace(joined, (m: string, hi: string, lo: string) => {
+    const a = koBelowMan(hi), b = koBelowMan(lo);
+    if (a && b) { out.push(String(a * 10000 + b)); return ' '; }
+    return m;
+  });
+  for (const m of rest.matchAll(/(?<![가-힣])([일이삼사오육칠팔구십백천]+)(만|억)?\s?(원|명|살|개|번|년|달러|평|층|시간|분|퍼센트|프로)?/g)) {
     const [, lo, big, counter] = m;
     if ([...lo].some(ch => ch in KO_UNIT)) { if (!(counter || (big && [...lo].length >= 2))) continue; }   // "천만에 · 백일"
     else if (!big || (big === '만' && !counter)) continue;   // 자릿수 말 없이 한 자리 수뿐이면("오만 원 · 일억") 만 · 억이 붙어야 수다. "이만"은 부사이기도 해서 세는 말이 뒤따를 때만

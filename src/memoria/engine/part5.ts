@@ -15,7 +15,7 @@ import { stripPhrases, pushRecallHistory, findConflicts, isEndedValue, wordsOf, 
 import { cueNameList, summaryScriptWithoutNames } from './lexicon';
 import { mainScript, savedAt } from './base';
 import type { Claim, Conflict } from '../craft';
-import { VOLATILE } from './base';
+import { VOLATILE, settleSummaryShelves } from './base';
 import { hostNoteOf, liftTies } from './ties';
 
 /** 견줄 기록 한 줄 — src: 어디서 왔나, name: 상태의 인물 · 캐논의 키 · 인물 카드의 이름, field: 상태 칸 · 카드 칸 · 기억 종류, show: 화면에 보일 값 */
@@ -444,7 +444,9 @@ export const part5: Part5 & ThisType<MemoryApi> = {
     const data = JSON.stringify(copy(mem)), bytes = new Blob([data]).size; if (bytes > 16 * 1024 * 1024) return null;
     const key = 'memcp:' + mem.id, rec: CheckpointRow = (await DB.get('kv', key) as CheckpointRow | undefined) || { id: key, list: [] };
     const point: CheckpointPoint = { id: uid(), label: String(label).slice(0, 100), at: now(), turn: mem.turns.length, bytes, data }; let total = 0;
-    rec.list = [point, ...(rec.list || [])].slice(0, 3).filter(p => (total += p.bytes || 0) <= 40 * 1024 * 1024 || p === point);
+    // 바로 앞 지점과 서고가 똑같으면(작업을 연달아 눌렀을 때) 같은 것을 두 벌 두지 않는다 — 새 이름표로 갈아 끼운다
+    const earlier = (rec.list || []).filter((p, i) => !(i === 0 && p.data === data));
+    rec.list = [point, ...earlier].slice(0, 3).filter(p => (total += p.bytes || 0) <= 40 * 1024 * 1024 || p === point);
     await DB.put('kv', rec); emit('memory:checkpoint', mem.id);
     return point;
   },
@@ -482,7 +484,9 @@ export const part5: Part5 & ThisType<MemoryApi> = {
     }
     for (const b of m.bonds) b.log = list(b.log).filter(e => e && typeof e.stage === 'string' && e.stage.trim());
     m.bonds = m.bonds.filter(b => typeof b.from === 'string' && typeof b.to === 'string' && b.from.trim() && b.to.trim() && b.log.length && ekey(b.from) !== ekey(b.to));
-    if (!data.bondRev) { for (const b of m.bonds) this.compactBondLog(b); } m.bondRev = 1;
+    if (!data.bondRev) { for (const b of m.bonds) this.compactBondLog(b); }
+    if ((Number(data.bondRev) || 0) < 3) { for (const b of m.bonds) this.untangleBondLog(b); } m.bondRev = 3;   // 옛 턴을 나중에 기록해 뒤집힌 관계선을 한 번 바로잡는다
+    settleSummaryShelves(m); this.splitNameShelves(m);
     m.chunked = Math.min(+m.chunked || 0, m.turns.length); syncDaysToDates(m.turns); m.clockDays = m.turns.reduce((a, t) => a + (t.days || 0), 0);
     return m;
   },

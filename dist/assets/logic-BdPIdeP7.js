@@ -1,0 +1,1 @@
+export{vt as cfg,Tt as translate}from"./boot-D10R5Jdo.js";

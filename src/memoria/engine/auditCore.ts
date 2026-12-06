@@ -1,7 +1,7 @@
 // 검사의 순수한 부분 — 모델을 부르지 않는다: 어긋난 곳의 근거 확인, 「지금」 쪽 바로잡기 메모, 요약의 번호 · 날짜 · 이름 점검과 한 번에 고치기, 채점 · 수정 답 읽기
 import { msgText } from '../../lib/core';
 import type { Cfg, Mem, Msg, Summary } from '../types';
-import { cleanMultiline, cleanStr, mesHashOf, sanitizeRecord } from './base';
+import { fitSummary, cleanStr, mesHashOf, sanitizeRecord } from './base';
 import { parseRecord } from '../scene';
 import { dayDiff, isIsoDate, parseStoryDate, storyDatesOf } from '../calendar';
 import { mentions, nameKey, strayPeople } from '../people';
@@ -28,6 +28,8 @@ export interface AuditState {
   grade?: GradeReport | null;
   /** 채점한 요약 → 그때의 글 해시 · 마지막으로 채점했을 때의 요약 수 · 자동 채점이 이미 본 점검 결과 */
   graded?: Record<string, string>; gradeCount?: number; gradeSeen?: string;
+  /** 잘렸거나 비어 있어 묻지 않고 다시 쓰게 한 요약 (요약마다 한 번만) */
+  mendTried?: string[];
   /** 다음 요약 때 채울 범위 (턴 번호, 0부터) */
   gaps?: [number, number][]; gapsAt?: number;
   /** 「괜찮아요」로 넘긴 점검 항목 */
@@ -119,7 +121,9 @@ export function readFindings(raw: unknown, win: DriftWin[], rows: EvidRow[], sho
   const by = new Map(win.map(w => [w.no, w])), shownSq = squash(shown), seen = new Set<string>(), out: DriftFinding[] = [];
   for (const x of Array.isArray(raw) ? raw as (Record<string, unknown> | null)[] : []) {
     if (!x || typeof x !== 'object') continue;
-    const no = Number(String(x.n ?? x.no ?? x.number ?? '').replace(/[^\d]/g, '')), w = by.get(no); if (!w) continue;
+    const digits = String(x.n ?? x.no ?? x.number ?? '').replace(/[^\d]/g, '');
+    if (!digits) continue;   // 번호를 비운 줄은 어느 답의 것인지 모른다 — 0번 답에 붙이지 않는다
+    const no = Number(digits), w = by.get(no); if (!w) continue;
     const text = cleanStr(x.problem ?? x.text, 300); if (!text) continue;
     const quote = cleanStr(x.quote, 240), evidence = cleanStr(x.evidence, 300), q = squash(quote), key = `${no}|${q || squash(text)}`;
     if (seen.has(key)) continue; seen.add(key);
@@ -207,11 +211,15 @@ export function sumChecks(mem: Mem, msgs: Msg[], known: string[] = []): SumIssue
   for (const x of valid) {
     const text = String(x.s.text || '').trim(), turns = mem.turns.slice(x.s.from, x.s.to + 1), notes = turns.filter(t => t.digest && !t.failed), size = notes.reduce((a, t) => a + String(t.digest).length, 0);
     if (!text) { out.push({ key: `empty:${x.s.id}`, type: 'empty', fix: '', sum: x.s.id, from: x.from, to: x.to }); continue; }
-    if ((text.length < 40 && notes.length >= 2) || (size >= 600 && text.length < size * 0.06)) out.push({ key: `short:${x.s.id}:${text.length}`, type: 'short', fix: '', sum: x.s.id, from: x.from, to: x.to, n: text.length });
-    // 예전 글자 수 상한(2000 · 2400 · 2800)에 걸려(끝이 공백이면 몇 자 짧다) 문장 한가운데서 끊긴 요약 — 끝의 OPEN 줄까지 잃었다
-    if ([2000, 2400, 2800].some(cap => text.length <= cap && text.length >= cap - 3) && !/[.!?。！？…)\]"'”’]$/.test(text)) out.push({ key: `cut:${x.s.id}`, type: 'cut', fix: '', sum: x.s.id, from: x.from, to: x.to });
+    if (!x.s.saga && ((text.length < 40 && notes.length >= 2) || (size >= 600 && text.length < size * 0.06))) out.push({ key: `short:${x.s.id}:${text.length}`, type: 'short', fix: '', sum: x.s.id, from: x.from, to: x.to, n: text.length });
+    // 상한에서 잘린 글: 상한 길이에 딱 걸려 문장이 끊겼거나(라틴 글은 상한이 1.8배), 줄거리만 길게 있고 맺는 줄(SHIFTS · OPEN)이 없이 문장 중간에서 끝난 것
+    const openEnd = !/[.!?。！？…)\]"'”’]$/.test(text);
+    // 띄어 쓰는 글은 낱말 경계까지 물러나 잘려 상한보다 몇 자 더 짧다
+    const atCap = [2000, 2400, 2800].some(cap => text.length <= cap && text.length >= cap - 3) || [3600, 4320, 5040].some(cap => text.length <= cap && text.length >= cap - 16);
+    const noClose = text.length >= 1400 && /^\s*PLOT\s*[:：]/im.test(text) && !/^\s*(?:SHIFTS|OPEN)\s*[:：]/im.test(text);
+    if (openEnd && (atCap || noClose)) out.push({ key: `cut:${x.s.id}`, type: 'cut', fix: '', sum: x.s.id, from: x.from, to: x.to });
     const when = parseRecord(text).when;
-    if (when) {
+    if (when && !x.s.saga) {
       const said = daysSaid(when), onFile = dayAt.slice(x.s.from, x.s.to + 1).filter(Boolean);
       if (said.length && onFile.length) { const lo = Math.min(...onFile), hi = Math.max(...onFile); if (said.every(d => d < lo - 1 || d > hi + 1)) out.push({ key: `date:${x.s.id}:${said[0]}:${lo}`, type: 'date', fix: '', sum: x.s.id, from: x.from, to: x.to, said: String(said[0]), real: lo === hi ? String(lo) : `${lo}–${hi}`, what: 'day' }); }
       const real = dates.slice(x.s.from, x.s.to + 1).filter(isIsoDate), read = real.length ? parseStoryDate(when, real[0]) : '';
@@ -285,7 +293,7 @@ export function readGrade(raw: unknown, tags: Map<string, SumSec>): GradeItem[] 
 export function readRepair(reply: unknown, cap: (tag: string) => number): Map<string, string> {
   const out = new Map<string, string>(), src = String(reply ?? '').replace(/\r/g, ''), re = /^[ \t]*={2,}[ \t]*\[?(S\d+)\]?[ \t]*={2,}[ \t]*$/gim, marks: { tag: string; at: number; end: number }[] = [];
   for (const m of src.matchAll(re)) marks.push({ tag: m[1].toUpperCase(), at: m.index!, end: m.index! + m[0].length });
-  marks.forEach((k, i) => { const body = cleanMultiline(sanitizeRecord(src.slice(k.end, marks[i + 1]?.at ?? src.length)), cap(k.tag)); if (body && !out.has(k.tag)) out.set(k.tag, body); });
+  marks.forEach((k, i) => { const body = fitSummary(sanitizeRecord(src.slice(k.end, marks[i + 1]?.at ?? src.length)), cap(k.tag)); if (body && !out.has(k.tag)) out.set(k.tag, body); });
   return out;
 }
 export type RepairBad = '' | 'empty' | 'refused' | 'shrunk' | 'fields';

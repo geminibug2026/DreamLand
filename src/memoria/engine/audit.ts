@@ -5,7 +5,7 @@ import { tokens } from '../../lib/engine';
 import { t as tr, getLang } from '../../i18n';
 import type { CheckIssue, ChatM, Cfg, Mem, Msg } from '../types';
 import { Memory } from './memory';
-import { G, PACKET_FOOTER, PACKET_HEADER, cleanMultiline, cleanStr, mesHashOf, parseLoose, sanitizeRecord, visibleProse } from './base';
+import { G, PACKET_FOOTER, PACKET_HEADER, cleanMultiline, fitSummary, cleanStr, mesHashOf, parseLoose, sanitizeRecord, visibleProse } from './base';
 import { withDeadline } from '../craft';
 import { applySumFix, checkEveryOf, checkModeOf, evidenceRows, excerptsFor, gradeEveryOf, liveFindings, pendingGaps, readFindings, readGrade, readRepair, repairBad, repliesSince, sumChecks, sumSecs, textHash, NOTE_REPLIES } from './auditCore';
 import type { AuditState, CheckMode, DriftFinding, DriftReport, DriftSrc, DriftWin, GradeReport, SumIssue, SumSec } from './auditCore';
@@ -254,23 +254,23 @@ export const Auditor = {
       return report;
     }));
   },
-  /** 고쳐 달라고 보낼 요약 — 채점에 걸린 것(그 뒤로 글이 바뀌지 않은 것)과 비었거나 너무 짧은 것. 넷까지 */
-  repairPlan(chat: ChatM, mem: Mem, msgs: Msg[]): { x: SumSec; notes: string[]; refs: number[]; weak: boolean }[] {
+  /** 고쳐 달라고 보낼 요약 — 채점에 걸린 것(그 뒤로 글이 바뀌지 않은 것)과 비었거나 너무 짧은 것. 넷까지. only: 이 요약들만 */
+  repairPlan(chat: ChatM, mem: Mem, msgs: Msg[], only: Set<string> | null = null): { x: SumSec; notes: string[]; refs: number[]; weak: boolean }[] {
     const st = mem.audit || {}, items = st.grade?.items || [], done = new Set(st.grade?.fixed || []), weak = new Set(this.sumIssues(chat, mem, msgs).list.filter(i => i.type === 'short' || i.type === 'empty' || i.type === 'cut').map(i => i.sum));
     return sumSecs(mem, msgs).filter(x => x.from > 0).map(x => {
       const mine = done.has(x.s.id) || st.graded?.[x.s.id] !== textHash(x.s.text) ? [] : items.filter(i => i.sum === x.s.id);
       return { x, weak: weak.has(x.s.id), refs: mine.flatMap(i => i.refs), notes: [...mine.map(i => `(${i.kind}) ${i.text}${i.refs.length ? ` [${i.refs.map(n => `#${n}`).join(', ')}]` : ''}`), ...(weak.has(x.s.id) ? ['(too short or cut off) the record is far shorter than the stretch it covers, or it was cut off mid-sentence at a length limit — write it out in full from the notes and excerpts, ending with its closing lines'] : [])] };
-    }).filter(p => p.notes.length).slice(-4);
+    }).filter(p => p.notes.length && (!only || only.has(p.x.s.id))).slice(-4);
   },
   /**
    * 고쳐 달라고 보내기 (호출 1회) — 걸린 요약만, 그 구간의 턴 기록과 원문 발췌를 함께 보내 다시 쓰게 한다.
    * 받은 글이 훨씬 짧아졌거나 있던 칸이 빠졌으면 그 요약만 한 번 더 시키고, 그래도 그러면 옛 글을 그대로 둔다. 바꾼 요약은 직전 글을 was 에 남긴다 (restore 로 되돌린다).
    * 얼려 둔 장부는 고친 뒤 한 번만 새로 뜬다. 반환 { fixed, kept }: 고친 요약 · 그대로 둔 요약의 id
    */
-  repair(chat: ChatM, mem: Mem, msgs: Msg[], { signal }: { signal?: AbortSignal } = {}): Promise<{ fixed: string[]; kept: string[] } | null> {
+  repair(chat: ChatM, mem: Mem, msgs: Msg[], { signal, only = null }: { signal?: AbortSignal; only?: Set<string> | null } = {}): Promise<{ fixed: string[]; kept: string[] } | null> {
     return track('repair', chat.id, () => Memory.enqueue(async () => {
       await Memory.waitForChatIdle('요약·서고 정리');
-      const plan = this.repairPlan(chat, mem, msgs); if (!plan.length || stale(chat, mem)) return null;
+      const plan = this.repairPlan(chat, mem, msgs, only); if (!plan.length || stale(chat, mem)) return null;
       const who = nameOf(chat), clean = (m: Msg) => visibleProse(msgText(m)), budget = Math.max(2000, Math.floor(9000 / plan.length)), capOf = (x: SumSec) => x.s.saga ? 2800 : x.level === 'arc' ? 2400 : 2000;
       const tagged = plan.map((p, i) => ({ ...p, tag: `S${i + 1}` })), byTag = new Map(tagged.map(p => [p.tag, p]));
       const block = (p: typeof tagged[number], extra = '') => {
@@ -281,7 +281,7 @@ export const Auditor = {
       };
       const ask = async (list: typeof tagged, extra: (p: typeof tagged[number]) => string = () => '') => {
         const reply = await Memory.call(chat, `${REPAIR_PROMPT}\n\n${Memory.languageDirective()}`, list.map(p => block(p, extra(p))).join('\n\n────────\n\n'), 4000, signal, 'summary'), got = readRepair(reply, tag => capOf(byTag.get(tag)?.x || tagged[0].x));
-        if (!got.size && list.length === 1) { const whole = cleanMultiline(sanitizeRecord(reply), capOf(list[0].x)); if (whole) got.set(list[0].tag, whole); }   // 하나만 보냈는데 표시 줄 없이 글만 돌아온 경우
+        if (!got.size && list.length === 1) { const whole = fitSummary(sanitizeRecord(reply), capOf(list[0].x)); if (whole) got.set(list[0].tag, whole); }   // 하나만 보냈는데 표시 줄 없이 글만 돌아온 경우
         return got;
       };
       const good = new Map<string, string>(), bad = new Map<string, string>();
@@ -358,6 +358,14 @@ export const Auditor = {
     // 번호 · 날짜 · 이름 점검 (호출 없음) — 걸린 곳이 달라졌을 때만 일지에 한 줄 남긴다
     const keys = this.sumIssues(chat, mem, msgs).list.map(i => i.key).sort(), seen = keys.join('\u0001'), fresh = seen !== (st.gradeSeen || ''), now = sumCount(mem);
     if (fresh) { st.gradeSeen = seen; await Memory.save(mem); if (keys.length) Memory.logActivity('summary', tr('memoria.audit.log.flagged', { n: keys.length }), { chatId: chat.id }); }
+    // 글자 수 상한에서 잘렸거나 비어 있는 요약은 묻지 않고 다시 쓰게 한다 (한 번에 넷까지 · 호출 1회 · 요약마다 한 번만 — 고치기 전 글은 남아 되돌릴 수 있다).
+    // 잘린 요약은 그 구간의 끝과 맺는 줄(SHIFTS · OPEN)이 없는 채로 장부에 실린다
+    const broken = this.sumIssues(chat, mem, msgs).list.filter(i => i.type === 'cut' || i.type === 'empty').map(i => i.sum).filter((id): id is string => !!id && !(st.mendTried || []).includes(id)).slice(-4);
+    if (broken.length) {
+      st.mendTried = [...(st.mendTried || []), ...broken].slice(-200);
+      await Memory.save(mem);
+      this.repair(chat, mem, msgs, { only: new Set(broken) }).catch(e => Memory.logActivity('error', tr('memoria.audit.log.mendFail', { why: (e as Error)?.message || e }), { chatId: chat.id }));
+    }
     const mode = cfg.gradeMode, graded = () => this.grade(chat, mem, msgs, { auto: true }).then(() => { }, e => { Memory.logActivity('error', tr('memoria.audit.log.gradeFail', { why: (e as Error)?.message || e }), { chatId: chat.id }); });
     if (mode === 'every') { if (st.gradeCount == null) { st.gradeCount = now; await Memory.save(mem); } else if (now - st.gradeCount >= gradeEveryOf(cfg)) await graded(); }
     else if (mode === 'flagged' && fresh && keys.length) await graded();

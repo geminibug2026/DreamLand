@@ -11,6 +11,7 @@ import { Memory } from '../../lib/memory';
 import { chatApi } from '../../chat/actions';
 import { t, locale, fmtNum, has as hasKey } from '../../i18n';
 import { WipeSec } from './Wipe';
+import { runSweep } from './Sweep';
 import { detectSpeechShift } from '../stage';
 import { openRewindDialog } from './RewindModal';
 import * as memMod from '../../lib/memory';
@@ -208,6 +209,7 @@ export function Tools({ st }: { st: StOpen }) {
         } catch (e) { const err = e as Error; if (err.name === 'AbortError') throw err; console.error('[장기기억] 서고 정리 실패:', err); toast(t('memoria.tools.consolidate.fail', { error: err.message || '' }), 'err'); } finally { setCprog(''); }
       })} />
         <DBtn label={t('memoria.tools.regroup.btn')} ic="merge" cls="ghost" title={t('memoria.tools.regroup.btnTitle')} onClick={e => busyBtn(e.currentTarget, async () => { await M.checkpoint(mem, '연대기 병합 전'); const n = await M.regroup(chat, mem); await M.save(mem); toast(n == null ? t('memoria.tools.regroup.none') : t('memoria.tools.regroup.done', { count: n }), n ? 'ok' : ''); st.draw(); })} />
+        <DBtn label={t('memoria.sweep.btn')} ic="feather" cls="ghost" title={t('memoria.sweep.btnTitle')} onClick={e => busyBtn(e.currentTarget, () => runSweep(st, guard))} />
         <span className="mm-progress">{cprog}</span></div></Sec>
     <Sec title={t('memoria.tools.cp.title')} desc={t('memoria.tools.cp.desc')}
       tools={<DBtn label={t('memoria.tools.cp.keep')} ic="mark" cls="ghost" title={t('memoria.tools.cp.keepTitle')} onClick={async () => { if (M.busy()) return toast(t('memoria.tools.cp.busySave'), 'err'); const p = await M.checkpoint(mem, '직접 저장한 서고'); toast(p ? t('memoria.tools.cp.saved') : t('memoria.tools.cp.tooBig'), p ? 'ok' : 'err'); await drawCps(); }} />}>

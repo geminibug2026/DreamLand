@@ -6,12 +6,12 @@ import { quickCall, tokens } from '../../lib/engine';
 import type { MemoryApi } from './api';
 import type { CommitOpts } from './part2';
 import type { Mem, Msg, ChatM, Cfg, MemCheck, Summary, Pledge, CanonRow, StatusRow, RewindPlan, BranchMismatch, RewindResult } from '../types';
-import { BATCH_TOKENS, G, PROMPTS, NARRATOR, PUBLIC_ONLY, LANG_DIRECTIVES, MEMORY_DEFAULTS, SHELVES, PROMPT_KEYS, empty, cache, mesHashOf, mesHashLegacySet, turnMatches, recordableProseCache, cleanStr, getStringHash, untouchedPrompt, transformTags, redoTurns, ekey, visibleProse, sanitizeRecord, cleanMultiline, FOSSIL, fossilShape, parseLoose, parseLooseEx, rollbackOrDrop, statusCache, updateTimers, BUNDLE_SKIP, activityLog, CHAT_IDLE_MAX_WAIT_MS, overrides, audits, lasts, freezes, recallRuns, SETTLED_AT_SUMMARY, PACKET_HEADER, PACKET_FOOTER, savedAt, waitFor, oldestWait, auxInflight } from './base';
+import { BATCH_TOKENS, G, PROMPTS, NARRATOR, PUBLIC_ONLY, LANG_DIRECTIVES, MEMORY_DEFAULTS, SHELVES, PROMPT_KEYS, empty, cache, mesHashOf, mesHashLegacySet, turnMatches, recordableProseCache, cleanStr, getStringHash, untouchedPrompt, transformTags, redoTurns, ekey, visibleProse, sanitizeRecord, cleanMultiline, fitSummary, FOSSIL, fossilShape, parseLoose, parseLooseEx, rollbackOrDrop, statusCache, updateTimers, BUNDLE_SKIP, activityLog, CHAT_IDLE_MAX_WAIT_MS, overrides, audits, lasts, freezes, recallRuns, SETTLED_AT_SUMMARY, PACKET_HEADER, PACKET_FOOTER, savedAt, waitFor, oldestWait, auxInflight } from './base';
 import { storyOnly } from '../guards';
 import * as MP from '../prompts';
 import { findStatusBars, statusOneLine, isPauseDirective, isPauseMessage, verifyIssues, applyVerdicts } from '../scene';
 import { withDeadline, parsePhraseList, BUNDLE_EXCLUDED, resolveBundleName, switchBundle, noteUsage, looksRefused, looksBlocked } from '../craft';
-import { REC_ANY, startsWithFieldLabel, looksLikeAlias, looksLikeAge, mergeTraits } from './base';
+import { REC_ANY, startsWithFieldLabel, looksLikeAlias, looksLikeAge, mergeTraits, settleSummaryShelves } from './base';
 import { isOocText, looksOocReply, attributeQuote } from '../stage';
 import { parseStoryDate } from '../calendar';
 import type { Usage } from '../craft';
@@ -177,6 +177,9 @@ export const part1: Part1 & ThisType<MemoryApi> = {
       if (m.chapters && !m.chunks.length) { m.chunks = m.chapters; m.chunked = m.chaptered || 0; }
       for (const k of SHELVES) if (!Array.isArray(m[k])) m[k] = [];
       if ((m.bondRev || 0) < 1) { for (const b of m.bonds) this.compactBondLog(b); m.bondRev = 1; }   // 같은 단계를 말만 바꿔 여러 칸으로 쌓아 둔 관계선을 한 번 접는다
+      if (m.bondRev < 3) { for (const b of m.bonds) this.untangleBondLog(b); m.bondRev = 3; }   // 옛 턴을 나중에 기록해 뒤집힌 관계선을 한 번 바로잡는다 (턴 차례는 자리가 곧 차례라 따로 펴지 않는다)
+      settleSummaryShelves(m);   // 연대기 사이에 눌러앉은 묶음 요약 · 별칭 칸의 "없음" · 두 번 붙은 시각을 한 번 걷는다
+      this.splitNameShelves(m);   // 함께 있던 사람 칸의 괄호 설명 · 한 칸에 여럿 적힌 기억 주인을 한 번 바로잡는다
       if ((m.tieRev || 0) < 1 || m.shifts != null) liftTies(m);   // 옛 꼴의 인연(종류) · shifts 를 새 꼴(갈래 · 한마디 · 전환점)으로 — 저장은 다음 저장 때
       cache.set(chatId, m);
     }
@@ -526,7 +529,7 @@ export const part1: Part1 & ThisType<MemoryApi> = {
     let fixed = 0;
     const fixText = (obj: TextRow, key: 'text', cap: number) => {
       const before = String(obj[key] || ''); if (!before) return;
-      const after = cleanMultiline(sanitizeRecord(before), cap);
+      const after = fitSummary(sanitizeRecord(before), cap);
       if (after && after !== before) { obj[key] = after; delete obj.av; delete obj.avm; fixed++; }   // 본문이 바뀌었으니 묶음 임베딩은 다음 회상 때 다시 잡는다
     };
     for (const c of mem.chunks || []) fixText(c, 'text', 2000);
@@ -709,7 +712,8 @@ export const part1: Part1 & ThisType<MemoryApi> = {
     const cfg = this.cfg(), mode = cfg.qrMode || 'side';
     if (msg.memSide === true) return true; if (msg.memSide === false) return false;
     // 이야기 밖 대화(OOC): "OOC", "(OOC", "((" 로 시작하는 말과, 그런 질문에 이야기 밖으로 답한 것 — 기록하지 않는다 (설정 skipOoc. 켜고 끌 때마다 다시 본다)
-    if (cfg.skipOoc !== false && (msg.memOoc === true || isOocText(msgText(msg)))) return true;
+    // 답 쪽은 이야기 밖 메모로 시작해도 그 뒤에 장면이 길게 이어지면 이야기다 ("(OOC: 알겠습니다!)" 한 줄 + 긴 장면을 통째로 빼지 않는다)
+    if (cfg.skipOoc !== false && (msg.memOoc === true || (isOocText(msgText(msg)) && (msg.role === 'user' || looksOocReply(msgText(msg)))))) return true;
     if (mode === 'keep') return false;
     if (msg.type === 'comment') return true;
     return mode === 'all' && (msg.type === 'narrator' || msg.viaCommand === true || msg.role === 'system');
