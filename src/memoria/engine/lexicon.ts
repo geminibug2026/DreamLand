@@ -200,17 +200,14 @@ function lineDoc(c: BgLine): LexDoc & { empty?: boolean } {
 export const warmLexDoc = (mem: Mem, m: MemItem) => { memDoc(mem, m); };
 export const warmLexLine = (c: BgLine) => !lineDoc(c).empty;
 export { LEX_BACKGROUND };
+const dfState = new WeakMap<Mem, { wordDf: Map<string, number>; gramDf: Map<string, number>; triDf: Map<string, number>; used: Map<LexDoc, number> }>();
 /** 서고 기억 + 대화 원문(최신 300개)으로 센 낱말 · 조각의 드문 정도. total: 대화 메시지 수 (다시 셀지 가늠한다) */
 export function lexStats(mem: Mem, active: MemItem[], bg: BgLine[], total: number): LexStats {
   // 회상 단서 · 채팅 말 단서 · 인용 · 꼬리표 · 턴 장소가 바뀌어도 다시 센다
   const sig = `${mem.id}|${Math.floor(total / 8)}|${mem.turns?.length || 0}|${active.length}|${active.reduce((n, m) => n + String(m.summary || '').length + (m.entities || []).length + (m.hints || []).length * 7 + (m.cues || []).length * 13 + String(m.quote || '').length + (m.tags || []).length * 3, 0)}`;
   const old = lexCache.get(mem); if (old?.sig === sig) return old;
-  const wordDf = new Map<string, number>(), gramDf = new Map<string, number>(), triDf = new Map<string, number>(), docs = new Map<string, LexDoc>();
-  const count = (d: LexDoc) => {
-    for (const w of d.words) wordDf.set(w, (wordDf.get(w) || 0) + 1);
-    for (const g of d.grams) gramDf.set(g, (gramDf.get(g) || 0) + 1);
-    for (const t of d.tris) triDf.set(t, (triDf.get(t) || 0) + 1);
-  };
+  const docs = new Map<string, LexDoc>(), used = new Map<LexDoc, number>();
+  const count = (d: LexDoc) => { used.set(d, (used.get(d) || 0) + 1); };
   const alive = new Set<string>();
   for (const m of active) { const d = memDoc(mem, m); alive.add(m.id); docs.set(m.id, d); count(d); }
   if (lexDocCache.size > alive.size * 2 + 200) for (const id of lexDocCache.keys()) if (!alive.has(id)) lexDocCache.delete(id);
@@ -222,6 +219,18 @@ export function lexStats(mem: Mem, active: MemItem[], bg: BgLine[], total: numbe
     if (d.empty) continue;
     count(d); n0++;
   }
+  // 드림랜드: 낱말 · 조각 수를 턴마다 처음부터 다시 세지 않는다 — 지난번에 센 글 가운데 빠진 글은 빼고 새 글만 더한다 (센 수는 처음부터 센 것과 같다.
+  // 기억 수천 개를 턴마다 다시 세던 것이 보내기 한 번의 가장 큰 몫이었다)
+  let st = dfState.get(mem);
+  const bump = (d: LexDoc, k: number) => {
+    const add = (df: Map<string, number>, set: Set<string>) => { for (const t of set) { const v = (df.get(t) || 0) + k; if (v > 0) df.set(t, v); else df.delete(t); } };
+    add(st!.wordDf, d.words); add(st!.gramDf, d.grams); add(st!.triDf, d.tris);
+  };
+  if (!st) { st = { wordDf: new Map(), gramDf: new Map(), triDf: new Map(), used: new Map() }; dfState.set(mem, st); }
+  for (const [d, k] of st.used) { const k2 = used.get(d) || 0; if (k > k2) bump(d, k2 - k); }
+  for (const [d, k] of used) { const k1 = st.used.get(d) || 0; if (k > k1) bump(d, k - k1); }
+  st.used = used;
+  const { wordDf, gramDf, triDf } = st;
   const n = active.length + n0, idfOf = new Map<number, number>();
   const idf = (df: number) => { let v = idfOf.get(df); if (v === undefined) { v = Math.log((n + 1) / (df + 0.5)); idfOf.set(df, v); } return v; };
   const norm = (set: Set<string>, df: Map<string, number>) => { let s2 = 0; for (const t of set) { const w = idf(df.get(t) || 0) * lexTermWeight(t); s2 += w * w; } return Math.sqrt(s2) || 1; };

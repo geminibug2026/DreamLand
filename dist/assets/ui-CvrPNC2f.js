@@ -1,0 +1,1 @@
+export{n as PersonPanel}from"./ui-ATA-5a3C.js";
