@@ -22,6 +22,7 @@ import { cueFromQuestion } from './forgot';
 /** 원본 인물 편집 창의 칸 이름 — 값이 이걸로 시작하면 다른 칸의 줄이 잘못 들어온 것이다 */
 const EDIT_LABEL_RE = /^\s*(?:역할|나이|직업|외모|말투|바탕|별칭|특성|관계|달라진 점|남긴 말)\s*[:：]/;
 import { cutReply, dropTies, hostNoteOf, liftTies, moveTies } from './ties';
+import { regroupTypes } from '../ties';
 import { on as onEvent } from '../../lib/core';
 
 /** waitForChatIdle 이 받는 일 이름(한국어 id) → 화면 글 키 */
@@ -178,6 +179,7 @@ export const part1: Part1 & ThisType<MemoryApi> = {
       for (const k of SHELVES) if (!Array.isArray(m[k])) m[k] = [];
       if ((m.bondRev || 0) < 1) { for (const b of m.bonds) this.compactBondLog(b); m.bondRev = 1; }   // 같은 단계를 말만 바꿔 여러 칸으로 쌓아 둔 관계선을 한 번 접는다
       if (m.bondRev < 3) { for (const b of m.bonds) this.untangleBondLog(b); m.bondRev = 3; }   // 옛 턴을 나중에 기록해 뒤집힌 관계선을 한 번 바로잡는다 (턴 차례는 자리가 곧 차례라 따로 펴지 않는다)
+      if (m.bondRev < 4) { regroupTypes(m.bonds); m.bondRev = 4; }   // 서고 v2.31.57: 무리를 옮긴 갈래(경계 → 그 밖)를 적어 둔 관계선에도 한 번 맞춘다
       settleSummaryShelves(m);   // 연대기 사이에 눌러앉은 묶음 요약 · 별칭 칸의 "없음" · 두 번 붙은 시각을 한 번 걷는다
       this.splitNameShelves(m);   // 함께 있던 사람 칸의 괄호 설명 · 한 칸에 여럿 적힌 기억 주인을 한 번 바로잡는다
       if ((m.tieRev || 0) < 1 || m.shifts != null) liftTies(m);   // 옛 꼴의 인연(종류) · shifts 를 새 꼴(갈래 · 한마디 · 전환점)으로 — 저장은 다음 저장 때
@@ -598,7 +600,11 @@ export const part1: Part1 & ThisType<MemoryApi> = {
       if (Array.isArray(c.lines)) c.lines = c.lines.filter(l => l.pinned || !l.msgId || l.msgId !== msgId);
       // 갈아 끼운 줄은 앞 줄로 돌아간다. 앞 줄이 이 답의 것이면 그 앞 줄만 뗀다
       if (Array.isArray(c.growth)) c.growth = c.growth.map(g => { if (g.was?.msgId && g.was.msgId === msgId) g.was = null; return !g.msgId || g.msgId !== msgId ? g : (g.was || null); }).filter((g): g is NonNullable<typeof g> => !!g);
-      if (c.core && c.coreMsgId && c.coreMsgId === msgId && !c.locked) { c.core = ''; c.coreTurn = null; c.coreMsgId = ''; }
+      // 「다시 쓰기」로 새로 적힌 바탕이면 다시 쓰기 전 바탕으로 돌아가고, 다음 기록 때 다시 쓴다
+      if (c.core && c.coreMsgId && c.coreMsgId === msgId && !c.locked) {
+        if (c.redo) { c.rereadAt = c.coreTurn != null ? c.coreTurn + 1 : mem.turns.length; c.core = c.redo.core || ''; c.coreTurn = c.redo.coreTurn ?? null; c.coreMsgId = c.redo.coreMsgId || ''; c.reread = true; }
+        else { c.core = ''; c.coreTurn = null; c.coreMsgId = ''; }
+      }
     }
     // 관계선: 이 턴에 적힌 단계만 걷어낸다 — 그 앞 단계가 다시 현재가 되고, 남는 단계가 없으면 줄 자체가 사라진다.
     // 이 턴이 같은 계단을 고쳐 쓴 것이었으면 고치기 전 글로, 새 계단을 놓은 것이었으면 그 계단을 걷어낸다
@@ -619,7 +625,7 @@ export const part1: Part1 & ThisType<MemoryApi> = {
     for (const l of mem.pledges) for (const h of Array.isArray(l.hist) ? l.hist : []) if (h.turn != null) mv(h as { turn: number }, 'turn');   // 앞선 문구들의 턴
     for (const l of mem.pledges) { for (let x = l.latest; x; x = x.was) mv(x, 'turn'); for (let x = l.due; x; x = x.was) if (x.turn >= 0) mv(x, 'turn'); }   // "지금" 줄 · 기한의 턴 (직접 정한 기한 -1 은 턴 번호가 아니다)
     mem.items.forEach(x => mv(x, 'turn', 'first', 'updated', 'dormant'));
-    for (const c of mem.cast) { mv(c, 'first', 'updated', 'prevTurn', 'coreTurn', 'lookTurn', 'traitCheckedTurn'); for (const x of c.traitsPast || []) mv(x, 'turn'); for (const l of c.lines || []) if (l.msgId) mv(l, 'turn'); for (const g of c.growth || []) { if (g.msgId) mv(g, 'turn'); if (g.was?.msgId) mv(g.was, 'turn'); } }   // 직접 적은 줄(턴 0)은 턴 번호가 아니다
+    for (const c of mem.cast) { mv(c, 'first', 'updated', 'prevTurn', 'coreTurn', 'lookTurn', 'traitCheckedTurn', 'rereadAt'); if (c.redo) mv(c.redo, 'coreTurn'); for (const x of c.traitsPast || []) mv(x, 'turn'); for (const l of c.lines || []) if (l.msgId) mv(l, 'turn'); for (const g of c.growth || []) { if (g.msgId) mv(g, 'turn'); if (g.was?.msgId) mv(g.was, 'turn'); } }   // 직접 적은 줄(턴 0)은 턴 번호가 아니다
     for (const b of mem.bonds || []) for (const e of b.log || []) { mv(e, 'turn'); if (e.was) mv(e.was, 'turn'); }
     for (const b of mem.bonds || []) for (const x of b.said || []) mv(x, 'turn');
     moveTies(mem, sh);

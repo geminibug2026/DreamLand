@@ -11,7 +11,7 @@ import { looksRefused } from '../craft';
 export type CheckMode = 'off' | 'each' | 'batch';
 export type DriftKind = 'fact' | 'knows' | 'address' | 'time';
 export const DRIFT_KINDS: DriftKind[] = ['fact', 'knows', 'address', 'time'];
-export type SrcKind = 'summary' | 'arc' | 'scene' | 'canon' | 'cast' | 'bond' | 'status' | 'pledge' | 'memory' | 'item' | 'ledger';
+export type SrcKind = 'summary' | 'arc' | 'scene' | 'canon' | 'cast' | 'bond' | 'status' | 'pledge' | 'memory' | 'item' | 'milestone' | 'ledger';
 /** 근거가 나온 곳 — from · to 는 메시지 번호(#1부터). 번호를 모르면 없다 */
 export interface DriftSrc { kind: SrcKind; name?: string; from?: number; to?: number }
 /** 어긋난 곳 한 건. ok = 근거 문장을 저장된 기록에서 찾았다 · h = 검사한 글의 해시 (글이 바뀌면 이 건은 지난 일이다) */
@@ -99,7 +99,7 @@ export function evidenceRows(mem: Mem, msgs: Msg[]): EvidRow[] {
   for (const p of mem.pledges) add('pledge', '', [p.summary, p.latest?.text, p.resolution], at(p.msgId));
   for (const m of mem.memories) if (!m.disabled) add('memory', '', [m.summary, m.quote], at(m.msgId));
   for (const it of mem.items) if (!it.disabled) add('item', it.name, [it.name, it.holder, it.meaning, it.status], at(it.msgId));
-  for (const e of mem.milestones) add('item', e.title, [e.title, e.summary], at(e.msgId));
+  for (const e of mem.milestones) add('milestone', e.title, [e.title, e.summary], at(e.msgId));
   return out;
 }
 /** 근거 문장이 든 줄 (없으면 null). 네 글자가 안 되는 근거는 확인한 것으로 치지 않는다 */

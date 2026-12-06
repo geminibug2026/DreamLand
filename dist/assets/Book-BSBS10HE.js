@@ -1,0 +1,1 @@
+export{t as openDiary}from"./Book-C5_NPJ_C.js";

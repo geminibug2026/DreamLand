@@ -16,6 +16,8 @@ TIE READINGS AND PIVOTS (part of this same answer):
 
 /** 갈래 목록을 모델에게 보일 글로 ("friendship:childhood_friend + debt:\"제 말\"") */
 export const typesText = (types?: { group: string; type?: string; custom?: boolean }[]): string => (types || []).map(x => (x.type ? (x.custom ? `${x.group}:"${x.type}"` : `${x.group}:${x.type}`) : x.group)).join(' + ');
+/** 장부에 싣는 갈래 — 무리 이름(선 색깔용)은 빼고 갈래만. "conflict:wary"처럼 무리가 붙으면 첫 만남의 조심스러움도 대립으로 읽힌다 */
+export const namesText = (types?: { group: string; type?: string; custom?: boolean }[]): string => (types || []).map(x => (x.type ? (x.custom ? `"${x.type}"` : x.type.replace(/_/g, ' ')) : x.group)).join(' + ');
 /** 관계선 한 줄 뒤에 붙이는 지금 읽기 (기록 호출의 「Bonds on file」 줄) — 읽기가 없으면 "unread" */
 export function readTag(r: { types?: { group: string; type?: string; custom?: boolean }[]; word?: string }): string {
   const bits = [r.types?.length ? `types ${typesText(r.types)}` : '', r.word ? `word "${r.word}"` : ''].filter(Boolean);

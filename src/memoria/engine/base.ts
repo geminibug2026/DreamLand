@@ -81,7 +81,7 @@ export const MEMORY_DEFAULTS: Cfg = {
   skipOoc: true,            // OOC 로 시작하는 내 말과 그에 대한 AI 의 이야기 밖 대답은 기록하지 않는다 (모델 호출 없음)
   dueDates: true,           // 약속 · 기한을 작중 시간으로 센다 ("D-2", "3일 지남") — 사서 지시에 한 줄이 붙을 뿐 호출은 늘지 않는다
   presentNow: true,         // 장면에 있는 인물의 위치 · 옷차림 · 다친 곳 · 가진 것 · 기분을 사람마다 한 줄로 (모델 호출 없음)
-  addressTerms: true,       // 대사에서 누가 누구를 어떻게 부르는지 모아 장면에 함께 있는 둘 사이의 것만 싣는다 (모델 호출 없음)
+  addressTerms: true,       // 관계선마다 누가 누구를 뭐라고 부르는지 (사서가 적은 것) 싣는다 (모델 호출 없음)
   sceneCards: 0,            // (기본 끔: 옛 장면을 펼쳐 최근 대화 옆에 실으면 모델이 그 시절로 되돌아간다) 떠올린 옛 묶음을 장면 카드(순서대로의 일 · 원문 대사)로 펼치는 수 — 묶음 요약 호출에 함께 받아 두므로 호출은 늘지 않는다 (0 = 끔)
   mindLines: 0,             // (기본 끔: 오래된 속마음이 지금 마음처럼 실린다) 장면 속 인물마다 그 인물이 마음에 둔 것(속마음 기억)을 이 줄 수까지 따로 싣는다 (0 = 끔 · 모델 호출 없음)
   recallVoice: 'natural',   // 지난 일을 꺼내는 정도: quiet 조용히 | natural 자연스럽게 | active 적극적으로
@@ -133,12 +133,14 @@ export const SLOT_ALIASES: Record<string, string> = {
   outfit_state: 'outfit', clothing: 'outfit', clothes: 'outfit', attire: 'outfit', clothing_state: 'outfit', dress: 'outfit',
   emotion: 'mood', emotions: 'mood', feeling: 'mood', feelings: 'mood', emotional_state: 'mood', mood_state: 'mood', mental_state: 'mood',
   posture: 'activity', position: 'activity', pose: 'activity', stance: 'activity', body_position: 'activity',
-  held_items: 'holding', held_item: 'holding', carrying: 'holding', in_hand: 'holding', has_item: 'holding', possession: 'holding', possessions: 'holding', items_held: 'holding',
+  held_items: 'holding', held_item: 'holding', carrying: 'holding', in_hand: 'holding', items_held: 'holding',
   place: 'location', current_location: 'location', whereabouts_now: 'location',
   action: 'activity', current_action: 'activity', ongoing_action: 'activity', doing: 'activity', task: 'activity',
 };
 /** 기록에 이만큼 안 나온 것은 한참 전 일로 본다 · 지어낸 칸은 사람마다 이만큼만 살려 둔다 */
 export const AWAY_TURNS = 40, LOOSE_SLOT_KEEP = 8;
+/** 지어낸 칸이라도 오래가는 것 (암호 · 주소 · 가진 것 · 직함 · 능력 · 맹세 …) — 여덟 줄 상한으로 지나가게 두지 않는다 */
+export const LASTING_SLOT_RX = /pass|code|password|pin\b|address|phone|number|account|key|owns?\b|owned|ownership|possess|property|title|rank|identity|alias|debt|contract|vow|oath|curse|ability|power|skill|job|occupation|home|residence|allegiance|membership/i;
 /** 사서에게 쓰라고 일러 둔 칸 (과 장면 칸). 이 밖의 이름은 사서가 그때그때 지어낸 칸이다 */
 export const STANDARD_SLOTS = new Set(['location', 'whereabouts', 'outfit', 'condition', 'injury', 'mood', 'holding', 'activity', 'goal', 'expression',
   'present', 'date', 'time', 'time_of_day', 'weather', 'relationship', 'appearance']);
@@ -159,7 +161,7 @@ export const BREATHY_LINE_RX = /[아으흐하응]{1,3}[앗읏흣윽응][!….~�
 export const CHARACTER_LINES_MAX = 6, CHARACTER_GROWTH_MAX = 5, BOND_LOG_MAX = 8, BOND_SETTLE_TURNS = 4;
 export const PROMPT_KEYS: string[] = ['archivist', 'supervisor', 'chunk', 'arc'];
 
-export const empty: (id: string) => Mem = id => ({ id, turns: [], memories: [], canon: [], status: [], pledges: [], cast: [], chunks: [], arcs: [], items: [], milestones: [], dossier: [], bonds: [], chunked: 0, consolidatedAt: 0, arcAt: 0, clockDays: 0, bondRev: 3 });
+export const empty: (id: string) => Mem = id => ({ id, turns: [], memories: [], canon: [], status: [], pledges: [], cast: [], chunks: [], arcs: [], items: [], milestones: [], dossier: [], bonds: [], chunked: 0, consolidatedAt: 0, arcAt: 0, clockDays: 0, bondRev: 4 });
 export const cache = new Map<string, Mem>();
 /*
  * 지금 기다리는 사서 호출. 느린 모델은 정상으로도 몇 분 걸리므로 시간이 지났다고 끊지 않는다 —
@@ -459,11 +461,13 @@ export function fitSummary(s: unknown, max = 2000): string {
     const lines: string[] = [];
     for (const line of b.lines) {
       if (line.length + 1 <= room) { lines.push(line); room -= line.length + 1; continue; }
-      if (room > 200 && lines.filter(l => l.trim()).length <= 1) { const part = cutWhole(line, room - 1); lines.push(part); room -= part.length + 1; }
+      // 다 안 들어가는 줄은 남은 자리가 넉넉하면 (몇 번째 줄이든) 낱말 경계까지 싣는다 — 짧은 첫 줄 뒤의 긴 줄 때문에 자리를 통째로 버리지 않게
+      if (room > 200) { const part = cutWhole(line, room - 1); lines.push(part); room -= part.length + 1; }
       room = 0;
       break;
     }
-    kept.set(b, lines.join('\n').trim());
+    const text = lines.join('\n').trim();
+    kept.set(b, /^(?:PLOT\s*[:：])?\s*$/i.test(text) ? '' : text);   // 머리만 남은 "PLOT:"은 싣지 않는다
   }
   return blocks.map(b => kept.get(b)).filter(Boolean).join('\n');
 }
@@ -665,9 +669,11 @@ export function knownName(mem: Pick<Mem, 'cast'> | null | undefined, name: unkno
  * 이름 칸 끝에 딸려 온 괄호 설명을 뗀다 — "Suiren (unconscious)" → "Suiren".
  * 그 표기 그대로 카드에 있으면 두고, 괄호 앞이 아는 이름이거나 괄호 안이 풀어 쓴 말(띄어쓰기)일 때만 뗀다 ("X (clone)" 같은 딴 개체는 그대로)
  */
+/** 괄호가 같은 이름의 딴 개체를 가리키는 말 — "X (clone)", "X (과거)", "X (환영)"은 X가 아니다 */
+const OTHER_SELF_RX = /clone|copy|double|doppel|past|younger|older|child|kid|future|illusion|phantom|ghost|spirit|fake|impostor|imposter|reflection|shadow|avatar|puppet|dream|vision|memory|robot|android|replica|version|alt\b|other self|복제|클론|분신|본체|과거|미래|어린|어릴|젊은|늙은|환영|환상|환각|유령|혼령|가짜|그림자|꿈|기억 속|인형|아바타|복제체|过去|幼年|分身|幻影|幽灵|過去|分身|幻/i;
 export function withoutNote(mem: Pick<Mem, 'cast'> | null | undefined, name: string): string {
   const m = /^(.*?\S)\s*[(（\[]([^()（）\[\]]*)[)）\]]?\s*$/.exec(name);
-  if (!m || !/[(（\[]/.test(name) || knownName(mem, name)) return name;
+  if (!m || !/[(（\[]/.test(name) || knownName(mem, name) || OTHER_SELF_RX.test(m[2])) return name;
   return knownName(mem, m[1]) || /\s/.test(m[2].trim()) ? m[1] : name;
 }
 /**
@@ -711,9 +717,9 @@ export function mergeTraits(base: readonly string[] | null | undefined, add: rea
   return out.slice(0, max);
 }
 /** 특성 칸이 넘치면 처음 적힌 셋(바탕)과 가장 최근 것들을 남긴다 — 앞에서부터 자르면 초반 특성만 남아, 이야기가 드러낸 새 면이 들어올 자리가 없다 */
-/** 특성을 아직 받을 카드인가 — 셋이 차기 전까지만. 잠근 · 치운 카드는 받지 않는다 */
+/** 특성을 아직 받을 카드인가 — 셋이 차기 전까지만 (다시 쓰기를 누른 카드는 새로 받는다). 잠근 · 치운 카드는 받지 않는다 */
 export const TRAITS_SETTLED = 3, TRAITS_FIRST_MAX = 5;
-export const wantsTraits = (card: { locked?: boolean; disabled?: boolean; traits?: string[] }): boolean => !card.locked && !card.disabled && (card.traits || []).length < TRAITS_SETTLED;
+export const wantsTraits = (card: { locked?: boolean; disabled?: boolean; reread?: boolean; traits?: string[] }): boolean => !card.locked && !card.disabled && (!!card.reread || (card.traits || []).length < TRAITS_SETTLED);
 export function capTraits(list: string[], max = 10): string[] {
   return list.length <= max ? list : [...list.slice(0, 3), ...list.slice(-(max - 3))];
 }

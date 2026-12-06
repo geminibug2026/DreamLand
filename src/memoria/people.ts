@@ -1,11 +1,13 @@
 // 장기기억 — 인물 보기 · 이름 정리의 집계 (화면이 읽기만 하는 순수 함수. 서고를 고치지 않는다)
 // 엔진과 같은 이름 접기 규칙(ekey)을 쓰되 엔진을 끌어오지 않는다 — node 로 바로 돌려 볼 수 있게
 import type { Bond, BondStep, CastCard, Item, Mem, MemDim, MemItem, Pledge, StatusRow, Tracker } from './types';
+import { splitPresent } from './scene';
 
 /** 이름 견주기용 열쇠 — 대소문자 · 띄어쓰기 · 점 · 따옴표를 무시한다 (엔진의 ekey 와 같다) */
 export const nameKey = (s: unknown): string => String(s || '').toLowerCase().replace(/[\s._\-'"`]+/g, '').trim();
 const isScene = (n: unknown) => nameKey(n) === 'scene';
-const splitNames = (v: unknown) => String(v || '').split(/[,，、·]+/).map(s => s.trim()).filter(Boolean);
+// 괄호 설명("Suiren (unconscious)") · "A and B"도 사람마다 나눈다 (엔진의 장면 인물 읽기와 같은 규칙)
+const splitNames = (v: unknown) => splitPresent(v);
 
 /** 별칭으로 적힌 이름을 인물 카드의 이름으로 (카드가 없으면 그대로) */
 export function canonOf(mem: Mem, name: unknown): string {

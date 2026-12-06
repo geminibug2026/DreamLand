@@ -12,7 +12,7 @@ import { editMem } from './Memories';
 import { NameTidy } from './NameTidy';
 import { Tr } from './ReaderView';
 import { NoDateNote, TrackerRows, editTracker } from './Trackers';
-import { editBond, editCard, editItemBox, editPledgeBox, editStatusBox } from './World';
+import { RereadNote, editBond, editCard, editItemBox, editPledgeBox, editStatusBox, rereadCard } from './World';
 import { Memory } from '../../lib/memory';
 import * as memMod from '../../lib/memory';
 import * as core from '../../lib/core';
@@ -63,7 +63,7 @@ function Person({ st, row }: { st: StOpen; row: PersonRow }) {
   // ── 변하지 않는 것
   const makeCard = async () => { const card = { id: core.uid(), name, provisional: true, manual: true, first: mem.turns.length, updated: mem.turns.length }; mem.cast.push(card); await M.save(mem); st.draw(); void editCard(st, card); };
   const fact = (label: string, body: ReactNode, ic?: ReactNode) => <div className="mm-pp-kv"><span className="fx-lbl kr">{ic}{label}</span><span className="mm-pp-val">{body}</span></div>;
-  const cardSec = c ? <Group label={t('memoria.people.sec.card')} tools={<Ib name="edit" title={t('common.edit')} onClick={() => editCard(st, c)} />}>
+  const cardSec = c ? <Group label={t('memoria.people.sec.card')} tools={<>{c.locked ? null : <Ib name="refresh" title={t('memoria.world.cast.reread')} onClick={() => rereadCard(st, c)} />}<Ib name="edit" title={t('common.edit')} onClick={() => editCard(st, c)} /></>}>
     <div className="mm-pp-kvs">
       {c.core ? fact(t('memoria.people.card.core'), <Tr>{c.core}</Tr>, <Gi name="anchor" size={11} />) : null}
       {c.appearance ? fact(t('memoria.world.cast.f.appearance'), <Tr>{c.appearance}</Tr>) : null}
@@ -73,6 +73,7 @@ function Person({ st, row }: { st: StOpen; row: PersonRow }) {
       {(c.traits || []).length ? fact(t('memoria.world.cast.f.traits'), <span className="mm-chips">{c.traits!.map((x, i) => <Chip key={i} text={x} />)}</span>) : null}
     </div>
     {!(c.core || c.appearance || c.voice || (c.lines || []).length || (c.growth || []).length || (c.traits || []).length) ? <Blank text={t('memoria.people.card.empty')} /> : null}
+    <RereadNote st={st} c={c} cls="mm-pp-hint" />
   </Group> : <Group label={t('memoria.people.sec.card')}><Blank text={t('memoria.people.card.none')} /><div className="row"><Btn label={t('memoria.people.card.make')} ic="plus" cls="ghost" onClick={() => void makeCard()} /></div></Group>;
 
   // ── 관계: 서로 부르는 말은 대사에서 모은 것 (모델을 부르지 않는다)

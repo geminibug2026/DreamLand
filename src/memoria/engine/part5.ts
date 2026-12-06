@@ -15,8 +15,9 @@ import { stripPhrases, pushRecallHistory, findConflicts, isEndedValue, wordsOf, 
 import { cueNameList, summaryScriptWithoutNames } from './lexicon';
 import { mainScript, savedAt } from './base';
 import type { Claim, Conflict } from '../craft';
-import { VOLATILE, settleSummaryShelves } from './base';
+import { VOLATILE, settleSummaryShelves, fitSummary } from './base';
 import { hostNoteOf, liftTies } from './ties';
+import { regroupTypes } from '../ties';
 
 /** 견줄 기록 한 줄 — src: 어디서 왔나, name: 상태의 인물 · 캐논의 키 · 인물 카드의 이름, field: 상태 칸 · 카드 칸 · 기억 종류, show: 화면에 보일 값 */
 export interface RecordClaim extends Claim { src: 'status' | 'canon' | 'cast' | 'memory'; name: string; field: string; show: string }
@@ -142,7 +143,7 @@ export const part5: Part5 & ThisType<MemoryApi> = {
 - Use ONLY what the archive says. Never invent, never guess, never settle anything the archive leaves open.
 - Merge duplicates. When entries disagree, the newer one wins — state the current situation plainly.
 - Keep these sections in this order, as "## " headings, and drop any that would be empty: Scene Now, Pledges, Canon, Cast, Status Board, Key Past Moments, Hidden Knowledge, Story So Far.
-- Pledges, secrets, and who-knows-what boundaries must survive intact — never drop or soften them. ${narratorMode ? 'Anything under Hidden Knowledge stays there with its exact holder and visibility, marked as narrator reference rather than shared character knowledge. Do not add player-only control restrictions: this chat uses novel co-writing.' : 'Anything under Hidden Knowledge stays there, marked as subtext only.'}
+- Pledges, secrets, and who-knows-what boundaries must survive intact — never drop or soften them. ${narratorMode ? 'Anything under Hidden Knowledge stays there with its exact holder and visibility, marked as narrator reference rather than shared character knowledge. Do not add player-only control restrictions: this chat uses novel co-writing.' : 'Anything under Hidden Knowledge stays there with who knows it — open only among those who know, subtext to everyone else.'}
 - Story So Far is a chronological bullet timeline, one event per bullet, earliest first.
 - Keep quoted dialogue verbatim and names exactly as written.
 - Be compact: clearly shorter than the input, yet lose nothing a future scene would need.
@@ -485,7 +486,8 @@ export const part5: Part5 & ThisType<MemoryApi> = {
     for (const b of m.bonds) b.log = list(b.log).filter(e => e && typeof e.stage === 'string' && e.stage.trim());
     m.bonds = m.bonds.filter(b => typeof b.from === 'string' && typeof b.to === 'string' && b.from.trim() && b.to.trim() && b.log.length && ekey(b.from) !== ekey(b.to));
     if (!data.bondRev) { for (const b of m.bonds) this.compactBondLog(b); }
-    if ((Number(data.bondRev) || 0) < 3) { for (const b of m.bonds) this.untangleBondLog(b); } m.bondRev = 3;   // 옛 턴을 나중에 기록해 뒤집힌 관계선을 한 번 바로잡는다
+    if ((Number(data.bondRev) || 0) < 3) { for (const b of m.bonds) this.untangleBondLog(b); }   // 옛 턴을 나중에 기록해 뒤집힌 관계선을 한 번 바로잡는다
+    if ((Number(data.bondRev) || 0) < 4) regroupTypes(m.bonds); m.bondRev = 4;   // 무리를 옮긴 갈래(경계 → 그 밖)를 적어 둔 관계선에도 맞춘다
     settleSummaryShelves(m); this.splitNameShelves(m);
     m.chunked = Math.min(+m.chunked || 0, m.turns.length); syncDaysToDates(m.turns); m.clockDays = m.turns.reduce((a, t) => a + (t.days || 0), 0);
     return m;
@@ -548,14 +550,17 @@ export const part5: Part5 & ThisType<MemoryApi> = {
    */
   carry(mem, src, label) {
     const n: CarryCount = { summaries: 0, memories: 0, cast: 0, canon: 0, pledges: 0 }, T = 0;
-    for (const s of [...list(src.arcs), ...list(src.chunks)]) { if (!s?.text) continue; mem.arcs.push({ id: 'a' + uid(), from: 0, to: 0, text: cleanMultiline(s.text, 1600), carried: true, carriedFrom: label || '이전 대화' }); n.summaries++; }
-    for (const m of list(src.memories)) {   // 고정/수동 기억만 인계
-      if (!m?.summary || !(m.pinned || m.manual)) continue;
+    for (const s of [...list(src.arcs), ...list(src.chunks)]) { if (!s?.text) continue; mem.arcs.push({ id: 'a' + uid(), from: 0, to: 0, text: fitSummary(s.text, 2400), carried: true, carriedFrom: label || '이전 대화' }); n.summaries++; }
+    for (const m of list(src.memories)) {   // 고정/수동 기억만 인계 (꺼 둔 것은 빼고)
+      if (!m?.summary || !(m.pinned || m.manual) || m.disabled) continue;
       const { av, acv, avm, msgId, retired, span, ...rest } = m;   // 대목 자리(span)는 이 대화의 메시지를 가리키지 않는다
       mem.memories.push({ ...rest, ...(retired ? { retired: { turn: -1, now: String(retired.now || ''), manual: true } } : {}), id: uid(), turn: T, manual: true, kind: normKind(m.kind), visibility: normVisibility(m.visibility), tags: [...new Set([...(m.tags || []), 'carried'])] }); n.memories++;
     }
-    for (const r of list(src.canon)) { if (!r?.key || !r?.value) continue; this.upsertWorldRule(mem, { scope: r.scope || 'session', scopeName: r.scopeName || '', key: r.key, value: r.value }, T); n.canon++; }
-    for (const l of list(src.pledges)) { if (!l?.summary || l.status !== 'active') continue; const row = this.upsertLock(mem, { kind: normLockKind(l.kind), summary: l.summary, status: 'active', priority: l.priority || 2, owner: l.owner || '' }, T); if (l.cues?.length && row.summary === l.summary) { row.cues = [...l.cues]; row.cueSum = row.summary; } n.pledges++; }   // 채팅 말 단서도 함께 (이어받은 서약은 그 턴의 원문이 없다)
+    for (const r of list(src.canon)) { if (!r?.key || !r?.value || r.expired != null) continue; this.upsertWorldRule(mem, { scope: r.scope || 'session', scopeName: r.scopeName || '', key: r.key, value: r.value }, T); n.canon++; }   // 지나간 세계관은 잇지 않는다
+    for (const l of list(src.pledges)) { if (!l?.summary || l.status !== 'active') continue; const row = this.upsertLock(mem, { kind: normLockKind(l.kind), summary: l.summary, status: 'active', priority: l.priority || 2, owner: l.owner || '' }, T);
+      // 가린 줄 · 최근 진행도 잇는다 (기한은 옛 대화의 턴이라 잇지 않는다)
+      if (l.veil) row.veil = l.veil; if (l.latest?.text) row.latest = { text: l.latest.text, turn: T };
+      if (l.cues?.length && row.summary === l.summary) { row.cues = [...l.cues]; row.cueSum = row.summary; } n.pledges++; }   // 채팅 말 단서도 함께 (이어받은 서약은 그 턴의 원문이 없다)
     for (const c of list(src.cast)) {
       if (!c?.name) continue;
       const card = this.upsertCast(mem, { name: c.name, role: c.role, age: c.age, occupation: c.occupation, appearance: c.appearance, voice: c.voice, core: typeof c.core === 'string' ? cleanStr(c.core, 500) : '', traits: c.traits || [], relationships: c.relationships || [], aka: c.aka || c.aliases || [], locked: c.locked === true }, T);   // 고정한 프로필은 고정째로
@@ -575,7 +580,10 @@ export const part5: Part5 & ThisType<MemoryApi> = {
       const log = list(b?.log).filter(e => e?.stage); if (!b?.from || !b?.to || !log.length || b.disabled) continue;
       const from = this.canonName(mem, cleanStr(b.from, 60)), to = this.canonName(mem, cleanStr(b.to, 60));
       if (ekey(from) === ekey(to) || mem.bonds.some(x => this.bondKey(x.from, x.to) === this.bondKey(from, to))) continue;
-      mem.bonds.push({ id: uid(), from, to, manual: true, disabled: false, log: log.slice(-4).map(e => ({ turn: 0, manual: true, stage: cleanStr(e.stage, 120), basis: cleanStr(e.basis, 200), calls: cleanStr(e.calls, 100), unsaid: cleanStr(e.unsaid, 160) })) });
+      mem.bonds.push({ id: uid(), from, to, manual: true, disabled: false, log: log.slice(-4).map(e => ({ turn: 0, manual: true, stage: cleanStr(e.stage, 120), basis: cleanStr(e.basis, 200), calls: cleanStr(e.calls, 100), unsaid: cleanStr(e.unsaid, 160) })),
+        // 인연 읽기(갈래 · 한마디)와 말씨도 잇는다 — 새 대화 첫 장면부터 같은 사이로
+        ...(Array.isArray(b.types) && b.types.length ? { types: b.types } : {}), ...(b.word ? { word: b.word } : {}),
+        ...(Array.isArray(b.said) && b.said.length ? { said: b.said.slice(-4).map(x => ({ turn: 0, reg: x.reg })) } : {}) });
       n.bonds = (n.bonds || 0) + 1;
     }
     for (const e of list(src.milestones)) { if (!e?.title) continue; this.upsertMilestone(mem, { title: e.title, summary: e.summary || '', participants: e.participants || [], grade: e.grade === 'minor' ? 'minor' : 'major' }, T); }

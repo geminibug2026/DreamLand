@@ -15,14 +15,14 @@ import { parseStoryDate, syncDaysToDates } from '../calendar';
 import { joinWhen, splitPresent } from '../scene';
 import * as MP from '../prompts';
 import { PLACE_DIRECTIVE, KNOW_DIRECTIVE, LEARN_DIRECTIVE, BEATS_DIRECTIVE, FEELING_DIRECTIVE, WHEN_DIRECTIVE, EVIDENCE_DIRECTIVE, MISBELIEF_DIRECTIVE } from '../directives';
-import { chunkTurnsOf, repliesOf, startsWithFieldLabel, looksLikeAlias, looksLikeAge, mergeTraits, sameTrait, capTraits, wantsTraits, TRAITS_FIRST_MAX, knownName, withoutNote } from './base';
+import { roomFor, chunkTurnsOf, repliesOf, startsWithFieldLabel, looksLikeAlias, looksLikeAge, mergeTraits, sameTrait, capTraits, wantsTraits, TRAITS_FIRST_MAX, knownName, withoutNote } from './base';
 import { snapUndo, diffUndo, trimUndo, mergeUndo, type Undo } from './undo';
 import { t as tr } from '../../i18n';
 import { hostOf, stripHost, readTies, applyTies, cutReply, needsFormatHelp, noteFormatSlip, TIE_MARK, type TiesRead } from './ties';
 import { tieOf } from '../ties';
 import { storyOnly } from '../guards';
 import { canonRecord, offFormat } from '../lenient';
-import { TIES_DIRECTIVE, formatGuard, formatHelp, CUT_NOTE, CUT_MARK, hostRecordLine, readTag, typesText } from '../tieprompts';
+import { TIES_DIRECTIVE, formatGuard, formatHelp, CUT_NOTE, CUT_MARK, hostRecordLine, readTag, namesText } from '../tieprompts';
 
 /** 사서가 돌려준 JSON (읽기 전의 날것 — 칸마다 믿을 수 없다) */
 export interface RawExtraction {
@@ -122,7 +122,7 @@ export const wantsCues = (m: MemItem) => !m.disabled && !m.cueRev && !m.misbelie
 /** 이 조각이 맡는 Memory 메서드의 서명 */
 export interface Part2 {
   buildProfileReference(chat: ChatM | null | undefined, lean?: boolean, ai?: Msg | null): string;
-  buildWorldInfoReference(chat: ChatM | null | undefined): string;
+  buildWorldInfoReference(chat: ChatM | null | undefined, lean?: boolean): string;
   reference(chat: ChatM | null | undefined, mem: Mem | null, ai?: Msg | null, lean?: boolean): Promise<string[]>;
   buildReferenceBlock(chat: ChatM | null | undefined, opts?: { lean?: boolean; ai?: Msg | null }): Promise<string>;
   archivistTrackingDirective(): string;
@@ -187,34 +187,41 @@ export const part2: Part2 & ThisType<MemoryApi> = {
   // ── 참고 자료 (캐릭터 카드 · 페르소나 · 로어북) ──
   /** 캐릭터 카드 · 페르소나 요지. lean: 이름만 — 인물의 바탕이 이미 서고에 있으면 카드 본문을 매번 다시 보낼 이유가 없다 */
   buildProfileReference(chat, lean = false, ai = null) {
-    const parts: string[] = [], ch = S.get('chars', ai?.charId) || S.get('chars', chat?.charIds?.[0]), persona = chat ? S.persona(chat) : null;
-    // 카드 · 페르소나 글의 {{user}} · {{char}} 를 실제 이름으로 — 그대로 가면 사서가 "{{user}}"를 한 사람의 이름으로 적었다
-    const fill = (text: unknown) => fillMacros(text, persona?.name || '', ch?.name || '');
-    if (ch) { const bits: string[] = []; if (ch.name) bits.push(`Name: ${ch.name}`); if (ch.description && !lean) bits.push(`About: ${cleanStr(fill(ch.description), 800)}`); if (ch.personality && !lean) bits.push(`Personality: ${cleanStr(fill(ch.personality), 400)}`); if (bits.length) parts.push(`${hostOf(this, chat, chat ? this.get(chat.id) : null).many ? '[Stage card — one card playing a whole cast; its name titles the stage, not a person]' : '[Main character card]'}\n${bits.join('\n')}`); }
-    if (persona?.name || persona?.description) { const bits: string[] = []; if (persona.name) bits.push(`Name: ${persona.name}`); if (persona.description && !lean) bits.push(`About: ${cleanStr(fill(persona.description), 600)}`); parts.push(`[Player persona]\n${bits.join('\n')}`); }
+    const parts: string[] = [], persona = chat ? S.persona(chat) : null;
+    // 그룹 채팅은 멤버 카드를 모두 싣는다 (한 사람만 보내면 나머지 멤버의 바탕 · 말투를 쓸 근거가 없다)
+    const group = (chat?.charIds || []).length > 1;
+    const cards = (group ? chat!.charIds.map(id => S.get('chars', id)) : [S.get('chars', ai?.charId) || S.get('chars', chat?.charIds?.[0])]).filter(Boolean) as CharM[];
+    // 카드 · 페르소나 글은 자르지 않고 통째로 보낸다 — 바탕(core) · 말투(voice) · 특성의 근거가 뒤쪽 칸에 있는 시트가 많다. 줄바꿈은 살리고 빈 줄만 줄인다
+    // {{user}} · {{char}} 는 실제 이름으로 — 그대로 가면 사서가 "{{user}}"를 한 사람의 이름으로 적었다
+    const whole = (text: unknown, char: string) => fillMacros(text, persona?.name || '', char).replace(/\r\n?/g, '\n').replace(/\n(?:[ \t]*\n){3,}/g, '\n\n').trim();
+    const label = group ? '[Group member card]' : hostOf(this, chat, chat ? this.get(chat.id) : null).many ? '[Stage card — one card playing a whole cast; its name titles the stage, not a person]' : '[Main character card]';
+    for (const ch of cards) { const bits: string[] = []; if (ch.name) bits.push(`Name: ${ch.name}`); if (ch.description && !lean) bits.push(`About: ${whole(ch.description, ch.name || '')}`); if (ch.personality && !lean) bits.push(`Personality: ${whole(ch.personality, ch.name || '')}`); if (bits.length) parts.push(`${label}\n${bits.join('\n')}`); }
+    const char0 = (S.get('chars', ai?.charId) || S.get('chars', chat?.charIds?.[0]))?.name || '';
+    if (persona?.name || persona?.description) { const bits: string[] = []; if (persona.name) bits.push(`Name: ${persona.name}`); if (persona.description && !lean) bits.push(`About: ${whole(persona.description, char0)}`); parts.push(`[Player persona]\n${bits.join('\n')}`); }
     return parts.join('\n\n');
   },
   /** 지금 켜져 있는 로어북 요지 — 개수 · 길이 제한 */
-  buildWorldInfoReference(chat) {
+  buildWorldInfoReference(chat, lean = false) {
     try {
       const chars = (chat?.charIds || []).map(id => S.get('chars', id)).filter(Boolean) as CharM[];
-      const usable = activeBooks(chat!, chars).flatMap(b => b.entries || []).filter(e => e?.content && e.enabled !== false).slice(0, 20); if (!usable.length) return '';
+      // 인물의 바탕이 선 뒤(lean)에는 절반만 — 매 기록 호출에 6천 자씩 붙지 않게
+      const usable = activeBooks(chat!, chars).flatMap(b => b.entries || []).filter(e => e?.content && e.enabled !== false).slice(0, lean ? 10 : 20); if (!usable.length) return '';
       // {{user}} · {{char}} 를 실제 이름으로 ({{char}} 는 캐릭터가 하나인 대화에서만 — 여럿이면 누구인지 모른다)
       const fill = (text: unknown) => fillMacros(text, (chat ? S.persona(chat)?.name : '') || '', chars.length === 1 ? chars[0].name || '' : '');
-      return `[World Info / Lorebook]\n${usable.map(e => { const keys = Array.isArray(e.keys) ? e.keys.join(', ') : (e.keys || ''); return `- ${keys ? `(${cleanStr(fill(keys), 80)}) ` : ''}${cleanStr(fill(e.content), 300)}`; }).join('\n')}`;
+      return `[World Info / Lorebook]\n${usable.map(e => { const keys = Array.isArray(e.keys) ? e.keys.join(', ') : (e.keys || ''); return `- ${keys ? `(${cleanStr(fill(keys), 80)}) ` : ''}${cleanStr(fill(e.content), lean ? 200 : 300)}`; }).join('\n')}`;
     } catch (e) { console.debug('[장기기억] 로어북 읽기 실패', e); return ''; }
   },
   /** 참고 자료 조각들 (설정에 따라). 요약 호출도 쓴다 */
   async reference(chat, mem, ai, lean = false) {
     const cfg = this.cfg(), parts: string[] = [] satisfies string[] | typeof mem;   // mem 은 옛 서명에만 남은 매개변수 — 타입에서 가리켜 둔다
     if (cfg.refProfile !== false) { const p = this.buildProfileReference(chat, lean, ai); if (p) parts.push(p); }
-    if (cfg.refLore) { const w = this.buildWorldInfoReference(chat); if (w) parts.push(w); }
+    if (cfg.refLore) { const w = this.buildWorldInfoReference(chat, lean); if (w) parts.push(w); }
     return parts;
   },
   /** 사서 · 요약 호출에 붙일 배경 참고 블록 */
   async buildReferenceBlock(chat, { lean = false, ai = null } = {}) {
     const parts = await this.reference(chat, null, ai, lean);
-    return parts.length ? `Background reference (context only — never archive or summarize from this):\n${parts.join('\n\n')}\n` : '';
+    return parts.length ? `Background reference (context only — never file events, memories or summaries from it; it IS the first source for who these people are when writing a card's core, voice and traits):\n${parts.join('\n\n')}\n` : '';
   },
   /** 연표 · 물건 추적이 켜졌을 때 사서 프롬프트에 덧붙일 지시 */
   archivistTrackingDirective() {
@@ -416,7 +423,7 @@ export const part2: Part2 & ThisType<MemoryApi> = {
     let exchange: string[] = [];
     if (batch && batch.length > 1) {
       let room = 80000;
-      for (const m of [...batch].reverse()) { const tag = m.role === 'user' ? 'user' : 'assistant', body = seen(m).slice(0, 8000); if (room - body.length < 0 && exchange.length) break; room -= body.length; exchange.unshift(`<${tag} name="${nameOf(m).replace(/"/g, "'")}">\n${body}${cutSet.has(m) ? CUT_MARK : ''}\n</${tag}>`); }
+      for (const m of [...batch].reverse()) { const tag = m.role === 'user' ? 'user' : 'assistant', body = (t => t.slice(0, roomFor(t, 8000)))(seen(m)); if (room - body.length < 0 && exchange.length) break; room -= body.length; exchange.unshift(`<${tag} name="${nameOf(m).replace(/"/g, "'")}">\n${body}${cutSet.has(m) ? CUT_MARK : ''}\n</${tag}>`); }
     }
     if (!assistantText.trim()) return mem;
     const order = new Map(msgs.map((m, i) => [m.id, i]));
@@ -469,13 +476,17 @@ export const part2: Part2 & ThisType<MemoryApi> = {
     // 이번 교환에 이름이 나온 인물(치운 카드 포함) → 고정 카드 → 최근에 움직인 카드 차례로 40명을 고른다. 보여 주는 차례는 원래대로
     const castNamed = (c: CastCard) => [c.name, ...(c.aka || [])].some(n => n && (String(n).length >= 2 || /[가-힣]/.test(n)) && hayLower.includes(low(n)));
     const castPick = mem.cast.length <= 40 ? mem.cast : (() => {
-      const rank = (c: CastCard) => (castNamed(c) ? 3e6 : 0) + (c.locked && !c.disabled ? 2e6 : 0) + (c.disabled ? 0 : 1e6) + (c.updated ?? c.first ?? 0);
+      const rank = (c: CastCard) => (c.reread ? 4e6 : 0) + (castNamed(c) ? 3e6 : 0) + (c.locked && !c.disabled ? 2e6 : 0) + (c.disabled ? 0 : 1e6) + (c.updated ?? c.first ?? 0);
       const keep = new Set([...mem.cast].sort((x, y) => rank(y) - rank(x)).slice(0, 40)); return mem.cast.filter(c => keep.has(c));
     })();
-    const filedCast = tracking ? castPick.map(c => `${c.name}${c.locked ? ' [LOCKED]' : ''}${!c.core && !c.locked && !c.disabled ? ' [no core yet]' : ''}${wantsTraits(c) ? ' [no traits yet]' : ''}${!c.locked && !c.disabled && c.growth?.length && castNamed(c) ? ` [last change: ${cleanStr(c.growth[c.growth.length - 1].text, 90)}]` : ''}`) : null;
+    const filedCast = tracking ? castPick.map(c => `${c.name}${c.locked ? ' [LOCKED]' : ''}${(!c.core || c.reread) && !c.locked && !c.disabled ? ' [no core yet]' : ''}${wantsTraits(c) ? ' [no traits yet]' : ''}${!c.locked && !c.disabled && c.growth?.length && castNamed(c) ? ` [last change: ${cleanStr(c.growth[c.growth.length - 1].text, 90)}]` : ''}`) : null;
     const lockedNote = tracking && mem.cast.some(c => c.locked) ? ' Cards marked [LOCKED] are fixed by the user: never restate or revise their name, age, role, occupation, looks, core, voice, or traits — for them file relationship changes and a spoken "line" only.' : '';
+    // 소설 · 풀사칭 — 이야기꾼이 플레이어 캐릭터도 쓴다. 그 사람의 대사도 남기고, 바탕은 페르소나를 먼저 두되 이야기가 보여 준 것도 근거로 쓴다
+    const name1 = persona?.name || '', narratorNote = tracking && this.perspective(mem) === NARRATOR && name1
+      ? ` In this chat the storyteller writes ${name1} too: file a "line" for ${name1} like anyone else, and their core may also draw on what the story plainly shows of them (the [Player persona] reference still comes first).`
+      : '';
     const castLine = !tracking ? '' : filedCast!.length
-      ? `Cast already on file: ${filedCast!.join(', ')}. Anyone present in this exchange who is NOT on this list — the leads included — gets a card now, and so does anyone absent but spoken of in a way that sets who they are to the cast (a missing sister, an old master, the rival everyone fears) — a name merely dropped in passing does not; for those already listed, file only meaningful changes. Spell every one of these names EXACTLY as written here (same script, same characters) everywhere you use them this turn: cast names, status "entity" and "owner", and memories "entities". A name respelled (romanized, translated, or abbreviated) opens a second record for the same person, and the two then hold different versions of where they are and how they feel.${lockedNote}\n`
+      ? `Cast already on file: ${filedCast!.join(', ')}. Anyone present in this exchange who is NOT on this list — the leads included — gets a card now, and so does anyone absent but spoken of in a way that sets who they are to the cast (a missing sister, an old master, the rival everyone fears) — a name merely dropped in passing does not; for those already listed, file only meaningful changes. Spell every one of these names EXACTLY as written here (same script, same characters) everywhere you use them this turn: cast names, status "entity" and "owner", and memories "entities". A name respelled (romanized, translated, or abbreviated) opens a second record for the same person, and the two then hold different versions of where they are and how they feel.${lockedNote}${narratorNote}\n`
       : 'The cast shelf is empty — no one has a card yet, not even the leads. Anyone characterized in this exchange gets a card now.\n';
     // 무대 카드(카드 하나가 여러 사람을 연기하는 대화): 카드 이름은 무대의 이름일 뿐이다 — 그 이름으로 인물 카드 · 상태 · 기억을 열지 않고, 글에 나온 사람에게 말과 행동을 돌린다
     const hostCard = (h => h.many ? h.label : '')(hostOf(this, chat, mem));   // 대화마다 정해 둔 값이 먼저, 없으면 카드 글 · 인물 명단으로 알아본다
@@ -497,7 +508,13 @@ export const part2: Part2 & ThisType<MemoryApi> = {
       .map(({ r }) => `(${r.scope || 'session'}${r.scopeName ? `: ${r.scopeName}` : ''}) ${r.key} = ${cleanStr(r.value, 100)}`);
     const canonDirective = canonLines.length ? MP.CANON_ON_FILE_DIRECTIVE : '';
     // 카드 본문은 바탕을 적을 때 필요하다 — 주요 인물의 바탕이 다 적혔으면 이름만 보낸다 (턴마다 수백 토큰 절약)
-    const coreSettled = mem.cast.length >= 2 && mem.cast.filter(c => !c.disabled).slice(0, 4).every(c => c.core || c.locked);
+    // 「다시 쓰기」는 열두 턴 안에 그 인물이 다시 기록되지 않으면 접는다 (매 호출 카드 전문을 계속 보내지 않게 · 지금 바탕은 그대로 남아 있다)
+    const T = mem.turns.length;
+    for (const c of mem.cast) if (c.reread && T - (c.rereadAt ?? T) > 12) { delete c.reread; delete c.rereadAt; delete c.redo; }
+    // 주연(페르소나 · 대화의 캐릭터)의 바탕이 선 뒤에야 카드 전문을 줄인다 — 첫 턴에 조연 둘이 먼저 열려도 플레이어 카드가 페르소나를 못 받고 굳지 않게 (서른 턴 넘게 카드가 안 열리는 주연은 기다리지 않는다)
+    const leadReady = (n: string) => { if (!n) return true; const k = ekey(n), c = mem.cast.find(x => ekey(x.name) === k || (x.aka || []).some(a => ekey(a) === k)); return c ? !!(c.core || c.locked || c.disabled) : T > 30; };
+    const coreSettled = mem.cast.length >= 2 && mem.cast.filter(c => !c.disabled).slice(0, 4).every(c => c.core || c.locked)
+      && leadReady(name1) && (!!hostCard || (chat.charIds || []).every(id => leadReady(S.get('chars', id)?.name || ''))) && !mem.cast.some(c => c.reread && !c.disabled && !c.locked);
     const refBlock = await this.buildReferenceBlock(chat, { lean: coreSettled, ai });
     const userPrompt = [
       clockLine,
@@ -516,8 +533,8 @@ export const part2: Part2 & ThisType<MemoryApi> = {
         ...exchange,
       ] : [
         'The exchange to shelve:',
-        `<user name="${userLabel}">\n${userText.slice(0, 4000)}\n</user>`,
-        `<assistant name="${charLabel}">\n${assistantText.slice(0, 6000)}${cutSet.size ? CUT_MARK : ''}\n</assistant>`,
+        `<user name="${userLabel}">\n${userText.slice(0, roomFor(userText, 4000))}\n</user>`,
+        `<assistant name="${charLabel}">\n${assistantText.slice(0, roomFor(assistantText, 6000))}${cutSet.size ? CUT_MARK : ''}\n</assistant>`,
       ]),
       // 긴 원문을 읽고 나면 출력 언어 지시가 흐려진다 — 맨 끝에서 한 번 더 짚는다 (자동일 때는 생략)
       cfg.language && cfg.language !== 'auto' ? `\n(${this.languageDirective()})` : '',
@@ -555,7 +572,7 @@ export const part2: Part2 & ThisType<MemoryApi> = {
     // 며칠째인지는 꼭 받는다: 사서가 빠뜨렸으면 그것만 다시 묻는다 (짧은 호출 한 번)
     if (ext && cfg.storyClock !== false && !ext.clockDay) {
       try {
-        const body = exchange.length ? exchange.join('\n') : `<user name="${userLabel}">\n${userText.slice(0, 4000)}\n</user>\n<assistant name="${charLabel}">\n${assistantText.slice(0, 6000)}\n</assistant>`;
+        const body = exchange.length ? exchange.join('\n') : `<user name="${userLabel}">\n${userText.slice(0, roomFor(userText, 4000))}\n</user>\n<assistant name="${charLabel}">\n${assistantText.slice(0, roomFor(assistantText, 6000))}\n</assistant>`;
         const j = await this.callJson(chat, `${MP.CLOCK_ASK_PROMPT}${this.langLine()}`, `${clockLine}\nThe exchange:\n${body}`, 300, signal, 'record') as { day?: unknown; now?: unknown } | null;
         if (j) { ext.clockDay = clockDayOf(j.day); if (!ext.clockNow) ext.clockNow = clipStr(j.now, 120); clockGot = { ...(ext.clockDay ? { day: ext.clockDay } : {}), ...(ext.clockNow ? { now: ext.clockNow } : {}) }; }
       } catch (e: any) { if (e.name === 'AbortError' || signal?.aborted) throw e; }
@@ -797,7 +814,10 @@ export const part2: Part2 & ThisType<MemoryApi> = {
     if (ties) applyTies(this, mem, ties, at, ai.id, hostCard);   // 인연 읽기 · 전환점 (같은 호출에 함께 받은 것)
     if (answered && tieOn) turn[TIE_MARK] = true; if (cutSet.size) turn.cut = true;
     if (tracking) {
+      const namesSig = () => mem.cast.map(c => `${c.id}:${c.name}:${(c.aka || []).join(',')}`).join('|'), namesBefore = namesSig();
       for (const c of ext.characters || []) this.upsertCast(mem, c, at, ai.id);
+      // 이름이 밝혀지거나 별칭이 붙었으면 (사서는 카드를 맨 뒤에 적는다) 이번 턴에 옛 이름으로 적힌 상태 · 기억 · 관계선도 바로 접는다 — 다음 정리 전까지 둘로 갈려 있지 않게
+      if (namesSig() !== namesBefore) { try { this.foldAliases(mem); } catch (e) { console.warn('[장기기억] 이름 접기 실패', e); } }
       // 사이마다 말씨 — 사서가 고른 한 줄이 아니라, 이 기록이 덮은 답 하나하나의 대사에서 직접 센다 (내 말은 세지 않는다)
       try {
         const said: SpeechRow[] = [], partner = soloChat && !narrated ? this.canonName(mem, userLabel) : '';
@@ -1095,17 +1115,19 @@ export const part2: Part2 & ThisType<MemoryApi> = {
       // 실제로 내용이 바뀌는지 먼저 본다 — 재확인(변화 없음)이면 이전 값 이력을 건드리지 않는다
       const scalarChanged = ['role', 'age', 'occupation', 'appearance', 'voice'].some(k => val(k) && val(k) !== card[k]), 
         // 특성은 카드를 채울 때 한 번만 받는다 — 이미 선 카드에 장면마다 덧붙이면 같은 성격의 다른 말만 쌓여 인물이 굳는다. 새로 드러난 면은 「달라진 점」으로 간다
-        incoming = wantsTraits(card) ? traits.filter(t => !(card.traits || []).some(x => sameTrait(x, t)) && !(card.traitsPast || []).some(x => sameTrait(x.text, t))) : [];
+        // 「다시 쓰기」를 누른 카드는 새로 받은 특성으로 통째로 갈아 끼운다 (내렸던 특성도 다시 받을 수 있다)
+        redoing = !!card.reread && traits.length > 0,
+        incoming = redoing ? [...traits] : wantsTraits(card) ? traits.filter(t => !(card.traits || []).some(x => sameTrait(x, t)) && !(card.traitsPast || []).some(x => sameTrait(x.text, t))) : [];
       if (scalarChanged || incoming.length) {   // 이 턴이 지워지면 되돌릴 수 있게, 바뀌기 직전 값을 한 단계만 남겨 둔다
         card.prev = { role: card.role, age: card.age, occupation: card.occupation, appearance: card.appearance, voice: card.voice, traits: card.traits ? [...card.traits] : [] };
         card.prevTurn = card.updated; card.prevBy = msgId;
       }
       if (val('appearance') && val('appearance') !== card.appearance) card.lookTurn = turn;
       for (const k of ['role', 'age', 'occupation', 'appearance', 'voice']) if (val(k)) card[k] = val(k);
-      if (incoming.length) card.traits = capTraits(mergeTraits(card.traits, incoming, 99)).slice(0, TRAITS_FIRST_MAX);
+      if (incoming.length) { card.traits = capTraits(mergeTraits(redoing ? [] : card.traits, incoming, 99)).slice(0, TRAITS_FIRST_MAX); if (redoing) delete card.traitsPast; }
       // 바탕은 한 번 적히면 사서가 다시 쓰지 못한다 — 장면 하나가 사람을 새로 규정하지 못하게.
       // 바꾸는 길은 사용자의 직접 수정뿐이고, 달라진 점은 growth 에 원인과 함께 따로 쌓인다
-      if (core && !card.core) { card.core = core; card.coreTurn = turn; card.coreMsgId = msgId; }
+      if (core && (!card.core || card.reread)) { card.core = core; card.coreTurn = turn; card.coreMsgId = msgId; delete card.reread; delete card.rereadAt; }
       if (growth) {
         const notes = Array.isArray(card.growth) ? card.growth : (card.growth = []);
         // "=" 로 시작하면 마지막 줄과 같은 변화가 더 나아간 것 — 옆에 쌓지 않고 그 줄을 갈아 끼운다 (그 답을 지우면 옛 줄로 돌아간다). 직접 적은 줄(턴 0)은 갈아 끼우지 않는다
@@ -1232,11 +1254,11 @@ export const part2: Part2 & ThisType<MemoryApi> = {
   /** 관계선 한 줄 — 현재 단계와 근거, 부르는 말, 말하지 못한 것, 지나온 길 */
   formatBondLine(b, { path = true } = {}) {
     const n = this.bondNow(b); if (!n) return '';
-    const bits = [n.stage]; if (n.basis) bits.push(`shown by: ${n.basis}`); if (n.calls) bits.push(`calls them: ${n.calls}`);
+    const bits = [n.stage]; if (n.basis) bits.push(`shown by: ${n.basis}`); if (n.calls && this.cfg().addressTerms !== false) bits.push(`calls them: ${n.calls}`);   // 「서로 부르는 말」을 끄면 싣지 않는다
     const sp = speechBetween(b.said); if (sp) bits.push(sp.shiftedFrom ? `speaks to them: ${sp.shiftedFrom} → ${sp.current} speech now` : `speaks to them: ${sp.current} speech`);
     if (n.unsaid) bits.push(`unsaid: ${n.unsaid}`);
     const earlier: string[] = []; for (const e of b.log.slice(0, -1)) if (e.stage !== n.stage && earlier[earlier.length - 1] !== e.stage) earlier.push(e.stage);
-    const r = tieOf(b), read = [typesText(r.types), r.word ? `"${r.word}"` : ''].filter(Boolean).join(', ');   // 인연 읽기 (갈래 · 한마디)
+    const r = tieOf(b), read = [namesText(r.types), r.word ? `"${r.word}"` : ''].filter(Boolean).join(', ');   // 인연 읽기 (갈래 · 한마디)
     return `- ${b.from} → ${b.to}${read ? ` [${read}]` : ''}: ${bits.join(' | ')}${path && earlier.length ? ` | path: ${earlier.slice(-2).join(' → ')} → now` : ''}`;
   },
 

@@ -64,7 +64,7 @@ export async function fillCues(chat: ChatM, st: StOpen) {
   if (!(await confirmList(t('memoria.tools.cues.ask', { count: left }), [t('memoria.tools.cues.cost', { calls: fmtNum(Math.ceil(left / 30)) }), t('memoria.tools.index.canStop')], t('memoria.tools.cues.btn')))) return;
   const pb = progressBox(t('memoria.tools.cues.title'));
   try {
-    const r = await M.fillOldCues(chat, mem, { signal: pb.signal, stop: pb.stopped, onProgress: (d, n) => pb.set(d, n, t('memoria.tools.cues.progress')) });
+    const r = await M.fillOldCues(chat, mem, { signal: pb.signal, stop: pb.stopped, msgs: st.msgs, onProgress: (d, n) => pb.set(d, n, t('memoria.tools.cues.progress')) });
     M.logActivity('update', t('memoria.tools.cues.log', { done: r.done, added: r.added }));
     toast(t('memoria.tools.cues.done', { done: r.done, added: r.added }) + (r.left ? t('memoria.tools.cues.left', { count: r.left }) : ''), 'ok');
   } catch (e) { const err = e as Error; if (err.name !== 'AbortError') toast(t('memoria.tools.cues.error', { error: err.message }), 'err'); }

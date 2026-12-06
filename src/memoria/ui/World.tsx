@@ -7,7 +7,7 @@ import type { Bond, BondStep, CanonRow, CastCard, CastNote, DossierDoc, Item, Pl
 import type { RecordClaim } from '../engine/part5';
 import { pledgeHeldBack, type ConflictWhy } from '../craft';
 import { dueLabel, storyDays } from '../stage';
-import { Chip, Del, Ib, Ico, Meter, None, SceneLine, Sec, editBox, mergeCast, safe, type StOpen, Revive } from './parts';
+import { Chip, Del, Ib, Ico, Meter, None, SceneLine, Sec, confirmList, editBox, mergeCast, safe, type StOpen, Revive } from './parts';
 import { GROWTH_MAX, Gi, HAND, LINES_MAX, Mx, bondNow, bondViewRows, cut, storyState } from './viewsShared';
 import * as memMod from '../../lib/memory';
 import { Memory } from '../../lib/memory';
@@ -40,12 +40,40 @@ export async function editCard(st: StOpen, c?: CastCard) {
   const growth: CastNote[] = (d.growthTexts || []).map(t => cut(t, 200)).filter(Boolean).map(t => oldG.get(t) || { text: t, turn: HAND }).slice(-GROWTH_MAX);
   const lines: CastNote[] = (d.lineTexts || []).map(t => cut(t, 160)).filter(Boolean).map(t => oldL.get(t) || { text: t, turn: HAND, pinned: true }).slice(-LINES_MAX);
   const wasLocked = c?.locked;
-  if (c) { Object.assign(c, prof, { growth, lines, manual: true }); if (!c.core) c.coreTurn = null; if (M.cfg().lockEdited !== false) c.locked = true; }   // 직접 고친 프로필은 기본적으로 잠근다 — 애써 고쳐 놔도 사서가 되돌려 놓는 일을 막는다
+  if (c) { Object.assign(c, prof, { growth, lines, manual: true }); delete c.reread; delete c.rereadAt; delete c.redo; if (!c.core) c.coreTurn = null; if (M.cfg().lockEdited !== false) c.locked = true; }   // 직접 고친 프로필은 기본적으로 잠근다 — 애써 고쳐 놔도 사서가 되돌려 놓는 일을 막는다
   else { mem.cast.push({ id: core.uid(), ...prof, growth, lines, coreTurn: null, manual: true, first: T, updated: T }); toast(t('memoria.world.cast.added'), 'ok'); }
   const folded = M.foldAliases(mem);   // 별칭을 손봤다면 그 이름으로 갈라져 있던 상태 · 기억도 바로 이 카드로 접는다
   await M.save(mem); st.draw();
   if (folded.states || folded.memories) toast(t('memoria.world.cast.folded', { states: folded.states, memories: folded.memories }), 'ok');
   if (c && c.locked && !wasLocked) toast(t('memoria.world.cast.lockedAuto', { name: c.name }));
+}
+/**
+ * 「바탕 · 특성 다시 쓰기」 — 첫 묘사 몇 줄로 굳은 카드를, 다음 기록 호출이 카드 · 페르소나 자료를 다시 받아 새로 쓰게 한다 (호출이 따로 늘지 않는다).
+ * 지금 바탕 · 특성은 새 것이 올 때까지 그대로 장부에 실리고 (비워 두면 그 사이 인물이 텅 빈다), 되돌릴 수 있게 redo 에 남긴다
+ */
+export async function rereadCard(st: StOpen, c: CastCard) {
+  if (c.locked) return;
+  if (!(await confirmList(t('memoria.world.cast.rereadAsk', { name: c.name }), [t('memoria.world.cast.rereadHow'), t('memoria.world.cast.rereadKeep')], t('memoria.world.cast.rereadOk')))) return;
+  c.redo = { core: c.core || null, coreTurn: c.coreTurn ?? null, coreMsgId: c.coreMsgId || '', traits: [...(c.traits || [])], traitsPast: c.traitsPast ? [...c.traitsPast] : null };
+  c.reread = true; c.rereadAt = st.mem.turns.length;
+  await Mx().save(st.mem); st.draw();
+  toast(t('memoria.world.cast.rereadToast', { name: c.name }));
+}
+/** 다시 쓰기 취소 · 이전 것으로 — 다시 쓰기 전의 바탕 · 특성으로 돌린다 */
+export async function unredoCard(st: StOpen, c: CastCard) {
+  const r = c.redo; if (!r) return;
+  c.core = r.core || ''; c.coreTurn = r.coreTurn ?? null; c.coreMsgId = r.coreMsgId || ''; c.traits = [...(r.traits || [])];
+  if (r.traitsPast?.length) c.traitsPast = r.traitsPast;
+  delete c.redo; delete c.reread; delete c.rereadAt;
+  await Mx().save(st.mem); st.draw();
+}
+/** 다시 쓰기 알림 — 다음 기록 때 새로 씀 · 다시 썼음. 되돌리는 단추는 글 아래에 */
+export function RereadNote({ st, c, cls = 'mm-meta' }: { st: StOpen; c: CastCard; cls?: string }) {
+  if (!c.reread && !c.redo) return null;
+  return <>
+    <p className={cls}>{c.reread ? t('memoria.world.cast.rereadNote') : t('memoria.world.cast.redoNote')}</p>
+    {c.redo ? <div className="row"><Btn label={c.reread ? t('common.cancel') : t('memoria.world.cast.unredo')} cls="ghost" onClick={() => void unredoCard(st, c)} /></div> : null}
+  </>;
 }
 /** 관계선 추가 · 지금 단계 고치기 — 방향(누가 → 누구에게)은 줄의 정체라 고칠 때는 바꾸지 않는다 */
 export async function editBond(st: StOpen, b?: Bond) {
@@ -143,12 +171,13 @@ export function World({ st }: { st: StOpen }) {
         {c.provisional ? <em className="mm-tag dash" title={t('memoria.world.cast.provisionalTitle')}>{t('memoria.world.cast.provisional')}</em> : null}{c.locked ? <em className="mm-tag" title={t('memoria.world.cast.lockedTitle')}>{t('memoria.world.cast.locked')}</em> : null}</header>
       {(c.aka || []).length ? <p className="mm-meta">{t('memoria.world.cast.aka', { names: c.aka!.join(', ') })}</p> : null}{c.appearance ? <p><Tr>{c.appearance}</Tr></p> : null}
       {c.core ? pline(<Gi name="anchor" size={13} />, t('memoria.world.cast.coreTitle'), <Tr>{c.core}</Tr>) : null}
+      <RereadNote st={st} c={c} />
       {c.voice ? <p className="mm-voice" title={t('memoria.world.cast.f.voice')}><Ico name="chat" size={13} /><Tr>{c.voice}</Tr></p> : null}
       {(c.growth || []).length ? pline(<Gi name="sprout" size={13} />, t('memoria.world.cast.growthTitle'), <Tr>{c.growth!.map(g => g.text).join(' · ')}</Tr>) : null}
       {(c.lines || []).length ? <div className="mm-pline mm-said" title={t('memoria.world.cast.linesTitle')}><Gi name="quote" size={13} /><span>{c.lines!.map((l, i) => <span key={i} className="mm-line"><q className={l.pinned ? 'pin' : undefined} title={(l.pinned ? t('memoria.world.cast.pinnedLine') : l.msgId != null && l.turn != null ? `t${l.turn + 1}` : '') || undefined}>{l.text}</q>{'\u2060'}<button type="button" title={t('memoria.world.cast.dropLineBtn')} aria-label={t('memoria.world.cast.dropLineBtn')} onClick={() => void dropLine(c, l)}>×</button></span>)}</span></div> : null}
       {(c.traits || []).length ? <div className="mm-chips">{c.traits!.map((t, i) => <Chip key={i} text={t} />)}</div> : null}{(c.traitsPast || []).length ? <div className="mm-chips" title={t('memoria.world.cast.traitsPastTitle')}>{c.traitsPast!.map((x, i) => <button type="button" key={i} className="mm-chip" style={{ opacity: .6, textDecoration: 'line-through', cursor: 'pointer' }} onClick={async () => { c.traitsPast = c.traitsPast!.filter(y => y !== x); if (!c.traitsPast.length) delete c.traitsPast; c.traits = [...(c.traits || []), x.text]; await M.save(mem); M.override(mem.id, null); st.draw(); }}>{x.text} ↺</button>)}</div> : null}{(c.relationships || []).length ? <div className="mm-chips">{c.relationships!.map((r, i) => <span key={i} className="mm-chip rel"><Ico name="link" size={12} />{`${r.target}: ${r.relation}`}</span>)}</div> : null}
       <footer>{tog(c, 'locked', t('memoria.world.cast.lockOn'), t('memoria.world.cast.lockOff'), 'unlock', 'lock', x => toast(x.locked ? t('memoria.world.cast.lockedToast', { name: x.name }) : t('memoria.world.cast.unlockedToast', { name: x.name })))}
-        {tog(c, 'disabled', t('memoria.world.cast.exclude'), t('memoria.world.include'))}<Ib name="merge" title={t('memoria.world.cast.merge')} onClick={() => mergeCast(st, c)} /><Ib name="edit" title={t('common.edit')} onClick={() => editCard(st, c)} /><Del st={st} arr="cast" x={c} what={t('memoria.world.cast.what', { name: c.name })} /></footer>
+        {tog(c, 'disabled', t('memoria.world.cast.exclude'), t('memoria.world.include'))}{c.locked ? null : <Ib name="refresh" title={t('memoria.world.cast.reread')} onClick={() => rereadCard(st, c)} />}<Ib name="merge" title={t('memoria.world.cast.merge')} onClick={() => mergeCast(st, c)} /><Ib name="edit" title={t('common.edit')} onClick={() => editCard(st, c)} /><Del st={st} arr="cast" x={c} what={t('memoria.world.cast.what', { name: c.name })} /></footer>
     </article>)}{castMore}
       {!cast.length ? <None text={cfg.cast === false ? t('memoria.world.cast.emptyOff') : t('memoria.world.cast.empty')} /> : null}</div>
   </Sec>;

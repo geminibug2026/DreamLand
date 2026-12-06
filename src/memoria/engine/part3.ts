@@ -8,7 +8,7 @@ import type { CastCard, Cfg, ChatM, Mem, MemItem, Milestone, Msg, StatusRow, Sum
 import { mainScript, turnMatches } from './base';
 import { G, NARRATOR, PUBLIC_ONLY, PAST_QUERY_RE, NOW_QUERY_RE, DETAIL_QUERY_RE, str, list, clip, low, cleanStr, visibleProse, sanitizeRecord, ekey, vec, cos, cueText, indexText, vecOf, cleanMultiline, fitSummary, normScope, sameKnowledgeScope, storyFossilWeight, grams, lexical, gramOverlap, calibrate, parseLoose, toDays, ago, dcache, dvec, normLockKind, normVisibility, overrides, pendingEmbeds, queryEmbedCache, preps, overlap, canonSlot, VOLATILE, STANDING_KINDS, SETTLED_AT_SUMMARY, recallRuns, mergeTraits, cache, absorbMemory, relinkMemories } from './base';
 import * as MP from '../prompts';
-import { chunkTurnsOf, settleStrandedChunks, STANDARD_SLOTS, LOOSE_SLOT_KEEP, AWAY_TURNS, freezes } from './base';
+import { chunkTurnsOf, settleStrandedChunks, STANDARD_SLOTS, LOOSE_SLOT_KEEP, LASTING_SLOT_RX, AWAY_TURNS, freezes } from './base';
 import { THREAD_KINDS, SECRET_KINDS, withDeadline, hasPhrase, splitClosedLine, isEndedValue, ungroundedFigures, recallCooldown, rareQueryWords, rareStrong, koNumberForms, adjoiningRuns, nestedArcSplits, strayHidden, pickTranscript, transcriptTerms, wordsOf, contentWords, isNoSpaceCjk, looseStem, toSimp, adnominalStems, conceptTags, cjkStop, verbStems, koCommon, enStop, phoneticKey, extractFuriganaForms, crossScriptSame } from '../craft';
 import type { CommonNames } from './lexicon';
 import { COMMON_VERB_STEM, lexStats, queryVecOf, bareNamesInText, nameIn, cardNamedIn, toCharGrams, stemSet, lexScore, tokenSim, hintForms, syncSimpMode, chatSense, cueNameList, summaryScriptWithoutNames, assignTurnCues, lockCues, badKoCue, dropLexStats, ONE_CHAR_SKIP, CJK_ONE_CHAR_SKIP, ASK_FILLER, HINT_FILLER, type BgLine, type LexQuery, type CueCtx, ARC_ANCHOR, keyFactsBlock, newCallsIn, peopleLost, lexContentHit, memIndexText, turnLocationMap, summaryLinks, subjectWords, LEX_FUNC_LOW, ONE_CHAR_VERB, ONE_SYL_VERB_FORM, ONE_CHAR_TAILISH, BROAD_CUE, CASUAL_SMALLTALK_RE, FIRST_PERSON_RE, ABOUT_PERSON_RE, KO_FILLER_RE, EN_CHATTER, RECALL_KEEP_RATIO, askedAspects, MEMORY_ASPECTS } from './lexicon';
@@ -118,7 +118,7 @@ const INTIMATE_RE = /성기|음경|귀두|고환|사정했|사정할|사정하[�
 /** 기록이 있는 턴 번호 — 요약 둘이 이어져 있는지 볼 때 쓴다 */
 const recorded = (mem: Mem) => mem.turns.map((_, i) => i);
 /** 인물 한 줄 — brief: 장면 밖 인물 · sceneNow: 지금 장면에 있다 */
-export type CastLine = CastCard & { brief?: boolean; sceneNow?: boolean; /** 겉모습 칸에 섞여 적힌 옷이 지금 옷이 아니다 */ wearStale?: boolean };
+export type CastLine = CastCard & { brief?: boolean; sceneNow?: boolean; /** 겉모습 칸에 섞여 적힌 옷이 지금 옷이 아니다 */ wearStale?: boolean; /** 말씨를 둘 넘는 상대에게 따로 세고 있다 (관계선마다 존댓말 · 반말) */ manyTalk?: boolean };
 /**
  * 겉모습 칸에서 "어떤 때만 그런 것"을 걷어 낸다 — "집에서는 안경을 쓴다", "가끔 머리를 묶는다" 같은 버릇은 늘 그런 생김새가 아니다.
  * 이런 것이 인물 줄에 답마다 실리면, 모델이 그 소품을 지문마다 되풀이한다. 다 걷히면 빈 글을 돌려준다.
@@ -214,7 +214,7 @@ export interface Part3 {
   cueCtx(chat: Chat, mem: Mem, msgs: Msg[]): CueCtx;
   /** 채팅 말 단서 채우기 (모델 호출 없음, 채팅마다 한 번). 반환: 손댄 기억 · 서약 수 */
   backfillCues(chat: Chat, mem: Mem, msgs: Msg[]): number;
-  fillOldCues(chat: ChatM, mem: Mem, opt?: { signal?: AbortSignal; onProgress?: Progress | null; stop?: (() => boolean) | null }): Promise<{ done: number; added: number; left: number }>;
+  fillOldCues(chat: ChatM, mem: Mem, opt?: { signal?: AbortSignal; onProgress?: Progress | null; stop?: (() => boolean) | null; msgs?: Msg[] | null }): Promise<{ done: number; added: number; left: number }>;
   oldCueCount(mem: Mem): number;
   retrieveMemories(chat: Chat, mem: Mem, history?: HistoryMsg[] | null, opt?: RecallOpts): RecallResult;
   recall(mem: Mem, history?: HistoryMsg[] | null): MemItem[];
@@ -472,6 +472,7 @@ export const part3: Part3 & ThisType<MemoryApi> = {
         if (halted()) return null;
         await this.checkpoint(mem, '요약 전체 다시 만들기 전').catch(() => { });
         Object.assign(mem, { chunks: draft.chunks, arcs: draft.arcs, chunked: draft.chunked, arcCursor: draft.arcCursor || 0 });
+        freezes.delete(mem.id);   // 고정 장부에 옛 요약이 남지 않게 다음 턴에 새로 짓는다
         await this.save(mem);
         return made;
       });
@@ -672,7 +673,8 @@ export const part3: Part3 & ThisType<MemoryApi> = {
         // 정해 둔 칸 밖의 이름으로 적힌 줄(기록 모델이 칸 이름을 지어내면 한 사람에게 수백 줄이 쌓인다)은 사람마다 새 것 여덟 줄만 살려 둔다
         const made = new Map<string, StatusRow[]>();
         for (const x of mem.status) {
-          if (x.expired != null || x.manual || x.pinned || ekey(x.entity) === 'scene' || STANDARD_SLOTS.has(canonSlot(x.slot))) continue;
+          // 믿음 칸 · 오래가는 칸(암호 · 주소 · 가진 것 · 직함 · 능력 · 맹세 …)은 지어낸 이름이어도 상한에 걸지 않는다
+          if (x.expired != null || x.manual || x.pinned || x.claim === 'belief' || ekey(x.entity) === 'scene' || LASTING_SLOT_RX.test(String(x.slot || '')) || STANDARD_SLOTS.has(canonSlot(x.slot))) continue;
           const k = ekey(x.entity);
           if (!made.has(k)) made.set(k, []);
           made.get(k)!.push(x);
@@ -1722,12 +1724,16 @@ export const part3: Part3 & ThisType<MemoryApi> = {
    * 옛 기억에 단서 달기 — 걸릴 만한 낱말 · 상태를 묻는 말 단서는 기록 때 붙는다. 그 전에 적힌 기억은 사서가 요약만 읽고 단서 · 늘 따라붙는 것 · 상태 갈래를 덧붙인다 (요약은 그대로).
    * 기억 30개마다 호출 1회. 빠뜨린 번호는 다음에 다시 묻는다. 반환: { done: 읽은 기억 수, added: 붙인 단서 수, left: 남은 기억 수 }
    */
-  async fillOldCues(chat, mem, { signal, onProgress = null, stop = null } = {}) {
+  async fillOldCues(chat, mem, { signal, onProgress = null, stop = null, msgs = null } = {}) {
     const rows = mem.memories.filter(wantsCues), BATCH = 30; let done = 0, added = 0;
+    // 요약은 영어인데 채팅은 한국어 · 일본어 · 중국어면 — 다음 말은 채팅 말로 오니 단서도 채팅 말로 (말하지 않으면 요약 말로 단다)
+    const talk = mainScript((msgs || []).filter(m => m && m.role !== 'system').slice(-30).map(m => msgText(m)).join('\n').slice(-6000));
     for (let i = 0; i < rows.length; i += BATCH) {
       if (stop?.() || signal?.aborted) break;
       const batch = rows.slice(i, i + BATCH), lines = batch.map((m, k) => `[${k + 1}] (${m.kind || 'event'}) ${m.summary}`).join('\n');
-      const got = parseLoose(await this.call(chat, MP.CUE_FILL_PROMPT, lines, 3000, signal, 'record')) as Record<string, unknown> | null;
+      const sumScript = mainScript(batch.map(m => m.summary).join('\n'));
+      const tell = talk && sumScript && talk !== sumScript ? `\n\n(The chat itself is written in ${({ hangul: 'Korean', latin: 'English', cjk: 'Japanese or Chinese, the same as the chat' } as Record<string, string>)[talk]}; write every cue in that language.)` : '';
+      const got = parseLoose(await this.call(chat, MP.CUE_FILL_PROMPT, lines + tell, 3000, signal, 'record')) as Record<string, unknown> | null;
       if (!got || typeof got !== 'object') throw new Error(tr('memoria.engine.cueFill.unread'));
       if ((cache.get(chat.id) || mem) !== mem) break;   // 기다리는 사이 서고가 바뀌었다
       const lasting = new Set(list<unknown>(got.lasting).map(Number)), aspects = (got.aspect && typeof got.aspect === 'object' ? got.aspect : {}) as Record<string, unknown>;
@@ -1939,7 +1945,9 @@ export const part3: Part3 & ThisType<MemoryApi> = {
     if (c.core) bits.push(`${grown ? 'core at the start' : 'core'}: ${c.core}`);   // 풀이는 Cast 머리말에 한 번만 — 인물마다 되풀이하면 여덟 명에 삼백 토큰이 넘게 든다
     if (c.voice) bits.push(`voice: ${c.voice}`);
     // 말씨가 바뀐 자리 (존댓말 → 반말 같은) — 모은 대사에서 읽는다. 턴 번호는 t1부터
-    const reg = detectSpeechShift((c.lines || []).map(l => ({ text: l.text, turn: (Number(l.turn) || 0) + 1 })));
+    // 말씨를 둘 넘는 상대에게 따로 세고 있으면 (관계선마다 존댓말 · 반말) 사람 전체의 말씨 변화는 싣지 않는다 —
+    // 윗사람에게 존댓말, 친구에게 반말을 번갈아 한 것을 "반말로 바뀜"으로 읽어 모두에게 반말하게 만든다
+    const reg = c.manyTalk ? null : detectSpeechShift((c.lines || []).map(l => ({ text: l.text, turn: (Number(l.turn) || 0) + 1 })));
     if (reg?.shiftedFrom) bits.push(`speech register: shifted ${reg.shiftedFrom} → ${reg.current}${reg.shiftTurn ? ` (t${reg.shiftTurn})` : ''} — keep ${reg.current} unless the scene pulls them back`);
     if (c.traits?.length) bits.push(mergeTraits([], c.traits, 10).join(', '));   // 직접 적거나 잠근 카드에 겹친 칸이 있어도 장부에는 한 번만
     if (grown) bits.push(`now: ${grown}`);

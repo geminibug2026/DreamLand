@@ -21,16 +21,21 @@ export const TIE_GROUPS = {
   family: ['parent_child', 'siblings', 'twins', 'relatives', 'adoptive', 'step_family', 'sworn_siblings'],
   friendship: ['friend', 'best_friend', 'childhood_friend', 'alumni', 'comrade', 'neighbor'],
   work: ['colleague', 'boss', 'senior_junior', 'mentor', 'classmate', 'employer', 'deal', 'commission'],
-  conflict: ['rival', 'nemesis', 'enemy', 'wary', 'revenge', 'betrayal'],
+  conflict: ['rival', 'nemesis', 'enemy', 'revenge', 'betrayal'],
   fealty: ['master_servant', 'lord_knight', 'guardian', 'contract', 'loyalty'],
   debt: ['benefactor', 'saved_life', 'indebted'],
   secret: ['accomplice', 'shared_secret', 'using', 'alliance'],
-  other: ['companion', 'first_meeting', 'tangled'],
+  // 경계(wary)는 아직 믿지 못해 조심하는 사이 — 맞서는 사이(conflict)가 아니다. 첫 만남의 낯가림까지 대립 구도로 읽히지 않게 여기 둔다
+  other: ['companion', 'first_meeting', 'wary', 'tangled'],
 } as const;
 export type TieGroup = keyof typeof TIE_GROUPS;
 export const GROUPS = Object.keys(TIE_GROUPS) as TieGroup[];
 /** 갈래 → 그 무리 */
 export const GROUP_OF: Record<string, TieGroup> = Object.fromEntries(GROUPS.flatMap(g => TIE_GROUPS[g].map(t => [t, g] as const)));
+/** 무리를 옮긴 갈래(경계 → 그 밖)를 적어 둔 관계선에도 맞춘다 — 저장된 무리를 갈래의 지금 무리로 (직접 쓴 갈래는 그대로) */
+export function regroupTypes(bonds: { types?: { group: string; type?: string; custom?: boolean }[] }[]): void {
+  for (const b of bonds) if (Array.isArray(b.types)) b.types = b.types.map(t => (t && !t.custom && t.type && GROUP_OF[t.type] && t.group !== GROUP_OF[t.type] ? { ...t, group: GROUP_OF[t.type] } : t));
+}
 /** 한 방향에 겹쳐 적을 수 있는 갈래 수 (첫 번째가 대표) */
 export const TYPES_MAX = 3;
 /** 한마디의 너비 상한 (한글 · 한자 한 글자 = 2) — 한글로 열두 자쯤 */

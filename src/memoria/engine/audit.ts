@@ -69,6 +69,8 @@ const loadOwed = (): Owed[] => { try { const v = JSON.parse(globalThis.localStor
 let owed: Owed[] = loadOwed(), draining = false, drainTimer: ReturnType<typeof setTimeout> | null = null;
 const saveOwed = () => { try { globalThis.localStorage?.setItem(OWED_KEY, JSON.stringify(owed.slice(-40))); } catch { /* 적지 못해도 이번 창에서는 그대로 돈다 */ } };
 const inFlight = new Set<string>(), retried = new Map<string, number>();
+/** 저절로 고치려고 줄에 세운 요약 (id) */
+const mendQueued = new Set<string>();
 const drainSoon = (ms: number) => { if (drainTimer) clearTimeout(drainTimer); drainTimer = setTimeout(() => { drainTimer = null; void Auditor.drain(); }, ms); };
 
 // ════════ 작은 도구 ════════
@@ -267,10 +269,13 @@ export const Auditor = {
    * 받은 글이 훨씬 짧아졌거나 있던 칸이 빠졌으면 그 요약만 한 번 더 시키고, 그래도 그러면 옛 글을 그대로 둔다. 바꾼 요약은 직전 글을 was 에 남긴다 (restore 로 되돌린다).
    * 얼려 둔 장부는 고친 뒤 한 번만 새로 뜬다. 반환 { fixed, kept }: 고친 요약 · 그대로 둔 요약의 id
    */
-  repair(chat: ChatM, mem: Mem, msgs: Msg[], { signal, only = null }: { signal?: AbortSignal; only?: Set<string> | null } = {}): Promise<{ fixed: string[]; kept: string[] } | null> {
+  repair(chat: ChatM, mem: Mem, msgs: Msg[], { signal, only = null, markTried = false }: { signal?: AbortSignal; only?: Set<string> | null; markTried?: boolean } = {}): Promise<{ fixed: string[]; kept: string[] } | null> {
     return track('repair', chat.id, () => Memory.enqueue(async () => {
       await Memory.waitForChatIdle('요약·서고 정리');
-      const plan = this.repairPlan(chat, mem, msgs, only); if (!plan.length || stale(chat, mem)) return null;
+      const plan = this.repairPlan(chat, mem, msgs, only); if (stale(chat, mem)) return null;
+      // 저절로 고치는 요약은 실제로 고치러 들어갈 때 "해 봤음"으로 적는다 — 기다리는 사이 대화를 옮기거나 새로고침하면 손도 안 댄 채 영영 건너뛰지 않게
+      if (markTried && only) { const st = stateOf(mem); st.mendTried = [...(st.mendTried || []), ...only].slice(-200); await Memory.save(mem); }
+      if (!plan.length) return null;
       const who = nameOf(chat), clean = (m: Msg) => visibleProse(msgText(m)), budget = Math.max(2000, Math.floor(9000 / plan.length)), capOf = (x: SumSec) => x.s.saga ? 2800 : x.level === 'arc' ? 2400 : 2000;
       const tagged = plan.map((p, i) => ({ ...p, tag: `S${i + 1}` })), byTag = new Map(tagged.map(p => [p.tag, p]));
       const block = (p: typeof tagged[number], extra = '') => {
@@ -360,11 +365,10 @@ export const Auditor = {
     if (fresh) { st.gradeSeen = seen; await Memory.save(mem); if (keys.length) Memory.logActivity('summary', tr('memoria.audit.log.flagged', { n: keys.length }), { chatId: chat.id }); }
     // 글자 수 상한에서 잘렸거나 비어 있는 요약은 묻지 않고 다시 쓰게 한다 (한 번에 넷까지 · 호출 1회 · 요약마다 한 번만 — 고치기 전 글은 남아 되돌릴 수 있다).
     // 잘린 요약은 그 구간의 끝과 맺는 줄(SHIFTS · OPEN)이 없는 채로 장부에 실린다
-    const broken = this.sumIssues(chat, mem, msgs).list.filter(i => i.type === 'cut' || i.type === 'empty').map(i => i.sum).filter((id): id is string => !!id && !(st.mendTried || []).includes(id)).slice(-4);
+    const broken = this.sumIssues(chat, mem, msgs).list.filter(i => i.type === 'cut' || i.type === 'empty').map(i => i.sum).filter((id): id is string => !!id && !(st.mendTried || []).includes(id) && !mendQueued.has(id)).slice(-4);
     if (broken.length) {
-      st.mendTried = [...(st.mendTried || []), ...broken].slice(-200);
-      await Memory.save(mem);
-      this.repair(chat, mem, msgs, { only: new Set(broken) }).catch(e => Memory.logActivity('error', tr('memoria.audit.log.mendFail', { why: (e as Error)?.message || e }), { chatId: chat.id }));
+      for (const id of broken) mendQueued.add(id);   // 줄을 서 있는 사이 같은 요약을 또 줄 세우지 않게 (적는 것은 고치러 들어갈 때)
+      this.repair(chat, mem, msgs, { only: new Set(broken), markTried: true }).finally(() => { for (const id of broken) mendQueued.delete(id); }).catch(e => Memory.logActivity('error', tr('memoria.audit.log.mendFail', { why: (e as Error)?.message || e }), { chatId: chat.id }));
     }
     const mode = cfg.gradeMode, graded = () => this.grade(chat, mem, msgs, { auto: true }).then(() => { }, e => { Memory.logActivity('error', tr('memoria.audit.log.gradeFail', { why: (e as Error)?.message || e }), { chatId: chat.id }); });
     if (mode === 'every') { if (st.gradeCount == null) { st.gradeCount = now; await Memory.save(mem); } else if (now - st.gradeCount >= gradeEveryOf(cfg)) await graded(); }

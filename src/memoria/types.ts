@@ -79,6 +79,8 @@ export interface CastCard {
   provisional?: boolean; locked?: boolean; manual?: boolean; disabled?: boolean; first?: number; updated?: number; /** 겉모습이 마지막으로 적힌 턴 */ lookTurn?: number; /** 요약 때 이야기가 뒤집었다고 보아 내린 특성 (장부에 안 실리고, 눌러 되살릴 수 있다) */ traitsPast?: { text: string; turn: number }[]; /** 특성을 낡은 기록 점검에 마지막으로 올린 턴 */ traitCheckedTurn?: number; aliases?: string[];
   /** 이 카드를 낳은 · 마지막으로 고친 답변, 고치기 직전 값 한 단계, 바탕(core)을 적은 턴 */
   firstMsgId?: string; msgId?: string; prev?: { role?: string; age?: string; occupation?: string; appearance?: string; voice?: string; traits?: string[]; [k: string]: unknown } | null; prevTurn?: number | null; prevBy?: string; coreTurn?: number | null; coreMsgId?: string;
+  /** 「바탕 · 특성 다시 쓰기」 — reread = 다음 기록 때 카드 · 페르소나 자료를 다시 읽고 새로 쓴다 (그 턴 = rereadAt · 열두 턴 넘게 안 오면 접는다), redo = 다시 쓰기 전 바탕 · 특성 (되돌리기) */
+  reread?: boolean; rereadAt?: number | null; redo?: { core: string | null; coreTurn: number | null; coreMsgId?: string; traits: string[]; traitsPast: { text: string; turn: number }[] | null } | null;
   [k: string]: unknown;
 }
 export interface BondStep { stage: string; basis?: string; calls?: string; unsaid?: string; turn?: number; msgId?: string; manual?: boolean; /** 회상 · 전해 들은 이야기로 연 첫 계단 — 뒤의 지금 사이가 고쳐 쓰지 않는다 */ backstory?: boolean; /** 같은 계단을 고쳐 쓰기 전의 글 */ was?: BondStep; [k: string]: unknown }
@@ -223,7 +225,7 @@ export interface Cfg {
   /** 입력 칸에 글을 쓰는 중이면 요약 · 서고 정리를 미룬다 */ waitTyping?: boolean;
   /** 약속 · 기한을 작중 시간으로 센다 (사서에게 기한을 함께 묻는다) */ dueDates?: boolean;
   /** 장면에 있는 인물의 상태를 사람마다 한 줄로 */ presentNow?: boolean;
-  /** 대사에서 서로 부르는 말을 모아 싣는다 */ addressTerms?: boolean;
+  /** 관계선마다 누가 누구를 뭐라고 부르는지 (사서가 적은 것) 싣는다 */ addressTerms?: boolean;
   /** 비밀을 아는 사람은 그 자리에 있던 사람만, 장면에 있지만 모르는 사람을 이름으로 */ guardSecrets?: boolean;
   /** 떠올린 옛 묶음을 장면 카드(순서대로의 일과 원문 대사)로 펼치는 수 (0 = 끔) */ sceneCards?: number;
   /** 장면 속 인물마다 마음에 둔 것을 싣는 줄 수 (0 = 끔) */ mindLines?: number;
@@ -350,7 +352,7 @@ export interface MemoryUi {
   unrecordedCount?(chat: ChatM | null | undefined, mem: Mem, msgs: Msg[]): number;
   /** 단서 없이 적힌 옛 기억 수 · 사서에게 단서를 받아 붙이기 */
   oldCueCount?(mem: Mem): number;
-  fillOldCues?(chat: ChatM, mem: Mem, opt?: { signal?: AbortSignal; onProgress?: ((done: number, total: number) => void) | null; stop?: (() => boolean) | null }): Promise<{ done: number; added: number; left: number }>;
+  fillOldCues?(chat: ChatM, mem: Mem, opt?: { signal?: AbortSignal; onProgress?: ((done: number, total: number) => void) | null; stop?: (() => boolean) | null; msgs?: Msg[] | null }): Promise<{ done: number; added: number; left: number }>;
   dropTurn(mem: Mem, msgId: string): void;
   recalClock(chat: ChatM, mem: Mem, o?: { signal?: AbortSignal; onProgress?: (done: number, total: number) => void }): Promise<{ before: number; after: number; failed?: number } | null>;
   add(chatId: string, rec: Partial<MemItem>): Promise<unknown>;

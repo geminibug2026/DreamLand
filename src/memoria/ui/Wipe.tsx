@@ -13,7 +13,8 @@ export function WipeSec({ st }: { st: StOpen }) {
   const { chat, mem, msgs } = st, M = Memory, counts = wipeCounts(mem);
   const [sel, setSel] = useState<Set<WipeKind>>(() => new Set()), [keepHidden, setKeepHidden] = useState(true);
   const hidden = msgs.filter(m => m.memHidden).length, picked = WIPE_KINDS.filter(k => sel.has(k) && counts[k]), total = picked.reduce((n, k) => n + counts[k], 0);
-  const flip = (k: WipeKind, on: boolean) => setSel(s => { const n = new Set(s); if (on) n.add(k); else n.delete(k); return n; });
+  // 요약을 비우면 요약이 대신하던 숨긴 메시지를 다시 보이게 해 둔다 — 요약도 원문도 없이 앞 이야기가 통째로 사라지지 않게 (새 요약이 덮으면 다시 숨는다)
+  const flip = (k: WipeKind, on: boolean) => { setSel(s => { const n = new Set(s); if (on) n.add(k); else n.delete(k); return n; }); if (k === 'summaries' && on) setKeepHidden(false); };
   const run = async () => {
     if (M.busy()) return toast(t('memoria.tools.reset.busy'), 'err');
     if (!picked.length) return toast(t('memoria.wipe.none'));
