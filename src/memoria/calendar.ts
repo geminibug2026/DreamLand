@@ -41,9 +41,10 @@ export function addDays(iso: string, days: number): string { const t = new Date(
  * 달력 날짜가 적힌 두 턴 사이의 날짜 차이가 그 사이에 센 날(days)보다 크면, 모자란 만큼을 뒤쪽 턴에 더한다 — 이야기 시계가 달력을 따라가게.
  * ("두 달 뒤"를 사서가 놓쳐 시계가 사흘에 머무는 일을 막는다. 날짜가 거꾸로 간 턴(회상 · 오타)은 건너뛴다.) 여러 번 불러도 같다. 고친 턴 수를 돌려준다
  */
-export function syncDaysToDates(turns: { date?: string; days?: number }[] | null | undefined): number {
+export function syncDaysToDates(turns: { date?: string; days?: number; rewind?: boolean }[] | null | undefined): number {
     let prev = '', sum = 0, changed = 0;
     for (const t of turns || []) {
+        if (t.rewind) { prev = ''; sum = 0; }   // 이야기가 과거로 되돌아간 턴 — 달력도 여기서 새로 잇는다 (앞 시간선의 날짜와 견주지 않는다)
         sum += Math.max(0, Number(t.days) || 0);
         if (!isIsoDate(t.date)) continue;
         if (!prev) { prev = t.date; sum = 0; continue; }

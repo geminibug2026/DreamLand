@@ -15,6 +15,7 @@ import { runSweep } from './Sweep';
 import { detectSpeechShift } from '../stage';
 import { openRewindDialog } from './RewindModal';
 import * as memMod from '../../lib/memory';
+import { clockTotal, timelineStart } from '../engine/base';
 import * as core from '../../lib/core';
 
 /** 명령어 목록 [이름, 설명 키, 인자 키] — 도구 탭 맨 아래 안내가 쓴다 (설명 · 인자는 그릴 때 t()) */
@@ -77,7 +78,8 @@ export function bible(chat: ChatM, m: Mem): string {
   const L = (k: string, v?: Record<string, unknown>) => t('memoria.tools.bible.' + k, v);
   const md = [`# ${L('docTitle', { name: chatTitle(chat) })}`, `> ${L('intro', { date: new Date().toLocaleString(locale()), turns: m.turns.length, memories: m.memories.length })}`], sc = M.scene(m);
   if (sc.any) md.push(`\n**${L('scene')}** — ${[sc.location, sc.date, sc.time].filter(Boolean).join(' · ')}`);
-  const total = m.turns.reduce((a, x) => a + (x.days || 0), 0); if (total >= 1) md.push(`\n**${L('clock')}** — ${L('clockText', { days: fmtDays(total) })}`);
+  // 과거로 되돌아간 이야기(회귀 · 시간 되감기)는 마지막으로 되돌아간 턴부터 센다
+  const total = clockTotal(m.turns); if (total >= 1) md.push(`\n**${L('clock')}** — ${L(timelineStart(m.turns) > 0 ? 'clockTextBack' : 'clockText', { days: fmtDays(total) })}`);
   const cast = m.cast.filter(c => !c.disabled);
   if (cast.length) {
     md.push(`\n## ${L('cast')}`);

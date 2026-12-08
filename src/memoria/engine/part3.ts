@@ -4,8 +4,8 @@ import { S, DB, uid, msgText } from '../../lib/core';
 import { embedTexts, embedKind, embedModel } from '../../lib/embed';
 import type { MemoryApi } from './api';
 import type { StatusBar } from './part1';
-import type { CastCard, Cfg, ChatM, Mem, MemItem, Milestone, Msg, StatusRow, Summary, SummarySrc, Turn } from '../types';
-import { mainScript, turnMatches } from './base';
+import type { CastCard, Cfg, ChatM, Mem, MemItem, Milestone, Msg, StatusRow, StoryAges, Summary, SummarySrc, Turn } from '../types';
+import { mainScript, turnMatches, timelineStart, clockTotal } from './base';
 import { G, NARRATOR, PUBLIC_ONLY, PAST_QUERY_RE, NOW_QUERY_RE, DETAIL_QUERY_RE, str, list, clip, low, cleanStr, visibleProse, sanitizeRecord, ekey, vec, cos, cueText, indexText, vecOf, cleanMultiline, fitSummary, normScope, sameKnowledgeScope, storyFossilWeight, grams, lexical, gramOverlap, calibrate, parseLoose, toDays, ago, dcache, dvec, normLockKind, normVisibility, overrides, pendingEmbeds, queryEmbedCache, preps, overlap, canonSlot, VOLATILE, STANDING_KINDS, SETTLED_AT_SUMMARY, recallRuns, mergeTraits, cache, absorbMemory, relinkMemories } from './base';
 import * as MP from '../prompts';
 import { chunkTurnsOf, settleStrandedChunks, STANDARD_SLOTS, LOOSE_SLOT_KEEP, LASTING_SLOT_RX, AWAY_TURNS, freezes } from './base';
@@ -84,7 +84,25 @@ export interface SceneSnapshot { location: string; date: string; time: string; p
 /** 가장 최근 상태창 */
 export type LatestStatus = { msgId: string; mesId: number } & StatusBar;
 /** 회상 한 줄에 곁들이는 것 */
-export interface MemoryLineOpts { ages?: Map<number, number> | null; T?: number; banned?: string[] | null; notes?: Map<string, string> | null; /** 기억 id → 지금 장면에 있지만 이 비밀을 모르는 사람들 */ unaware?: Map<string, string[]> | null; /** 기억 id → 지금 장면에 있지만 그 일이 있을 때 자리에 없던 사람들 */ absent?: Map<string, string[]> | null }
+/** 시계 다시 맞추기의 답 한 칸 — "rewind" · "rewind:6h" 는 이야기가 과거로 되돌아간 턴 (뒤의 글은 되돌아간 뒤 그 턴 안에서 흐른 시간) */
+export function readRecalStep(v: unknown): { rewind: boolean; rest: unknown } {
+  const back = /^\s*rewind\b\s*[:=]?\s*/i.exec(typeof v === 'string' ? v : '');
+  return back ? { rewind: true, rest: String(v).slice(back[0].length) || '0' } : { rewind: false, rest: v };
+}
+/**
+ * 시계 다시 맞추기가 찾은 되감기를 턴에 적는다 (답한 턴만 — 답에 없는 턴은 그대로). 표시가 바뀐 턴부터 다음 되감기 앞까지는
+ * 사서가 적어 둔 "며칠째"(day)를 걷는다 — 다른 시간선의 셈이라, 남겨 두면 되돌아간 뒤에도 옛 날짜를 잇는다. 반환: 되돌아간 곳의 수
+ */
+export function applyRewinds(turns: Turn[], backs: Map<number, boolean>): number {
+  let found = 0, wipe = false;
+  turns.forEach((t, i) => {
+    if (backs.has(i)) { const on = backs.get(i) === true; if (on !== !!t.rewind) wipe = true; else if (on) wipe = false; if (on) { t.rewind = true; found++; } else delete t.rewind; }
+    else if (t.rewind) wipe = false;
+    if (wipe) delete t.day;
+  });
+  return found;
+}
+export interface MemoryLineOpts { ages?: Map<number, number> & Partial<Pick<StoryAges, 'prior'>> | null; T?: number; banned?: string[] | null; notes?: Map<string, string> | null; /** 기억 id → 지금 장면에 있지만 이 비밀을 모르는 사람들 */ unaware?: Map<string, string[]> | null; /** 기억 id → 지금 장면에 있지만 그 일이 있을 때 자리에 없던 사람들 */ absent?: Map<string, string[]> | null }
 // 옛일을 짚는 말씨 — "했던 · 줬었는데 · 그랬잖아 · 아직도 · 생각나". 눈앞의 것을 말한 낱말이라도 이런 말이면 옛 장면을 찾는 것이다
 const SAID_BEFORE_RE = /기억|그때|그날|예전|옛날|처음|지난번|저번|전에|아직도|생각[나난날]|잊[었지을어]|[았었였했]던|[가-힣]던\s|[았었였했]었|[았었였했]잖|[았었였했]는데|ㅆ던|ㅆ잖/;
 /** 흔한 풀이말의 이음꼴인가 — "보고 · 놓고 · 주며 · 하면서". 낱말로는 내용이 아니다 */
@@ -200,8 +218,8 @@ export interface Part3 {
   recallQueryTexts(inp: RecallInputs): string[];
   embedQuery(chat: ChatM, msgs: Msg[], signal?: AbortSignal): Promise<void>;
   prepare(chat: Chat, msgs: Msg[], opts?: { type?: string; background?: boolean }): Promise<PrepResult>;
-  storyAges(mem: Mem): Map<number, number>;
-  buildStoryAgeMap(mem: Mem): Map<number, number>;
+  storyAges(mem: Mem): StoryAges;
+  buildStoryAgeMap(mem: Mem): StoryAges;
   fossilWeight(age: number, cfg?: Cfg): number;
   authorizedEntities(chat: Chat, mem: Mem): Set<string>;
   authorized(chat: Chat, mem: Mem): Set<string>;
@@ -347,7 +365,7 @@ export const part3: Part3 & ThisType<MemoryApi> = {
       : '';
     let text = '', unverified: string[] = [];
     try {
-      const refBlock = await this.buildReferenceBlock(chat, { lean: true });   // 카드 본문은 다시 보내지 않는다 — 이름만
+      const refBlock = await this.buildReferenceBlock(chat, { lean: true, hay: parts.join('\n') });   // 카드 본문은 다시 보내지 않는다 — 이름만 (로어북은 이 구간에 열쇠가 나온 항목만)
       const userPrompt = [refBlock, this.previousSummariesForContext(mem, from), threadBlock, staleBlock, keyFactsBlock(mem, from, to, parts.join(' ')), `Turn digests to weave:\n${parts.join('\n')}`].filter(Boolean).join('\n');
       const sysPrompt = `${this.promptText('chunk')}${threadDirective}${staleDirective}\n\n${this.languageDirective()}`;
       let reply = splitClosedLine(await this.call(chat, sysPrompt, userPrompt, 4000, signal, 'summary'));
@@ -715,17 +733,19 @@ export const part3: Part3 & ThisType<MemoryApi> = {
     G.clockRecalBusy = true;
     try {
       if (G.busy > 0) await G.queue;   // 진행 중 · 대기 중인 턴 기록이 끝나길 기다렸다 시작 — 사서 호출과 재계산 배치가 겹치면 양쪽 다 실패할 수 있다
-      const before = mem.turns.reduce((a, t) => a + (t.days || 0), 0), up = new Map<number, number>(), B = 80; let failed = 0;
+      const before = clockTotal(mem.turns), up = new Map<number, number>(), backs = new Map<number, boolean>(), B = 80; let failed = 0;   // backs: 턴 → 이야기가 과거로 되돌아간 턴인가 (답한 턴만)
       for (let i = 0; i < turns.length; i += B) {
         onProgress?.(Math.min(i + B, turns.length), turns.length);
         // 배치 경계에서 시간이 끊기지 않게 직전 턴 기록 몇 개를 문맥으로 붙인다
         const lines = [...turns.slice(Math.max(0, i - 3), i).map(x => `(context) [t${x.i + 1}] ${x.t.digest}`), ...turns.slice(i, i + B).map(x => `[t${x.i + 1}]${x.t.when ? ` (when: ${String(x.t.when).slice(0, 80)})` : ''} ${x.t.digest}`)].join('\n');
-        try { const j = parseLoose(await this.call(chat, MP.CLOCK_RECAL_PROMPT, lines, 4000, signal, 'summary')); if (!j) { failed++; continue; } for (const [k, v] of Object.entries(j)) { const m = /^t(\d+)$/.exec(str(k)); if (m) up.set(+m[1] - 1, toDays(v)); } }
+        try { const j = parseLoose(await this.call(chat, MP.CLOCK_RECAL_PROMPT, lines, 4000, signal, 'summary')); if (!j) { failed++; continue; } for (const [k, v] of Object.entries(j)) { const m = /^t(\d+)$/.exec(str(k)); if (!m) continue; const r = readRecalStep(v); up.set(+m[1] - 1, toDays(r.rest)); backs.set(+m[1] - 1, r.rewind); } }
         catch (e: any) { if (e.name === 'AbortError' || signal?.aborted) throw e; failed++; console.error('[장기기억] 서사 시계 재계산 배치 실패:', e); }
       }
       if (!up.size) throw new Error(tr('memoria.engine.err.clockFailed'));
       mem.turns.forEach((t, i) => { if (up.has(i)) t.days = up.get(i); });   // 응답에 없는 턴은 기존 값을 유지한다 (0 으로 밀어 버리지 않는다)
-      syncDaysToDates(mem.turns); mem.clockDays = mem.turns.reduce((a, t) => a + (t.days || 0), 0);
+      const found = applyRewinds(mem.turns, backs);
+      if (found) this.logActivity('summary', tr('memoria.engine.log.clockRewinds', { n: found }));
+      syncDaysToDates(mem.turns); mem.clockDays = clockTotal(mem.turns);
       await this.save(mem);
       return { before, after: mem.clockDays, failed };
     } finally { G.clockRecalBusy = false; }
@@ -775,9 +795,9 @@ export const part3: Part3 & ThisType<MemoryApi> = {
     let last = -1; for (const i of safe) if (i > last) last = i;
     // 메시지 수로 센다 — 내 말과 답을 모두 (직접 숨긴 것은 빼고, 이 기능이 숨긴 것은 넣고)
     const shown: number[] = []; msgs.forEach((m, i) => { if (m && (!m.hidden || m.memHidden)) shown.push(i); });
-    // 바로 숨기기: 묶음 없이 하나씩. 이때는 늘 보이게 둘 수를 10 밑으로 내리지 못한다 (전부 요약된 대화가 통째로 숨겨져 모델이 직전 대화를 못 보는 일을 막는다)
+    // 바로 숨기기: 묶음 없이 하나씩. 늘 보이게 둘 수는 적어 둔 그대로 따른다 (적게 남기려는 사람도 있다 — 최근 메시지 보존 수가 마지막 안전판)
     const atOnce = cfg.hideAtOnce === true;
-    const keep = Math.max(atOnce ? 10 : 1, Math.round(Number(cfg.keepTurns) || 30)), unit = atOnce ? 1 : Math.max(1, Math.round(Number(cfg.hideUnit) || 20));
+    const keep = Math.max(1, Math.round(Number(cfg.keepTurns) || 30)), unit = atOnce ? 1 : Math.max(1, Math.round(Number(cfg.hideUnit) || 20));
     const hideCount = shown.length > keep ? Math.floor((shown.length - keep) / unit) * unit : 0; if (!hideCount) return -1;
     // 내 말만 숨기고 그 답은 남기는 식으로 짝을 가르지 않는다 — 경계가 내 말이면 그 앞의 답까지만
     let end = shown[hideCount - 1]; while (end >= 0 && msgs[end]?.role === 'user') end--;
@@ -925,7 +945,13 @@ export const part3: Part3 & ThisType<MemoryApi> = {
 
   // ════════ 회상 ════════
   /** 이야기 시계: 각 턴 시점에서 지금까지 흐른 이야기 속 시간(일수). 턴 T 의 나이 = T 뒤 턴들의 days 합 */
-  storyAges(mem) { const map = new Map<number, number>(); let acc = 0; for (let i = mem.turns.length - 1; i >= 0; i--) { map.set(i, acc); acc += mem.turns[i].days || 0; } return map; },
+  storyAges(mem) {
+    // 이야기가 과거로 되돌아간 턴(회귀 · 시간 되감기) — 날은 그때부터 다시 센다. 그 앞의 일은 「지난 시간선」(.prior)이다 (나이는 옛일 무게를 매기는 데만 쓴다)
+    const map = new Map<number, number>() as StoryAges, start = timelineStart(mem.turns); map.prior = new Set(); map.start = start;
+    let acc = 0, now: number | null = null;
+    for (let i = mem.turns.length - 1; i >= 0; i--) { if (i < start) { if (now == null) now = acc; map.prior.add(i); } map.set(i, acc); acc += mem.turns[i].days || 0; }
+    map.total = now ?? acc; return map;
+  },
   buildStoryAgeMap(mem) { return this.storyAges(mem); },
   /** 화석화: 턴 나이에 따른 최신성 가중치 (설정 fossil: { settling, fossilized, deep }) */
   fossilWeight(this: MemoryApi, age, cfg = this.cfg()) { const f = cfg.fossil; if (age < f.settling) return 1.0; if (age < f.fossilized) return 0.7; if (age < f.deep) return 0.35; return 0.12; },
@@ -1849,7 +1875,7 @@ export const part3: Part3 & ThisType<MemoryApi> = {
   },
   pastStatus(mem) {
     const VOL = new Set(['mood', 'outfit', 'holding', 'activity', 'expression', 'condition']);
-    const ages = this.storyAges(mem), total = mem.turns.reduce((a, t) => a + (t.days || 0), 0), dayOf = (t: number) => { const age = ages.get(t); return age == null ? null : Math.floor(total - age + 1e-6); }, today = Math.floor(total + 1e-6);
+    const ages = this.storyAges(mem), total = ages.total, dayOf = (t: number) => { const age = ages.get(t); return age == null ? null : Math.floor(total - age + 1e-6); }, today = Math.floor(total + 1e-6);
     // 장부와 같은 기준: 사람의 상태는 장소 · 날짜가 바뀔 때만 지난 것이 되고, 장면 분위기는 시간대만 바뀌어도 내려간다
     let moved = 0, clock = 0;
     for (const s of mem.status) {
@@ -1861,7 +1887,7 @@ export const part3: Part3 & ThisType<MemoryApi> = {
     return (s) => {
       if (s.claim === 'belief') return false;
       if (s.expired != null) return true;
-      const slot = low(s.slot), at = s.turn || 0, earlier = (dayOf(at) ?? today) < today;
+      const slot = low(s.slot), at = s.turn || 0, earlier = ages.prior.has(at) || (dayOf(at) ?? today) < today;   // 되돌아가기 전 시간선의 것은 지난 날의 것
       if (low(s.entity) === 'scene') return slot === 'mood' && at < Math.max(moved, clock);
       if (!VOL.has(slot)) return false;
       return slot === 'outfit' ? earlier : (at < moved || earlier);
@@ -1921,7 +1947,7 @@ export const part3: Part3 & ThisType<MemoryApi> = {
     const quote = withExcerpt && !(m.tags || []).includes('episode_raw') && fresh && m.quote && m.quote.length <= 160 && !(banned?.length && hasPhrase(m.quote, banned)) ? m.quote : null;
     const d = ages?.get(m.turn!) ?? 0;
     const dated = m.retired ? ` [no longer current${m.retired.now ? ` — now: ${m.retired.now}` : ''}]` : notes?.has(m.id) ? ` [as of then — ${notes.get(m.id)}]` : '';
-    const agoNote = d >= 1 ? ` · ~${ago(d)} ago in-story` : '';   // 이야기 속에서 하루 넘게 지난 기억은 얼마나 옛일인지
+    const agoNote = m.turn != null && ages?.prior?.has(m.turn) ? ' · earlier timeline, before the story went back in time' : d >= 1 ? ` · ~${ago(d)} ago in-story` : '';   // 이야기 속에서 하루 넘게 지난 기억은 얼마나 옛일인지
     const when = m.manual || m.turn == null ? 'noted' : back <= 0 ? 'this exchange' : back === 1 ? 'last exchange' : `${back} exchanges back`;   // 절대 턴 번호 대신 상대 최신성
     const core = (m.importance ?? 0) >= 0.8 || m.pinned ? ' · core' : '';   // 오래돼도 무거운 기억에는 core 표시
     // 그때의 일: 회상 장면 · 꿈 · 전해 들은 이야기 — 지금 상태가 아니다

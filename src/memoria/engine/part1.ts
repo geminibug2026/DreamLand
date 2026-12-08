@@ -11,7 +11,7 @@ import { storyOnly } from '../guards';
 import * as MP from '../prompts';
 import { findStatusBars, statusOneLine, isPauseDirective, isPauseMessage, verifyIssues, applyVerdicts } from '../scene';
 import { withDeadline, parsePhraseList, BUNDLE_EXCLUDED, resolveBundleName, switchBundle, noteUsage, looksRefused, looksBlocked } from '../craft';
-import { REC_ANY, startsWithFieldLabel, looksLikeAlias, looksLikeAge, mergeTraits, settleSummaryShelves } from './base';
+import { REC_ANY, startsWithFieldLabel, looksLikeAlias, looksLikeAge, mergeTraits, settleSummaryShelves, tidyOldShelves, clockTotal, timelineStart, REC_ROOM, roomFor } from './base';
 import { isOocText, looksOocReply, attributeQuote } from '../stage';
 import { parseStoryDate } from '../calendar';
 import type { Usage } from '../craft';
@@ -182,6 +182,7 @@ export const part1: Part1 & ThisType<MemoryApi> = {
       if (m.bondRev < 4) { regroupTypes(m.bonds); m.bondRev = 4; }   // 서고 v2.31.57: 무리를 옮긴 갈래(경계 → 그 밖)를 적어 둔 관계선에도 한 번 맞춘다
       settleSummaryShelves(m);   // 연대기 사이에 눌러앉은 묶음 요약 · 별칭 칸의 "없음" · 두 번 붙은 시각을 한 번 걷는다
       this.splitNameShelves(m);   // 함께 있던 사람 칸의 괄호 설명 · 한 칸에 여럿 적힌 기억 주인을 한 번 바로잡는다
+      tidyOldShelves(m);   // 가려 둔 일을 한 번 더 들고 있던 공개 턴 기록 · 별칭 칸에 남은 특성 낱말 · 사이 구간을 건너뛰어 합쳐진 연대기를 한 번 걷는다
       if ((m.tieRev || 0) < 1 || m.shifts != null) liftTies(m);   // 옛 꼴의 인연(종류) · shifts 를 새 꼴(갈래 · 한마디 · 전환점)으로 — 저장은 다음 저장 때
       cache.set(chatId, m);
     }
@@ -385,7 +386,7 @@ export const part1: Part1 & ThisType<MemoryApi> = {
       mem.cast = mem.cast.filter(c => c.manual || c.locked || !dead.has(born.get(c)) || alive(c.updated!));
       mem.items = mem.items.filter(i => i.manual || !dead.has(i.msgId) || alive(i.updated!));
       for (const at of [...idx].sort((a, b) => b - a)) { mem.turns.splice(at, 1); this.shiftTurns(mem, at, -1); }   // 뒤에서부터 걷어내며 번호를 빈틈없이 다시 매긴다
-      syncDaysToDates(mem.turns); mem.clockDays = mem.turns.reduce((a, t) => a + (t.days || 0), 0);
+      syncDaysToDates(mem.turns); mem.clockDays = clockTotal(mem.turns);
       changed = true;
     }
     // 끝 메시지가 사라진 대목(분기 · 되감기 · 삭제로 잘림) — 직접 적은 기억이지만 그 일이 없던 일이 됐다
@@ -548,7 +549,7 @@ export const part1: Part1 & ThisType<MemoryApi> = {
   mesHashLegacySet: m => mesHashLegacySet(m),
   /** 한 턴에서 나온 기록만 걷어낸다 (턴 자리는 남긴다). 그 턴이 고친 값은 한 단계 이전 값으로, 재확인만 한 줄은 재확인 이전으로 되돌린다 */
   clearDerived(mem, msgId) {
-    const t = mem.turns.find(x => x.msgId === msgId), at = t ? mem.turns.indexOf(t) : -1; if (t) mem.clockDays = Math.max(0, (mem.clockDays || 0) - (t.days || 0));
+    const t = mem.turns.find(x => x.msgId === msgId), at = t ? mem.turns.indexOf(t) : -1; if (t && at >= timelineStart(mem.turns)) mem.clockDays = Math.max(0, (mem.clockDays || 0) - (t.days || 0));   // 지난 시간선의 턴은 지금 시계에 들어 있지 않다
     const bySummary = (by: string | undefined, turn: number | null | undefined, l: Pledge) => at >= 0 && !by && !l.manual && turn === at;   // 요약이 닫은 서약 — 답변이 아니라 턴 번호로만 묶여 있다
     mem.memories = mem.memories.filter(m => m.msgId !== msgId || m.manual || m.pinned);
     // 이 턴이 "지나간 일"로 물렸던 기억 · 상태 · 물건은 다시 살아난다 (사서가 기록하며 물린 것은 답변으로, 요약이 물린 것은 턴 번호로 묶여 있다. 직접 물린 것은 그대로)
@@ -829,7 +830,7 @@ export const part1: Part1 & ThisType<MemoryApi> = {
     const parts = this.buildPacketSections(chat, mem, null, this.archiveQueryOpt(mem, reply.slice(0, 600), msgs));
     const archive = String(this.renderPacket({ ...parts, voices: [], banned: [], banTell: false }, { excerptLimit: 4 })).split('\n').filter((l: string) => l !== PACKET_HEADER && l !== PACKET_FOOTER).slice(this.packetGuidance(parts).length).join('\n');
     const context = `${hostNoteOf(this, chat, mem)}<archive>\n${archive}\n</archive>\n\n<recent_messages>\n${recent.join('\n\n')}\n</recent_messages>`;
-    const userPrompt = `${context}\n\n<new_reply number="#${no}" by="${msg.name || char?.name || 'Character'}">\n${reply.slice(0, 8000)}\n</new_reply>`;
+    const userPrompt = `${context}\n\n<new_reply number="#${no}" by="${msg.name || char?.name || 'Character'}">\n${reply.slice(0, roomFor(reply, REC_ROOM.reply))}\n</new_reply>`;
     let result = null;
     try {
       const { value, timedOut } = await withDeadline(this.call(chat, MP.REPLY_CHECK_PROMPT, userPrompt, 1500, signal, 'check'), 120000, null);

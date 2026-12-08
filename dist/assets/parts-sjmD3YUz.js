@@ -1,1 +1,0 @@
-export{n as ChatPanel,i as FeedMini}from"./parts-Dd9Sn5ux.js";

@@ -6,7 +6,7 @@ import type { MemoryApi } from './api';
 import type { Part1 } from './part1';
 import type { Part3 } from './part3';
 import type { Turn, Mem, Msg, ChatM, CastCard, Bond, BondStep, MemItem, MemDim, Beat, Pledge, Relation, StatusRow, SaidMark, CanonRow } from '../types';
-import { ago, hash, SCOPES, NARRATOR, MEMORY_DEFAULTS, STANDING_KINDS, CHARACTER_LINES_MAX, CHARACTER_GROWTH_MAX, BOND_LOG_MAX, BOND_SETTLE_TURNS, cache, mesHashOf, list, low, cleanStr, clipStr, toSnake, num01, firstSentence, canonSlot, na, visibleProse, ekey, overlap, parseDurationDays, normKind, normLockKind, normVisibility, pledgeId, upsertRow, nearText } from './base';
+import { ago, hash, SCOPES, NARRATOR, MEMORY_DEFAULTS, STANDING_KINDS, CHARACTER_LINES_MAX, CHARACTER_GROWTH_MAX, BOND_LOG_MAX, BOND_SETTLE_TURNS, cache, mesHashOf, list, low, cleanStr, clipStr, toSnake, num01, firstSentence, canonSlot, na, visibleProse, ekey, overlap, parseDurationDays, normKind, normLockKind, normVisibility, pledgeId, upsertRow, nearText, timelineStart, clockTotal, fitProfile, REC_ROOM } from './base';
 import { THREAD_KINDS, SECRET_KINDS, mentionsThread, ungroundedFigures, roughTokens, groundedIn, soundsHedged, noteThreadSightings, threadTouched, pickPledgesToCheck, crossScriptPairs, wordsOf, findRepeatedPhrases, negated } from '../craft';
 import { ASPECT_SHIFT, CJK_HONORIFIC_TAIL, MEMORY_ASPECTS, assignTurnCues, cueNameList, fillMacros, lockCues, nameIn, summaryScriptWithoutNames, syncSimpMode } from './lexicon';
 import { mainScript } from './base';
@@ -26,7 +26,7 @@ import { TIES_DIRECTIVE, formatGuard, formatHelp, CUT_NOTE, CUT_MARK, hostRecord
 
 /** 사서가 돌려준 JSON (읽기 전의 날것 — 칸마다 믿을 수 없다) */
 export interface RawExtraction {
-  digest?: unknown; turn_summary?: unknown; weight?: unknown; importance?: unknown; time_passed?: unknown; clock?: { day?: unknown; now?: unknown } | null; memories?: unknown; settled?: unknown;
+  digest?: unknown; turn_summary?: unknown; weight?: unknown; importance?: unknown; time_passed?: unknown; rewind?: unknown; clock?: { day?: unknown; now?: unknown; rewind?: unknown } | null; memories?: unknown; settled?: unknown;
   canon?: unknown; world_rules?: unknown; status?: unknown; entity_states?: unknown; pledges?: unknown; locks?: unknown; cast?: unknown; characters?: unknown;
   bonds?: unknown; milestones?: unknown; items?: unknown; outdated?: unknown; moved?: unknown; learned?: unknown; beats?: unknown; place?: unknown; misbeliefs?: unknown; misreadings?: unknown; cue_fill?: unknown; cueFill?: unknown; cuefill?: unknown;
 }
@@ -60,7 +60,7 @@ export interface BondInput { from: string; to: string; stage: string; basis?: st
 export interface MilestoneInput { title: string; summary?: string; participants?: string[]; grade?: string }
 export interface ItemInput { name: string; meaning?: string; holder?: string; status?: string }
 export interface Extraction {
-  turnSummary: string; importance: number; elapsedDays: number; clockDay?: number; clockNow?: string; memories: ExtMemory[]; worldRules: Required<RuleInput>[]; entityStates: Required<StateInput>[];
+  turnSummary: string; importance: number; elapsedDays: number; clockDay?: number; clockNow?: string; /** 이야기가 과거로 되돌아갔다 (회귀 · 시간 되감기) */ rewind?: boolean; memories: ExtMemory[]; worldRules: Required<RuleInput>[]; entityStates: Required<StateInput>[];
   locks: (Required<Omit<LockInput, 'manual'>>)[]; characters: ExtCast[]; milestones: Required<MilestoneInput>[]; items: Required<ItemInput>[]; bonds: (Required<Omit<BondInput, 'backstory'>> & Pick<BondInput, 'backstory'>)[];
   settledPledges: string[]; settledHow: Record<string, string>;
   /** 어떻게 끝났는가 — 지킴(kept) · 어김(broken) · 없던 일(dropped) · 다른 약속으로 바뀜(replaced) */
@@ -89,7 +89,8 @@ type RawRow = { [k: string]: unknown };
 /** 사서가 적은 "며칠째" — 1 이상의 정수만 (100년 상한). 아니면 0 */
 const clockDayOf = (v: unknown): number => { const n = Math.round(Number(String(v ?? '').replace(/[^\d.]/g, ''))); return Number.isFinite(n) && n >= 1 && n <= 36500 ? n : 0; };
 /** 지금까지 적힌 며칠째: 마지막으로 사서가 적은 날에 그 뒤로 센 날을 더한다 (없으면 첫날부터 센 날) */
-export const dayOnFile = (turns: Turn[]): number => { let base = 1, add = 0; for (const t of turns) { if (t.day && t.day >= 1) { base = t.day; add = 0; } else add += t.days || 0; } return Math.max(1, Math.floor(base + add)); };
+// 이야기가 과거로 되돌아간 턴(rewind)에서는 날을 다시 센다 — 되돌아간 날이 1일째
+export const dayOnFile = (turns: Turn[]): number => { let base = 1, add = 0; for (const t of turns) { if (t.rewind) { base = 1; add = 0; } if (t.day && t.day >= 1) { base = t.day; add = 0; } else add += t.days || 0; } return Math.max(1, Math.floor(base + add)); };
 
 /** 대사 하나의 말씨 — key: 그 대사가 든 답(묶어 기록해도 답마다 표본 하나), by · to: 서고의 이름으로 맞춘 것 */
 export interface SpeechRow { key: string; by: string; to: string; reg: 'polite' | 'casual' }
@@ -106,11 +107,55 @@ export function speechBetween(said?: SaidMark[] | null): { current: 'polite' | '
   return { current: tail[0].reg, shiftedFrom: head.length >= 2 && other / head.length >= 0.75 ? (tail[0].reg === 'polite' ? 'casual' : 'polite') : '' };
 }
 /** 턴마다 그 턴이 끝났을 때의 "며칠째" (dayOnFile 과 같은 셈 — 날이 바뀌었는지 가리는 데 쓴다) */
-export const dayLog = (turns: Turn[]): number[] => { const out: number[] = []; let base = 1, add = 0; for (const t of turns) { if (t.day && t.day >= 1) { base = t.day; add = 0; } else add += t.days || 0; out.push(Math.max(1, Math.floor(base + add))); } return out; };
+export const dayLog = (turns: Turn[]): number[] => { const out: number[] = []; let base = 1, add = 0; for (const t of turns) { if (t.rewind) { base = 1; add = 0; } if (t.day && t.day >= 1) { base = t.day; add = 0; } else add += t.days || 0; out.push(Math.max(1, Math.floor(base + add))); } return out; };
+
+/** 떡밥이 마지막으로 건드려진 뒤 흐른 이야기 속 날수 — 서사 시계가 꺼졌거나(ages 없음) 흐른 날이 없으면 null (턴 수로만 본다). 지워진 턴에 매달린 떡밥은 마지막 턴의 나이로 본다 */
+export function threadDaysSince(turns: Turn[], ages: Map<number, number> | null | undefined): ((l: Parameters<typeof threadTouched>[0]) => number) | null {
+  if (!ages || !turns.some(t => (t.days || 0) > 0)) return null;
+  return l => ages.get(Math.max(0, Math.min(threadTouched(l), turns.length - 1))) ?? 0;
+}
+
+/** 로어북 항목의 열쇠가 이 글에 나오는가 — "/…/i" 꼴(또는 정규식으로 표시한 항목)은 정규식으로, 나머지는 대소문자 없이 그대로 찾는다. hay: 소문자로 바꾼 글, src: 원문 */
+export function wiKeyHits(keys: unknown[], hay: string, src: string = hay, { rx = false, cs = false }: { /** 항목이 「정규식 열쇠」로 표시됐다 */ rx?: boolean; /** 그 정규식의 대소문자 구분 */ cs?: boolean } = {}): number {
+  let hits = 0;
+  for (const raw of keys) {
+    const k = String(raw ?? '').trim();
+    if (k.length < 2) continue;   // 한 글자 열쇠는 아무 글에나 걸린다
+    const m = /^\/(.+)\/([a-z]*)$/i.exec(k);
+    // 로마자 열쇠는 낱말 단위로 (Ann ≠ announce)
+    try { if (m ? new RegExp(m[1], m[2].replace(/[gy]/g, '')).test(src) : rx ? new RegExp(k, cs ? '' : 'i').test(src) : (/^[a-z0-9][a-z0-9 '\-]*$/i.test(k) ? new RegExp(`(?<![a-z0-9])${k.toLowerCase().replace(/[-]/g, '\\-')}(?![a-z0-9])`).test(hay) : hay.includes(k.toLowerCase()))) hits++; } catch { /* 깨진 정규식 */ }
+  }
+  return hits;
+}
+/** 로어북 참고의 자리 (글자) — full: 바탕을 처음 적을 때 (넉넉히) / lean: 요약 · 바탕이 선 뒤 (짧게) */
+export const WI_ROOM = { full: { each: 3000, total: 24000 }, mid: { each: 1500, total: 10000 }, lean: { each: 800, total: 4000 } };
+/** 로어북 항목 하나 (참고 자료용으로 간추린 것) */
+export interface LoreRow { keys?: unknown; keys2?: unknown; content?: string; constant?: boolean; enabled?: boolean; useRegex?: boolean; /** 정규식 열쇠의 대소문자 구분 (항목 · 책 설정) */ cs?: boolean }
+/**
+ * 로어북 참고 줄 — 앞에서부터 몇 개를 잘라 보내지 않고, 이번 글에 열쇠가 나온 항목 · 상시 항목을 골라 싣는다.
+ * 수백 개짜리 로어북에서 앞 스무 개만 가던 탓에 지금 장면의 인물 · 장소 항목이 빠지곤 했다. fill: {{user}} · {{char}} 를 실제 이름으로
+ */
+export function pickLoreLines(rows: LoreRow[] | null | undefined, { lean = false, full = false, hay = '', fill = (t: unknown) => String(t ?? '') }: { lean?: boolean; full?: boolean; hay?: string; fill?: (t: unknown) => string } = {}): string[] {
+  const entries = (rows || []).filter(e => e?.content && e.enabled !== false); if (!entries.length) return [];
+  const room = WI_ROOM[full ? 'full' : lean ? 'lean' : 'mid'], rawText = String(hay || ''), text = rawText.toLowerCase();
+  const keysOf = (e: LoreRow) => [...(Array.isArray(e.keys) ? e.keys : [e.keys]), ...(Array.isArray(e.keys2) ? e.keys2 : [])].filter(Boolean);
+  const scored = entries.map((e, i) => ({ e, i, hits: text ? wiKeyHits(keysOf(e).map(k => fill(String(k))), text, rawText, { rx: !!e.useRegex, cs: !!e.cs }) : 0 }));
+  const constant = scored.filter(x => x.e.constant), matched = scored.filter(x => !x.e.constant && x.hits).sort((a, b) => b.hits - a.hits || a.i - b.i);
+  // 열쇠가 하나도 안 걸리면(글이 없는 호출 · 열쇠 없는 로어북) 예전처럼 앞쪽 항목을 짧게
+  const rest = matched.length || constant.length ? [] : scored.slice(0, lean ? 10 : 20);
+  const lines: string[] = []; let left = room.total;
+  for (const x of [...matched, ...constant, ...rest]) {
+    if (left < 150) break;
+    const keys = keysOf(x.e).join(', '), each = Math.min(left, rest.length ? (lean ? 200 : 300) : room.each);
+    const line = `- ${keys ? `(${cleanStr(fill(keys), 80)}) ` : ''}${fitProfile(fill(x.e.content), each)}`;
+    lines.push(line); left -= line.length;
+  }
+  return lines;
+}
 
 export interface CommitOpts { signal?: AbortSignal; force?: boolean; retry?: number; includeHidden?: boolean; deferGapFill?: boolean }
 /** 답 하나를 읽은 사서의 답 — 스와이프로 같은 답에 돌아오면 다시 쓴다 (k: 답 id + 읽은 글의 해시, tags: 꼬리표 → 기록 id) */
-interface RecKept { k: string; raw: string; tags: Record<string, string>; clock?: { day?: number; now?: string }; at: number }
+interface RecKept { k: string; raw: string; tags: Record<string, string>; clock?: { day?: number; now?: string; rewind?: boolean }; at: number }
 const REC_KEEP = 6, REC_KEEP_CHARS = 30000;
 /** 사서가 적은 상태 갈래 (job · home · relationship · looks · owner · plan) — 그 밖의 말은 버린다 */
 const aspectOf = (v: unknown): string | null => { const a = String(v || '').toLowerCase(); return MEMORY_ASPECTS.includes(a) ? a : null; };
@@ -122,9 +167,9 @@ export const wantsCues = (m: MemItem) => !m.disabled && !m.cueRev && !m.misbelie
 /** 이 조각이 맡는 Memory 메서드의 서명 */
 export interface Part2 {
   buildProfileReference(chat: ChatM | null | undefined, lean?: boolean, ai?: Msg | null): string;
-  buildWorldInfoReference(chat: ChatM | null | undefined, lean?: boolean): string;
-  reference(chat: ChatM | null | undefined, mem: Mem | null, ai?: Msg | null, lean?: boolean): Promise<string[]>;
-  buildReferenceBlock(chat: ChatM | null | undefined, opts?: { lean?: boolean; ai?: Msg | null }): Promise<string>;
+  buildWorldInfoReference(chat: ChatM | null | undefined, lean?: boolean, opts?: { full?: boolean; hay?: string }): string;
+  reference(chat: ChatM | null | undefined, mem: Mem | null, ai?: Msg | null, lean?: boolean, opts?: { full?: boolean; hay?: string }): Promise<string[]>;
+  buildReferenceBlock(chat: ChatM | null | undefined, opts?: { lean?: boolean; ai?: Msg | null; full?: boolean; hay?: string }): Promise<string>;
   archivistTrackingDirective(): string;
   trackingDirective(): string;
   validExcerpt(excerpt: unknown, userText: string, assistantText: string): string | null;
@@ -200,27 +245,27 @@ export const part2: Part2 & ThisType<MemoryApi> = {
     if (persona?.name || persona?.description) { const bits: string[] = []; if (persona.name) bits.push(`Name: ${persona.name}`); if (persona.description && !lean) bits.push(`About: ${whole(persona.description, char0)}`); parts.push(`[Player persona]\n${bits.join('\n')}`); }
     return parts.join('\n\n');
   },
-  /** 지금 켜져 있는 로어북 요지 — 개수 · 길이 제한 */
-  buildWorldInfoReference(chat, lean = false) {
+  /** 지금 켜져 있는 로어북 참고 — 이번 글(hay)에 열쇠가 나온 항목 · 상시 항목을 골라 싣는다. full: 바탕을 처음 적을 때 (넉넉히) / lean: 요약 · 바탕이 선 뒤 (짧게) */
+  buildWorldInfoReference(chat, lean = false, { full = false, hay = '' } = {}) {
     try {
       const chars = (chat?.charIds || []).map(id => S.get('chars', id)).filter(Boolean) as CharM[];
-      // 인물의 바탕이 선 뒤(lean)에는 절반만 — 매 기록 호출에 6천 자씩 붙지 않게
-      const usable = activeBooks(chat!, chars).flatMap(b => b.entries || []).filter(e => e?.content && e.enabled !== false).slice(0, lean ? 10 : 20); if (!usable.length) return '';
+      const rows = activeBooks(chat!, chars).flatMap(b => (b.entries || []).map((e): LoreRow => ({ keys: e.keys, keys2: e.keys2, content: e.content, constant: !!e.constant, enabled: e.enabled, useRegex: !!e.useRegex, cs: !!(e.caseSensitive ?? b.caseSensitive) })));
       // {{user}} · {{char}} 를 실제 이름으로 ({{char}} 는 캐릭터가 하나인 대화에서만 — 여럿이면 누구인지 모른다)
       const fill = (text: unknown) => fillMacros(text, (chat ? S.persona(chat)?.name : '') || '', chars.length === 1 ? chars[0].name || '' : '');
-      return `[World Info / Lorebook]\n${usable.map(e => { const keys = Array.isArray(e.keys) ? e.keys.join(', ') : (e.keys || ''); return `- ${keys ? `(${cleanStr(fill(keys), 80)}) ` : ''}${cleanStr(fill(e.content), lean ? 200 : 300)}`; }).join('\n')}`;
+      const lines = pickLoreLines(rows, { lean, full, hay, fill });
+      return lines.length ? `[World Info / Lorebook]\n${lines.join('\n')}` : '';
     } catch (e) { console.debug('[장기기억] 로어북 읽기 실패', e); return ''; }
   },
   /** 참고 자료 조각들 (설정에 따라). 요약 호출도 쓴다 */
-  async reference(chat, mem, ai, lean = false) {
+  async reference(chat, mem, ai, lean = false, { full = false, hay = '' } = {}) {
     const cfg = this.cfg(), parts: string[] = [] satisfies string[] | typeof mem;   // mem 은 옛 서명에만 남은 매개변수 — 타입에서 가리켜 둔다
     if (cfg.refProfile !== false) { const p = this.buildProfileReference(chat, lean, ai); if (p) parts.push(p); }
-    if (cfg.refLore) { const w = this.buildWorldInfoReference(chat, lean); if (w) parts.push(w); }
+    if (cfg.refLore) { const w = this.buildWorldInfoReference(chat, lean, { full, hay }); if (w) parts.push(w); }
     return parts;
   },
   /** 사서 · 요약 호출에 붙일 배경 참고 블록 */
-  async buildReferenceBlock(chat, { lean = false, ai = null } = {}) {
-    const parts = await this.reference(chat, null, ai, lean);
+  async buildReferenceBlock(chat, { lean = false, ai = null, full = false, hay = '' } = {}) {
+    const parts = await this.reference(chat, null, ai, lean, { full, hay });
     return parts.length ? `Background reference (context only — never file events, memories or summaries from it; it IS the first source for who these people are when writing a card's core, voice and traits):\n${parts.join('\n\n')}\n` : '';
   },
   /** 연표 · 물건 추적이 켜졌을 때 사서 프롬프트에 덧붙일 지시 */
@@ -247,7 +292,7 @@ export const part2: Part2 & ThisType<MemoryApi> = {
   sanitizeExtraction(raw, userText, assistantText) {
     raw = (canonRecord(raw) as RawExtraction | null) || raw;   // 번역된 칸 이름 · 가벼운 모델이 쓰는 다른 칸 이름 · 5점 만점 중요도 · 글로 적은 목록을 정해 둔 꼴로
     const arr: (v: unknown) => RawRow[] = v => Array.isArray(v) ? v : [];
-    const out = { turnSummary: clipStr(raw?.digest ?? raw?.turn_summary, 700), importance: num01(raw?.weight ?? raw?.importance, 0.4), elapsedDays: parseDurationDays(raw?.time_passed), clockDay: clockDayOf(raw?.clock?.day), clockNow: clipStr(raw?.clock?.now, 120), memories: [], worldRules: [], entityStates: [], locks: [], characters: [], milestones: [], items: [], bonds: [] } as unknown as Extraction;
+    const out = { turnSummary: clipStr(raw?.digest ?? raw?.turn_summary, 700), importance: num01(raw?.weight ?? raw?.importance, 0.4), elapsedDays: parseDurationDays(raw?.time_passed), clockDay: clockDayOf(raw?.clock?.day), clockNow: clipStr(raw?.clock?.now, 120), rewind: raw?.rewind === true || raw?.clock?.rewind === true, memories: [], worldRules: [], entityStates: [], locks: [], characters: [], milestones: [], items: [], bonds: [] } as unknown as Extraction;
     for (const m of arr(raw?.memories).slice(0, 12)) {
       const summary = clipStr(m?.summary, 400); if (!summary) continue;
       out.memories.push({
@@ -379,7 +424,7 @@ export const part2: Part2 & ThisType<MemoryApi> = {
    */
   estimateIndexCost(chat, mem, msgs, todo) {
     const K = this.batchSize(chat), fixed = roughTokens(this.promptText('archivist')) + 1300, at = new Map(msgs.map((m, i) => [m.id, i]));   // 지시문 + 참고 자료(어림)
-    const size = (m?: Msg | null) => m ? roughTokens(visibleProse(msgText(m)).slice(0, 8000)) : 0;
+    const size = (m?: Msg | null) => m ? roughTokens(visibleProse(msgText(m)).slice(0, m.role === 'user' ? REC_ROOM.batchUser : REC_ROOM.batchReply)) : 0;
     let body = 0, replies = 0, prev = -1;
     for (const ai of todo) {
       const i = at.get(ai.id) ?? -1; if (i < 0) continue;
@@ -423,7 +468,7 @@ export const part2: Part2 & ThisType<MemoryApi> = {
     let exchange: string[] = [];
     if (batch && batch.length > 1) {
       let room = 80000;
-      for (const m of [...batch].reverse()) { const tag = m.role === 'user' ? 'user' : 'assistant', body = (t => t.slice(0, roomFor(t, 8000)))(seen(m)); if (room - body.length < 0 && exchange.length) break; room -= body.length; exchange.unshift(`<${tag} name="${nameOf(m).replace(/"/g, "'")}">\n${body}${cutSet.has(m) ? CUT_MARK : ''}\n</${tag}>`); }
+      for (const m of [...batch].reverse()) { const tag = m.role === 'user' ? 'user' : 'assistant', body = (t => t.slice(0, roomFor(t, tag === 'user' ? REC_ROOM.batchUser : REC_ROOM.batchReply)))(seen(m)); if (room - body.length < 0 && exchange.length) break; room -= body.length; exchange.unshift(`<${tag} name="${nameOf(m).replace(/"/g, "'")}">\n${body}${cutSet.has(m) ? CUT_MARK : ''}\n</${tag}>`); }
     }
     if (!assistantText.trim()) return mem;
     const order = new Map(msgs.map((m, i) => [m.id, i]));
@@ -441,10 +486,10 @@ export const part2: Part2 & ThisType<MemoryApi> = {
     // 기한: 이야기 시계가 켜져 있어야 셀 수 있다 — 꺼져 있으면 묻지 않는다
     const askDue = cfg.dueDates !== false && cfg.storyClock !== false;
     // 이야기 시계 · 마지막으로 적힌 장면의 때 — 사서가 이번 교환에서 시간이 얼마나 흘렀는지 견줄 기준 (날짜가 뒤로 갔으면 그 차이가 흐른 시간)
-    const sceneWas = this.scene(mem), clockSoFar = mem.turns.reduce((a, t) => a + (t.days || 0), 0);
+    const sceneWas = this.scene(mem), clockSoFar = clockTotal(mem.turns), wentBack = timelineStart(mem.turns) > 0;
     const fileDay = dayOnFile(mem.turns.slice(0, place())), lastNow = [...mem.turns.slice(0, place())].reverse().find(t => t.now)?.now || '';
     const clockLine = cfg.storyClock !== false
-      ? `Story time on file — ${[`day ${fileDay} of the story`, lastNow && `"now" as last written: ${lastNow}`, clockSoFar >= 1 && `~${ago(clockSoFar)} have passed since the story began`, sceneWas.date && `scene last filed at date: ${sceneWas.date}`, sceneWas.time && `time: ${sceneWas.time}`].filter(Boolean).join(' · ')}. Judge "time_passed" and "clock" against this: a later date, day count or season in the text means that much time went by.\n` : '';
+      ? `Story time on file — ${[`day ${fileDay} of the story`, lastNow && `"now" as last written: ${lastNow}`, clockSoFar >= 1 && `~${ago(clockSoFar)} have passed since ${wentBack ? 'the story went back in time (the day is counted from that point)' : 'the story began'}`, sceneWas.date && `scene last filed at date: ${sceneWas.date}`, sceneWas.time && `time: ${sceneWas.time}`].filter(Boolean).join(' · ')}. Judge "time_passed" and "clock" against this: a later date, day count or season in the text means that much time went by.\n` : '';
     const pledgeDirective = pledgeLines.length ? `\n\nPLEDGE CHECK: the file below lists open pledges with tags like [p1]. If this exchange clearly settles one ON-SCREEN (the secret is revealed, the promise is kept, the thread is closed), include a top-level array "settled" naming the tag, how it was settled in one clause, "outcome" — "kept" (carried out, paid off, revealed as intended), "broken" (someone failed it or went back on it: a broken promise, a secret leaked against its keeper's will), "dropped" (called off or no longer needed) or "replaced" (a new arrangement took its place) — and "said": a short phrase (a few words) copied character for character from the exchange that shows it, e.g. "settled":[{"tag":"p1","how":"Mina read the letter aloud at dinner","outcome":"kept","said":"she unfolded the letter and began to read"}]. Only what actually happened — never predict, never guess; something about to happen, half done, or only planned is not settled. If a pledge is still open but this exchange clearly moved it (part of it is done, the search narrowed, the plan changed${askDue ? ', a date was set' : ''}), include "moved":[{"tag":"p2","now":"one clause: where it stands now"${askDue ? ',"due":"only if a date was set: story time from the end of this exchange until it, e.g. 3d"' : ''}}] instead. Most exchanges settle and move nothing.` : '';
     const dueDirective = askDue ? '\n\nDEADLINES: when a pledge you file has a deadline or a promised time stated in the text ("by Friday", "in three days", "tomorrow night"), add "due" to it: the story time from the end of this exchange until then, as one compact duration (6h, 1d, 3d, 2w). No stated time, no "due".' : '';
     // 지나간 기억 점검 — 이번 교환과 같은 사람 · 물건을 다루는 옛 기억을 꼬리표와 함께 보여 주고, 이 교환으로 더는 맞지 않게 된 것을 함께 묻는다 (호출을 따로 쓰지 않는다).
@@ -512,10 +557,15 @@ export const part2: Part2 & ThisType<MemoryApi> = {
     const T = mem.turns.length;
     for (const c of mem.cast) if (c.reread && T - (c.rereadAt ?? T) > 12) { delete c.reread; delete c.rereadAt; delete c.redo; }
     // 주연(페르소나 · 대화의 캐릭터)의 바탕이 선 뒤에야 카드 전문을 줄인다 — 첫 턴에 조연 둘이 먼저 열려도 플레이어 카드가 페르소나를 못 받고 굳지 않게 (서른 턴 넘게 카드가 안 열리는 주연은 기다리지 않는다)
-    const leadReady = (n: string) => { if (!n) return true; const k = ekey(n), c = mem.cast.find(x => ekey(x.name) === k || (x.aka || []).some(a => ekey(a) === k)); return c ? !!(c.core || c.locked || c.disabled) : T > 30; };
-    const coreSettled = mem.cast.length >= 2 && mem.cast.filter(c => !c.disabled).slice(0, 4).every(c => c.core || c.locked)
-      && leadReady(name1) && (!!hostCard || (chat.charIds || []).every(id => leadReady(S.get('chars', id)?.name || ''))) && !mem.cast.some(c => c.reread && !c.disabled && !c.locked);
-    const refBlock = await this.buildReferenceBlock(chat, { lean: coreSettled, ai });
+    // 서른 턴 넘게 바탕이 안 적힌 카드는 더 기다리지 않는다 — 바탕을 안 적던 옛 판부터 이어 온 긴 대화 · 인물 추적을 끈 대화에서 매 호출 카드 본문 · 로어북이 계속 붙던 것 (「다시 쓰기」로 다시 부를 수 있다)
+    const overdue = (c: CastCard) => T - (c.first || 0) > 30;
+    const leadReady = (n: string) => { if (!n) return true; const k = ekey(n), c = mem.cast.find(x => ekey(x.name) === k || (x.aka || []).some(a => ekey(a) === k)); return c ? !!(c.core || c.locked || c.disabled) || overdue(c) : T > 30; };
+    const rereading = mem.cast.some(c => c.reread && !c.disabled && !c.locked);
+    const coreSettled = !rereading && (cfg.cast === false || (mem.cast.length >= 2 && mem.cast.filter(c => !c.disabled).slice(0, 4).every(c => c.core || c.locked || overdue(c))
+      && leadReady(name1) && (!!hostCard || (chat.charIds || []).every(id => leadReady(S.get('chars', id)?.name || '')))));
+    // 로어북을 넉넉히 싣는 것은 처음 열 턴 · 「다시 쓰기」 중에만 (카드 · 페르소나 본문은 바탕이 설 때까지 늘 통째로 보낸다 — 자르지 않는다)
+    const fullRef = !coreSettled && (T < 10 || rereading);
+    const refBlock = await this.buildReferenceBlock(chat, { lean: coreSettled, ai, full: fullRef, hay: `${userText}\n${assistantText}` });
     const userPrompt = [
       clockLine,
       refBlock,
@@ -533,8 +583,8 @@ export const part2: Part2 & ThisType<MemoryApi> = {
         ...exchange,
       ] : [
         'The exchange to shelve:',
-        `<user name="${userLabel}">\n${userText.slice(0, roomFor(userText, 4000))}\n</user>`,
-        `<assistant name="${charLabel}">\n${assistantText.slice(0, roomFor(assistantText, 6000))}${cutSet.size ? CUT_MARK : ''}\n</assistant>`,
+        `<user name="${userLabel}">\n${userText.slice(0, roomFor(userText, REC_ROOM.user))}\n</user>`,
+        `<assistant name="${charLabel}">\n${assistantText.slice(0, roomFor(assistantText, REC_ROOM.reply))}${cutSet.size ? CUT_MARK : ''}\n</assistant>`,
       ]),
       // 긴 원문을 읽고 나면 출력 언어 지시가 흐려진다 — 맨 끝에서 한 번 더 짚는다 (자동일 때는 생략)
       cfg.language && cfg.language !== 'auto' ? `\n(${this.languageDirective()})` : '',
@@ -557,7 +607,7 @@ export const part2: Part2 & ThisType<MemoryApi> = {
       }
       recShelf.splice(recShelf.indexOf(hit), 1); recShelf.unshift(hit);
     }
-    let rawParsed: Record<string, unknown> | null = null, clockGot: { day?: number; now?: string } | null = null;
+    let rawParsed: Record<string, unknown> | null = null, clockGot: { day?: number; now?: string; rewind?: boolean } | null = null;
     try {   // 읽지 못한 답 · API 오류(순간 혼잡 · 속도 제한) 모두 간격을 두고 세 번까지 (callJson)
       let parsed: any = null;
       if (hit) { try { parsed = JSON.parse(hit.raw); note.replied = true; } catch { parsed = null; } }
@@ -568,19 +618,21 @@ export const part2: Part2 & ThisType<MemoryApi> = {
       if (parsed && note.cut) this.logActivity('record', tr('memoria.engine.log.cutAnswer', { n: idx + 1 }));   // 답이 출력 한도에서 잘렸다 — 끝까지 적힌 항목만 기록한다
       if (parsed && !hit && helpMode === 'auto' && !fullHelp && (note.slip || offFormat(parsed)) && noteFormatSlip(recConn)) this.logActivity('record', tr('memoria.engine.log.formatHelp', { model: recConn?.model || '?' }));
     } catch (e: any) { if (e.name === 'AbortError' || signal?.aborted) throw e; error = e.message || String(e); if (e?.cancelled) this.logActivity('error', tr('memoria.engine.log.waitStopped', { n: idx + 1 })); }   // 그만 기다리기 — 이 기록은 실패로 남아 다음 기록 때 다시 적힌다
-    if (ext && hit?.clock && !ext.clockDay) { ext.clockDay = hit.clock.day ? clockDayOf(hit.clock.day) : ext.clockDay; if (!ext.clockNow && hit.clock.now) ext.clockNow = hit.clock.now; }
+    if (ext && hit?.clock && !ext.clockDay) { ext.clockDay = hit.clock.day ? clockDayOf(hit.clock.day) : ext.clockDay; if (!ext.clockNow && hit.clock.now) ext.clockNow = hit.clock.now; if (hit.clock.rewind) ext.rewind = true; }
     // 며칠째인지는 꼭 받는다: 사서가 빠뜨렸으면 그것만 다시 묻는다 (짧은 호출 한 번)
     if (ext && cfg.storyClock !== false && !ext.clockDay) {
       try {
-        const body = exchange.length ? exchange.join('\n') : `<user name="${userLabel}">\n${userText.slice(0, roomFor(userText, 4000))}\n</user>\n<assistant name="${charLabel}">\n${assistantText.slice(0, roomFor(assistantText, 6000))}\n</assistant>`;
-        const j = await this.callJson(chat, `${MP.CLOCK_ASK_PROMPT}${this.langLine()}`, `${clockLine}\nThe exchange:\n${body}`, 300, signal, 'record') as { day?: unknown; now?: unknown } | null;
-        if (j) { ext.clockDay = clockDayOf(j.day); if (!ext.clockNow) ext.clockNow = clipStr(j.now, 120); clockGot = { ...(ext.clockDay ? { day: ext.clockDay } : {}), ...(ext.clockNow ? { now: ext.clockNow } : {}) }; }
+        const body = exchange.length ? exchange.join('\n') : `<user name="${userLabel}">\n${userText.slice(0, roomFor(userText, REC_ROOM.user))}\n</user>\n<assistant name="${charLabel}">\n${assistantText.slice(0, roomFor(assistantText, REC_ROOM.reply))}\n</assistant>`;
+        const j = await this.callJson(chat, `${MP.CLOCK_ASK_PROMPT}${this.langLine()}`, `${clockLine}\nThe exchange:\n${body}`, 300, signal, 'record') as { day?: unknown; now?: unknown; rewind?: unknown } | null;
+        if (j) { ext.clockDay = clockDayOf(j.day); if (!ext.clockNow) ext.clockNow = clipStr(j.now, 120); if (j.rewind === true) ext.rewind = true; clockGot = { ...(ext.clockDay ? { day: ext.clockDay } : {}), ...(ext.clockNow ? { now: ext.clockNow } : {}), ...(j.rewind === true ? { rewind: true } : {}) }; }
       } catch (e: any) { if (e.name === 'AbortError' || signal?.aborted) throw e; }
     }
     // 사서가 적은 며칠째가 장부보다 뒤면 그만큼 시간이 흐른 것이다 (time_passed 를 놓쳤어도 시계가 따라간다). 같은 날이면 하루 안쪽의 흐름만 남긴다
     // 흐른 시간은 몇 분 · 몇 시간이라고 적어 놓고 며칠째만 한 달 넘게 뛴 것은 받지 않는다 — 답에 박힌 날짜 표시의 해가 바뀌었거나 사서가 날을 잘못 센 것이다
     // (잠든 사이에 809일이 흐른 일이 있었다). 건너뛴 것이 맞다면 흐른 시간도 그만큼 적혀 온다
-    if (ext && ext.clockDay) { const gap = ext.clockDay - fileDay; if (gap >= 30 && (ext.elapsedDays || 0) < 1) ext.clockDay = 0; else if (gap >= 1) ext.elapsedDays = Math.max(ext.elapsedDays || 0, gap); else { ext.clockDay = fileDay; ext.elapsedDays = Math.min(ext.elapsedDays || 0, 0.99); } }
+    // 이야기가 과거로 되돌아갔다(회귀 · 시간 되감기) — 이 턴부터 날을 다시 센다: 되돌아간 날이 1일째이고, 앞의 일은 지난 시간선이다
+    const wentBackNow = !!ext?.rewind && cfg.storyClock !== false, dayBase = wentBackNow ? 1 : fileDay;
+    if (ext && ext.clockDay) { const gap = ext.clockDay - dayBase; if (gap >= 30 && (ext.elapsedDays || 0) < 1) ext.clockDay = 0; else if (gap >= 1) ext.elapsedDays = Math.max(ext.elapsedDays || 0, gap); else { ext.clockDay = dayBase; ext.elapsedDays = Math.min(ext.elapsedDays || 0, 0.99); } }
     // 사서를 기다리는 동안 메시지가 바뀌었으면 낡은 결과를 버린다. 삭제 · 교체면 맞추기가 턴을 정리하므로 조용히 물러나고,
     // 내용만 바뀐 경우(편집 · 번역 같은 후처리)는 실패로 찍지 말고 새 내용으로 다시 기록한다
     if (!S.get('chats', chat.id) || (cache.get(chat.id) && cache.get(chat.id) !== mem)) return mem;
@@ -608,7 +660,7 @@ export const part2: Part2 & ThisType<MemoryApi> = {
     if (!ext) this.logActivity('error', tr('memoria.engine.log.turnFailed', { why: stale ? tr('memoria.engine.turn.stale') : tr('memoria.engine.turn.unreadable') }));
     if (!ext) ext = { turnSummary: '', importance: 0.3, elapsedDays: 0, memories: [], worldRules: [], entityStates: [], locks: [], characters: [], milestones: [], items: [], bonds: [], settledPledges: [], settledHow: {}, settledSaid: {}, movedPledges: [], outdated: [] };   // 사서가 실패해도 원문 발췌 기억은 남긴다
     const starred = !!ai.memStar || !!batch?.some(m => m.memStar);   // 중요 장면으로 표시한 답변이 든 기록
-    const turn: Turn = { msgId: ai.id, ...(batch && batch.length > 1 ? { span: Math.max(1, batch.filter(m => m.role === 'assistant').length) } : {}), hash: mesHashOf(ai), ...(parts0.length ? { parts: parts0 } : {}), digest: ext.turnSummary, weight: ext.importance, ...(cfg.storyClock !== false && ext.clockDay ? { day: ext.clockDay } : {}), ...(cfg.storyClock !== false && ext.clockNow ? { now: ext.clockNow } : {}), days: cfg.storyClock !== false ? (ext.elapsedDays || 0) : 0, ...(ai.hidden && !ai.memHidden ? { hid: true } : {}), ...(starred ? { star: true } : {}), when: '', where: '', failed, error: failed ? (error || (answered ? tr('memoria.engine.turn.nothing') : tr('memoria.engine.turn.noAnswer'))) : '', ts: now() };
+    const turn: Turn = { msgId: ai.id, ...(batch && batch.length > 1 ? { span: Math.max(1, batch.filter(m => m.role === 'assistant').length) } : {}), hash: mesHashOf(ai), ...(parts0.length ? { parts: parts0 } : {}), digest: ext.turnSummary, weight: ext.importance, ...(cfg.storyClock !== false && ext.clockDay ? { day: ext.clockDay } : {}), ...(cfg.storyClock !== false && ext.clockNow ? { now: ext.clockNow } : {}), ...(wentBackNow ? { rewind: true } : {}), days: cfg.storyClock !== false ? (ext.elapsedDays || 0) : 0, ...(ai.hidden && !ai.memHidden ? { hid: true } : {}), ...(starred ? { star: true } : {}), when: '', where: '', failed, error: failed ? (error || (answered ? tr('memoria.engine.turn.nothing') : tr('memoria.engine.turn.noAnswer'))) : '', ts: now() };
     at = mem.turns.findIndex(t => t.msgId === ai.id);   // 기다리는 사이 다른 턴이 지워졌을 수 있다 — 자리를 다시 잡는다
     const prevUndo = at >= 0 ? mem.turns[at].undo as Undo | undefined : undefined;   // 같은 답변을 다시 기록할 때는 처음 기록하기 전 모습을 지킨다
     if (at >= 0) mem.turns[at] = turn; else { at = place(); mem.turns.splice(at, 0, turn); if (at < mem.turns.length - 1) this.shiftTurns(mem, at, 1); }
@@ -770,7 +822,7 @@ export const part2: Part2 & ThisType<MemoryApi> = {
       const prevDate = [...mem.turns.slice(0, at)].reverse().find(t => t.date)?.date || '';
       let d = parseStoryDate(turn.when, prevDate);
       // 한 시간도 안 흘렀는데 날짜만 한 달 넘게 뛰었으면 그 날짜는 찍지 않는다 (답에 박힌 날짜 표시가 흔들린 것 — 날 세기가 그 날짜를 따라가지 않게)
-      if (d && prevDate && (turn.days || 0) < 1 && Math.abs(Date.parse(d) - Date.parse(prevDate)) >= 30 * 864e5) d = '';
+      if (d && prevDate && !turn.rewind && (turn.days || 0) < 1 && Math.abs(Date.parse(d) - Date.parse(prevDate)) >= 30 * 864e5) d = '';
       if (d) turn.date = d;
     }
     // 사서가 해소됐다고 판정한 서약 (스와이프 때 되돌릴 수 있게 턴을 적어 둔다). 직접 적은 서약은 사서가 닫지 못한다 — "해소된 듯" 의견만 붙인다
@@ -836,7 +888,7 @@ export const part2: Part2 & ThisType<MemoryApi> = {
       const { woke } = noteThreadSightings(mem.pledges, told, at, ai.id);
       if (woke) this.logActivity('record', tr('memoria.engine.log.woke', { n: woke }));
     }
-    syncDaysToDates(mem.turns); mem.clockDays = mem.turns.reduce((a, t) => a + (t.days || 0), 0);
+    syncDaysToDates(mem.turns); mem.clockDays = clockTotal(mem.turns);
     this.prune(mem);
     const undo = mergeUndo(diffUndo(undoBefore, mem), prevUndo); if (undo) turn.undo = undo; else delete turn.undo;
     trimUndo(mem);
@@ -882,10 +934,12 @@ export const part2: Part2 & ThisType<MemoryApi> = {
   /** 오래 손대지 않은 떡밥을 잠재운다 (지우지 않는다 — 서고에 남고, 다시 언급되면 깨어난다). 직접 적은 것과 최우선(P1)은 건드리지 않는다. 반환: 잠재운 수 */
   sleepStaleThreads(this: MemoryApi, mem, after = Number(this.cfg().threadSleepTurns) || 0) {
     if (!(after > 0)) return 0;
-    const turnNow = mem.turns.length - 1; let slept = 0;
+    const turnNow = mem.turns.length - 1, daysSince = threadDaysSince(mem.turns, this.cfg().storyClock !== false ? this.storyAges(mem) : null); let slept = 0;
     for (const l of mem.pledges || []) {
-      if (l.status !== 'active' || l.manual || !THREAD_KINDS.includes(l.kind) || (l.priority ?? 2) <= 1) continue;
-      if (turnNow - threadTouched(l) < after) continue;   // 다시 적힌 때 · 언급된 때 · "지금"이 바뀐 때 가운데 가장 늦은 것부터 센다
+      if (l.status !== 'active' || l.manual || !THREAD_KINDS.includes(l.kind)) continue;
+      // 이야기 속으로 한 달 반 넘게 아무도 건드리지 않은 떡밥은 턴 수와 상관없이 재운다 (최우선도 — 다시 언급되면 깨어난다). 건너뛴 직후 몇 턴은 기다린다
+      const old = !!daysSince && daysSince(l) >= 45 && turnNow - threadTouched(l) >= 6;
+      if (!old && ((l.priority ?? 2) <= 1 || turnNow - threadTouched(l) < after)) continue;   // 다시 적힌 때 · 언급된 때 · "지금"이 바뀐 때 가운데 가장 늦은 것부터 센다
       l.status = 'dormant'; l.sleptTurn = turnNow; slept++;
     }
     return slept;

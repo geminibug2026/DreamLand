@@ -10,7 +10,7 @@ import type { Milestone, Summary, Turn } from '../types';
 import { Del, Ib, None, Sec, busyBtn, confirmList, editBox, pct, useBump, type StOpen } from './parts';
 import { MANUAL_MAX, Mx, bondViewRows, cut, cutLines, koDuration, noMap, onJump, sceneSlot, storeOf, storyState } from './viewsShared';
 import * as memMod from '../../lib/memory';
-import { chunkTurnsOf } from '../engine/base';
+import { chunkTurnsOf, clockTotal } from '../engine/base';
 import { dayOnFile } from '../engine/part2';
 import * as core from '../../lib/core';
 import { t } from '../../i18n';
@@ -29,7 +29,7 @@ export function Story({ st }: { st: StOpen }) {
   const viewRef = useRef<HTMLDivElement>(null), pulseRef = useRef<HTMLDivElement>(null);
 
   // ── 지금
-  const sc = M.scene(mem), bar = M.latestStatus?.(st.msgs) || null, days = mem.turns.reduce((a, t) => a + (t.days || 0), 0), dayNo = dayOnFile(mem.turns);   // 날이 넘어갔으면 흐른 시간 대신 "며칠째" (장부의 장면 줄과 같은 셈)
+  const sc = M.scene(mem), bar = M.latestStatus?.(st.msgs) || null, days = clockTotal(mem.turns), dayNo = dayOnFile(mem.turns);   // 날이 넘어갔으면 흐른 시간 대신 "며칠째" (장부의 장면 줄과 같은 셈)
   const openThreads = mem.pledges.filter(p => p.status === 'active' && THREAD_KINDS.includes(p.kind)).length;
   const hero = heroHtml({ place: bar?.place || sc.location || '', when: bar?.when || joinWhen([sc.date, sc.time]), present: splitPresent(sc.present ?? sceneSlot(mem, 'present') ?? ''),
     tiles: [{ value: T, label: t('memoria.story.tile.turns') }, { value: dayNo >= 2 ? t('memoria.story.tile.dayNo', { n: dayNo }) : days >= 1 / 24 ? koDuration(days) : '—', label: t('memoria.story.tile.inStory') }, { value: mem.chunks.length + mem.arcs.length, label: t('memoria.story.tile.summaries') }, { value: openThreads, label: t('memoria.story.tile.threads') }] });

@@ -8,7 +8,7 @@ import type { PrepResult } from './part3';
 import type { Freeze, PacketResult, StableOpts } from './part4';
 import type { findStatusBars } from '../scene';
 import * as MP from '../prompts';
-import { createActivityLog, wordsOf, jaStems, enStems, enStop, looseStem, verbStems, wordStem, toSimp, turnedSense } from '../craft';
+import { createActivityLog, wordsOf, jaStems, enStems, enStop, looseStem, verbStems, wordStem, toSimp, turnedSense, nestedArcSplits } from '../craft';
 import type { RecallRun } from '../craft';
 
 /** 옛 모듈의 let 변수들 (다른 파일에서 바꿀 수 있게 한 객체에 모았다) */
@@ -220,6 +220,42 @@ export const cutWhole = (t: string, max: number) => {
   if (!/\s/.test(t[max]) && !/\s/.test(head[head.length - 1])) { const at = Math.max(head.lastIndexOf(' '), head.lastIndexOf('\n')); if (at > max * 0.7) return head.slice(0, at).trimEnd(); }
   return head.trimEnd();
 };
+/** 사서가 읽는 원문 상한 (글자 · 한글 기준, 영어는 roomFor 가 1.8배) — 한 번에 9천 토큰씩 쓰는 장문 답도 끝까지 읽게. 이 글이 기록의 대상이라 잘리면 장면 끝의 일이 빠진다 */
+export const REC_ROOM = { user: 12000, reply: 30000, batchUser: 8000, batchReply: 20000 };
+/** 성격 · 말투를 적은 칸의 머리 — 글이 길어 다 못 실을 때 먼저 싣는다 */
+const PROFILE_FIRST_RX = /personality|character(?:istic)?s?\b|traits?|temperament|speech|speaking|voice|tone|manner|habits?|quirks?|mannerism|dialogue|성격|성향|말투|말버릇|어투|화법|말씨|특징|특성|태도|버릇|습관|性格|口調|口癖|話し方|語氣|语气|说话|說話|个性|個性/i;
+/** 칸 머리 줄 — "## 성격", "[Personality]", "【말투】", "■ 성격", 값 없이 끝나는 "personality:" */
+const PROFILE_HEAD_RX = /^(?:\s*#{1,6}\s+\S|\s*[\[【<《〈「『■□◆◇▶►※★☆]|[^\s:：\-*•・·]{1,24}(?:\s[^\s:：]{1,24}){0,2}\s*[:：]\s*$)/;
+/** 머리 줄이 없는 시트에서만 칸으로 치는 "이름: 값" 줄 (들여쓰기 · 불릿 줄은 늘 위 칸에 붙는다) */
+const PROFILE_FIELD_RX = /^[^\s:：\-*•・·\d][^:：]{0,30}[:：]\s*\S/;
+/**
+ * 시트 꼴의 글을 상한에 맞춘다. 넘치면 앞에서 자르지 않고 칸(머리 줄로 나뉜 덩어리)을 골라 싣는다 — 성격 · 말투 칸을 먼저, 남는 자리에 나머지를 원래 차례대로.
+ * 들여쓴 줄 · 불릿 줄("- 표면: …", "  tone: …")은 칸 머리가 아니라 그 칸의 내용이다.
+ * 로어북 항목에만 쓴다 — 캐릭터 카드 · 페르소나 글은 자르지 않고 통째로 보낸다
+ */
+export function fitProfile(text: unknown, max: number): string {
+  const flat = String(text ?? '').replace(/\s+/g, ' ').trim(), room = roomFor(flat, max);
+  if (flat.length <= room) return flat;
+  // 줄바꿈 없이 한 줄로 이어 쓴 시트는 [칸] · 【칸】 · "## 칸" 앞에서 끊어 본다
+  const lines = String(text).split(/\r?\n/);
+  const rows = (lines.filter(l => l.trim()).length > 1 ? lines : String(text).split(/(?=\[[^\]\n]{1,30}\])|(?=【)|(?=#{1,6}\s)/)).filter(l => l.trim());
+  const headed = rows.some(l => PROFILE_HEAD_RX.test(l)), isHead = (l: string) => headed ? PROFILE_HEAD_RX.test(l) : PROFILE_FIELD_RX.test(l);
+  const blocks: { head: string; text: string; i: number; first: boolean }[] = [];
+  for (const line of rows) { if (!blocks.length || isHead(line)) blocks.push({ head: line.trim(), text: line.trim(), i: 0, first: false }); else blocks[blocks.length - 1].text += ' ' + line.trim(); }
+  if (blocks.length < 2) return cutWhole(flat, room);
+  blocks.forEach((b, i) => { b.i = i; b.text = b.text.replace(/\s+/g, ' '); b.first = PROFILE_FIRST_RX.test(b.head.slice(0, 40)); });
+  const order = [...blocks.filter(b => b.first), ...blocks.filter(b => !b.first)], picked: { i: number; t: string }[] = [];
+  let left = room, firsts = order.filter(b => b.first).length, rest = order.length - firsts;
+  for (const b of order) {
+    if (left < 80) break;
+    // 성격 · 말투 칸끼리 먼저 나눠 갖고, 나머지 칸은 남은 자리를 고루 나눠 갖는다 (긴 칸 하나가 다른 칸을 다 밀어내지 않게)
+    const cap = b.first ? Math.min(left, Math.max(300, Math.round(left / firsts--))) : Math.min(left, Math.max(200, Math.round(left / rest--)));
+    const t = b.text.length <= cap ? b.text : cutWhole(b.text, cap) + '…';
+    picked.push({ i: b.i, t }); left -= t.length + 3;
+  }
+  picked.sort((a, b) => a.i - b.i);
+  return picked.map((x, k) => (k && x.i !== picked[k - 1].i + 1 ? '… ' : '') + x.t).join(' / ');
+}
 export const cleanStr = (s: unknown, max = 400) => { const t = String(s ?? '').replace(/\s+/g, ' ').trim(); return cutWhole(t, roomFor(t, max)); };
 /** 자동 기록용 자르기 — 문장 · 단어 경계에서 끊어 단어 중간에서 잘리지 않게 한다 */
 export const clipStr = (s: unknown, max: number) => {
@@ -608,6 +644,14 @@ export const recallRuns = new Map<string, RecallRun[]>();
 /** chatId → 다시 기록할 답변 id (기록에 든 내 말 · 묶음 속 답장이 고쳐지거나 지워져 걷어낸 턴 — 다음 기록 때 새 내용으로 다시 적는다) */
 export const redoTurns = new Map<string, Set<string>>();
 /** 이야기가 흘러가면 더는 맞지 않게 될 수 있는 종류 — 일어난 일(event) · 속마음(impression)은 지나가도 사실이다 */
+/** 지금 시간선이 시작된 턴 자리 — 이야기가 과거로 되돌아간 마지막 턴 (없으면 0). before: 그 자리보다 앞의 되감기만 본다 (다시 기록하는 턴 자신은 빼고) */
+export function timelineStart(turns: { rewind?: boolean }[] | null | undefined, before = Infinity): number {
+  let m = 0; (turns || []).forEach((t, i) => { if (t?.rewind && i < before && i > m) m = i; }); return m;
+}
+/** 지금 시간선에서 흐른 날 — 마지막으로 되돌아간 턴부터 센다 (되돌아간 적이 없으면 처음부터) */
+export function clockTotal(turns: { rewind?: boolean; days?: number }[] | null | undefined): number {
+  const from = timelineStart(turns); return (turns || []).reduce((a, t, i) => a + (i >= from ? (Number(t?.days) || 0) : 0), 0);
+}
 /**
  * 사서가 쓴 "지금이 언제" 한 줄 속 날짜를 서고가 센 날짜에 맞춘다 ("late night of day 1" → "late night of day 8").
  * 사서가 날을 잘못 세거나, 빠진 앞 턴을 나중에 기록해 날이 밀리면 장부에 두 날짜가 함께 실린다. 날짜 말이 없으면 그대로 둔다
@@ -688,6 +732,46 @@ export function settleSummaryShelves(mem: Mem): void {
     for (const t of mem.turns || []) if (t.when && / /.test(t.when)) t.when = String(t.when).replace(/(?<![^\s])((?=\S*[^\d\s])\S{2,}(?: \S+){0,3}) \1(?![^\s])/g, '$1');
   } catch (e) { console.warn('[장기기억] 요약 칸 정리 실패', e); }
   mem.sumRev = 1;
+}
+/**
+ * 서고 v2.31.63 · v2.31.64: 옛 기록 손질 (호출 없음 · 한 번씩).
+ * - 비공개 · 비밀로 적힌 일을 공개 턴 기록(episode_raw)이 한 번 더 들고 있던 것을 끈다 (새 기록은 처음부터 안 만든다 — 그 전에 쌓인 것. 가려 둔 일이 회상으로 새던 것)
+ * - 옛 편집창이 「특성:」 줄을 삼켜 별칭 칸에 남은 특성("laid-back, sharp …")을 걷는다 — 본문에 "sharp"만 나와도 그 인물이 장면에 있는 것으로 읽혔다
+ * - 다른 요약을 사이에 품은 채 합쳐진 연대기를 열 때 바로 푼다 (예전엔 다음 기록 뒤에야 풀려, 그때까지 장부의 차례가 뒤집혀 있었다)
+ */
+export function tidyOldShelves(mem: Mem): void {
+  if ((mem.sumRev || 0) < 3 && Array.isArray(mem.memories)) {
+    try {
+      const byTurn = new Map<unknown, MemItem[]>();
+      for (const m of mem.memories) if (!m.disabled) { const arr = byTurn.get(m.turn) || []; arr.push(m); byTurn.set(m.turn, arr); }
+      let off = 0;
+      for (const rows of byTurn.values()) {
+        const veiled = rows.filter(m => (m.visibility || 'public') !== 'public' && m.kind !== 'impression' && !(m.tags || []).includes('episode_raw'));
+        if (!veiled.length) continue;
+        for (const r of rows) {
+          if (!(r.tags || []).includes('episode_raw') || (r.visibility || 'public') !== 'public' || r.pinned || r.manual) continue;
+          if (veiled.some(v => nearText(r.summary || '', v.summary || '') >= 0.45)) { r.disabled = true; off++; }
+        }
+      }
+      if (off) console.info(`[장기기억] 가려 둔 일이 든 턴 기록 ${off}개를 껐어요`);
+    } catch (e) { console.warn('[장기기억] 턴 기록 정리 실패', e); }
+    mem.sumRev = 3;
+  }
+  if ((mem.sumRev || 0) < 4) {
+    try {
+      for (const c of mem.cast || []) for (const k of ['aka', 'aliases'] as const) {
+        const v = c[k] as unknown; if (!Array.isArray(v) || !Array.isArray(c.traits) || !v.length) continue;
+        const tr = new Set(c.traits.map(t => String(t).trim().toLowerCase())), hit = (v as string[]).filter(a => tr.has(String(a).trim().toLowerCase()));
+        const drop = hit.length >= 2 ? hit : hit.filter(a => /^[a-z][a-z \-]*$/.test(String(a).trim()));
+        if (drop.length) (c as Record<string, unknown>)[k] = (v as string[]).filter(a => !drop.includes(a));
+      }
+      if (Array.isArray(mem.arcs)) for (const { arc, pieces } of nestedArcSplits(mem.arcs, mem.chunks || [])) {
+        mem.arcs = [...mem.arcs.filter(a => a !== arc), ...pieces.map(x => ({ id: 'a' + uid(), ...x, src: [{ ...x }] }))];
+        if ((mem.arcCursor || 0) >= arc.from) mem.arcCursor = Math.max(0, arc.from - 1);
+      }
+    } catch (e) { console.warn('[장기기억] 별칭 · 연대기 정리 실패', e); }
+    mem.sumRev = 4;
+  }
 }
 /** 요약이 닫은 서약의 풀린 경위 자리에 적는 글 (저장된 값이라 바꾸지 않는다) */
 export const SETTLED_AT_SUMMARY = '요약 때 정리됨';

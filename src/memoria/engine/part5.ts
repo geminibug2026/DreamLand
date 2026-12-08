@@ -15,7 +15,7 @@ import { stripPhrases, pushRecallHistory, findConflicts, isEndedValue, wordsOf, 
 import { cueNameList, summaryScriptWithoutNames } from './lexicon';
 import { mainScript, savedAt } from './base';
 import type { Claim, Conflict } from '../craft';
-import { VOLATILE, settleSummaryShelves, fitSummary } from './base';
+import { VOLATILE, settleSummaryShelves, tidyOldShelves, clockTotal, timelineStart, fitSummary } from './base';
 import { hostNoteOf, liftTies } from './ties';
 import { regroupTypes } from '../ties';
 
@@ -264,7 +264,7 @@ export const part5: Part5 & ThisType<MemoryApi> = {
   dump(mem) {
     const sc = this.scene(mem);
     return [
-      (sc.any || mem.clockDays >= 1) && 'NOW\n' + [sc.location && `place: ${sc.location}`, sc.date && `date: ${sc.date}`, sc.time && `time: ${sc.time}`, mem.clockDays >= 1 && `story clock: ~${ago(mem.clockDays)} since the story began`].filter(Boolean).join(' · '),
+      (sc.any || mem.clockDays >= 1) && 'NOW\n' + [sc.location && `place: ${sc.location}`, sc.date && `date: ${sc.date}`, sc.time && `time: ${sc.time}`, mem.clockDays >= 1 && `story clock: ~${ago(mem.clockDays)} since ${timelineStart(mem.turns) > 0 ? 'the story went back in time' : 'the story began'}`].filter(Boolean).join(' · '),
       mem.canon.length && 'CANON\n' + mem.canon.map(c => `${c.scope}/${c.key}: ${c.value}`).join('\n'),
       mem.status.length && 'STATUS\n' + mem.status.map(s => `${s.entity}.${s.slot}: ${s.value}${s.claim === 'belief' ? ` (belief of ${s.owner || 'someone'})` : ''}`).join('\n'),
       mem.pledges.length && 'PLEDGES\n' + mem.pledges.map(p => `[${p.id}] (${p.kind}, ${p.status}) ${p.summary}${p.status === 'resolved' && p.resolution ? ` — settled: ${p.resolution}` : ''}`).join('\n'),
@@ -300,7 +300,7 @@ export const part5: Part5 & ThisType<MemoryApi> = {
     if (P.characters?.length) { lines.push('## Cast'); for (const c of P.characters) lines.push(`- ${c.name}${c.role ? ` (${c.role})` : ''}${c.age ? `, ${c.age}` : ''}${c.occupation ? `, ${c.occupation}` : ''}${c.core ? ` — core: ${c.core}` : ''}${c.voice ? ` — voice: ${c.voice}` : ''}`); }
     const bondRows = (mem.bonds || []).filter(b => this.bondNow(b));
     if (bondRows.length) { lines.push('## Bonds (from → to: current stage)'); for (const b of bondRows) lines.push(this.formatBondLine(b)); }
-    const totalDays = mem.turns.reduce((a, t) => a + (t.days || 0), 0);
+    const totalDays = clockTotal(mem.turns);
     lines.push(`## Story Clock\n- turns recorded: t1–t${mem.turns.length}\n- total elapsed so far: ${totalDays >= 1 ? fmtDays(totalDays) : '1일 미만'}`);
     const recalled = [...(P.publicRecall || []), ...(P.protectedRecall || [])];
     if (recalled.length) { lines.push('## Memories (id — turn — text)'); for (const m of recalled) lines.push(`- [${tagOf('M', m.id)}] (t${(m.turn ?? 0) + 1}) ${m.summary}`); }
@@ -367,7 +367,7 @@ export const part5: Part5 & ThisType<MemoryApi> = {
             const span = mem.turns.slice(fromTurn - 1, toTurn); if (!span.length) break;
             const currentTotal = span.reduce((a, t) => a + (t.days || 0), 0);
             if (currentTotal > 0) { const scale = totalDays / currentTotal; for (const t of span) t.days = (t.days || 0) * scale; } else span[span.length - 1].days = totalDays;
-            syncDaysToDates(mem.turns); mem.clockDays = mem.turns.reduce((a, t) => a + (t.days || 0), 0);
+            syncDaysToDates(mem.turns); mem.clockDays = clockTotal(mem.turns);
             applied++; break;
           }
           case 'addMemory': {
@@ -488,8 +488,8 @@ export const part5: Part5 & ThisType<MemoryApi> = {
     if (!data.bondRev) { for (const b of m.bonds) this.compactBondLog(b); }
     if ((Number(data.bondRev) || 0) < 3) { for (const b of m.bonds) this.untangleBondLog(b); }   // 옛 턴을 나중에 기록해 뒤집힌 관계선을 한 번 바로잡는다
     if ((Number(data.bondRev) || 0) < 4) regroupTypes(m.bonds); m.bondRev = 4;   // 무리를 옮긴 갈래(경계 → 그 밖)를 적어 둔 관계선에도 맞춘다
-    settleSummaryShelves(m); this.splitNameShelves(m);
-    m.chunked = Math.min(+m.chunked || 0, m.turns.length); syncDaysToDates(m.turns); m.clockDays = m.turns.reduce((a, t) => a + (t.days || 0), 0);
+    settleSummaryShelves(m); this.splitNameShelves(m); tidyOldShelves(m);
+    m.chunked = Math.min(+m.chunked || 0, m.turns.length); syncDaysToDates(m.turns); m.clockDays = clockTotal(m.turns);
     return m;
   },
   /** 서고를 통째로 바꿔 끼운다 (복구 · 파일 복원) */

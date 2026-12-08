@@ -169,7 +169,8 @@ const daysSaid = (when: string) => { const out: number[] = []; for (const re of 
 /** 턴마다의 며칠째 — 사서가 적은 날(day)이 한 번이라도 나온 뒤부터만 안다 (그 전은 0) */
 function dayAtTurns(turns: Mem['turns']): number[] {
   let base = 0, add = 0;
-  return turns.map(t => { if (t.day && t.day >= 1) { base = t.day; add = 0; } else add += t.days || 0; return base ? Math.max(1, Math.round(base + Math.floor(add))) : 0; });
+  return turns.map(t => { if (t.rewind) { if (base) base = 1; add = 0; }   /* 이야기가 과거로 되돌아간 턴 — 날을 다시 센다 */
+    if (t.day && t.day >= 1) { base = t.day; add = 0; } else add += t.days || 0; return base ? Math.max(1, Math.round(base + Math.floor(add))) : 0; });
 }
 /**
  * 요약 · 장면 기록의 번호와 날짜 · 이름을 견준다. known: 인물 목록 밖에서 아는 이름 (내 캐릭터 · 캐릭터 카드).

@@ -44,7 +44,7 @@ export interface ActivityLog {
 }
 /** 떡밥 관리가 보는 서약 칸 (턴 번호는 t1부터) */
 export interface ThreadLock { status: string; kind: string; summary: string; manual?: boolean; priority?: number; turnIndex?: number; sleptTurn?: number | null; latest?: { text: string } | null; suggestResolved?: boolean; /** 채팅 말 단서 (요약 언어 ≠ 채팅 언어) */ cues?: string[] }
-export interface PickPledgesOptions { turnNow?: number; sceneText?: string; overlap?: (a: string, b: string) => number; cap?: number; threadCap?: number; fresh?: number }
+export interface PickPledgesOptions<L = ThreadLock> { turnNow?: number; sceneText?: string; overlap?: (a: string, b: string) => number; cap?: number; threadCap?: number; fresh?: number; /** 떡밥이 마지막으로 건드려진 뒤 흐른 이야기 속 날수 (서사 시계가 꺼졌으면 null) */ daysSince?: ((l: L) => number) | null; staleDays?: number }
 
 /* ------------------------------------------------------------
  * 대기 상한
@@ -1311,12 +1311,14 @@ export function isEndedValue(value: unknown): boolean {
  * 오래 손대지 않은 떡밥을 잠재운다 (지우지 않는다 — 서고에 남고, 다시 언급되면 깨어난다).
  * 사용자가 직접 적은 것과 최우선(P1)은 건드리지 않는다. 반환: 잠재운 개수.
  */
-export function sleepStaleThreads(locks: ThreadLock[] | null | undefined, turnNow: number, after = 60): number {
+export function sleepStaleThreads<L extends ThreadLock>(locks: L[] | null | undefined, turnNow: number, after = 60, { daysSince = null, staleDays = 45 }: { daysSince?: ((l: L) => number) | null; staleDays?: number } = {}): number {
     if (!(after > 0)) return 0;
     let slept = 0;
     for (const l of locks || []) {
-        if (l.status !== 'active' || l.manual || !THREAD_KINDS.includes(l.kind) || (l.priority ?? 2) <= 1) continue;
-        if (turnNow - (l.turnIndex || 0) < after) continue;
+        if (l.status !== 'active' || l.manual || !THREAD_KINDS.includes(l.kind)) continue;
+        // 이야기 속으로 한 달 반 넘게 아무도 건드리지 않은 떡밥은 턴 수와 상관없이 재운다 (최우선도 — 다시 언급되면 깨어난다). 건너뛴 직후 몇 턴은 기다린다
+        const old = typeof daysSince === 'function' && daysSince(l) >= staleDays && turnNow - (l.turnIndex || 0) >= 6;
+        if (!old && ((l.priority ?? 2) <= 1 || turnNow - (l.turnIndex || 0) < after)) continue;
         l.status = 'dormant';
         l.sleptTurn = turnNow;
         slept++;
@@ -1330,7 +1332,7 @@ export function sleepStaleThreads(locks: ThreadLock[] | null | undefined, turnNo
  * 최근 것이거나 최우선일 때만 싣는다 — 무관한 옛 떡밥이 매 턴 자리를 차지하면 모델이 억지로 꺼낸다.
  * overlap(a, b): 두 글의 겹침(0~1)
  */
-export function pickPledges<L extends ThreadLock>(locks: L[] | null | undefined, { turnNow = 0, sceneText = '', overlap = () => 0, cap = 8, threadCap = 4, fresh = 24 }: PickPledgesOptions = {}): L[] {
+export function pickPledges<L extends ThreadLock>(locks: L[] | null | undefined, { turnNow = 0, sceneText = '', overlap = () => 0, cap = 8, threadCap = 4, fresh = 24, daysSince = null, staleDays = 30 }: PickPledgesOptions<L> = {}): L[] {
     const active = (locks || []).filter(l => l.status === 'active' && !pledgeHeldBack(l)).sort((a, b) => (a.priority ?? 2) - (b.priority ?? 2));
     const sceneLow = String(sceneText || '').toLowerCase();
     const standing = active.filter(l => !THREAD_KINDS.includes(l.kind));
@@ -1340,8 +1342,11 @@ export function pickPledges<L extends ThreadLock>(locks: L[] | null | undefined,
         // 단서는 낱말이라 장면에 조사가 붙어 나온다("편지를") — 장면 글에 든 단서가 둘 이상이면 그 비율로 (넷 중 둘이면 0.5)
         const cueHits = sceneText ? (l.cues || []).filter(c => sceneLow.includes(String(c).toLowerCase())).length : 0;
         const near = sceneText ? Math.max(overlap(`${l.summary} ${l.latest?.text || ''}`, sceneText), cueHits >= 2 ? Math.min(1, cueHits / Math.min(4, l.cues!.length)) : 0) : 0;   // "지금" 한 줄도 장면과 견준다 — 반쯤 온 떡밥은 지금 상태로 닿는다
-        const keep = (l.priority ?? 2) <= 1 || age <= fresh || near >= 0.34;
-        return { l, keep, rank: ((l.priority ?? 2) <= 1 ? 2 : 0) + near * 2 + Math.max(0, 1 - age / 80) };
+        // 이야기 속 시간이 크게 흐른 뒤(몇 달 건너뛰기)의 떡밥은 턴으로는 가까워도 낡았다 — "일요일까지 찾아내야"가 석 달 뒤 장면에 최우선으로 실렸다.
+        // 그만큼 지난 떡밥은 장면이 다시 꺼낼 때만 싣는다
+        const old = typeof daysSince === 'function' && daysSince(l) >= staleDays;
+        const keep = old ? near >= 0.34 : ((l.priority ?? 2) <= 1 || age <= fresh || near >= 0.34);
+        return { l, keep, rank: ((l.priority ?? 2) <= 1 && !old ? 2 : 0) + near * 2 + (old ? 0 : Math.max(0, 1 - age / 80)) };
     }).filter(x => x.keep).sort((a, b) => b.rank - a.rank).slice(0, threadCap).map(x => x.l);
     return [...standing, ...threads].sort((a, b) => (a.priority ?? 2) - (b.priority ?? 2)).slice(0, cap);
 }
