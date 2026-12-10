@@ -1,1 +1,0 @@
-import{t as e}from"./ui-DCK-3F_j.js";var t={name:`atlas`,Component:e};export{t as page};

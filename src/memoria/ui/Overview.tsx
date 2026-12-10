@@ -43,6 +43,8 @@ const enter = (fn: () => void) => (e: KeyboardEvent<HTMLInputElement>) => { if (
  * 주입 미리보기의 장부 두 벌 (지금 실릴 것 · 자동으로 지은 것). 장부를 짓는 일이 무거워(회상 · 부르는 말 · 이름 맞추기) 개요가 그려질 때마다 두 번씩 지으면 탭이 늦게 뜨고 미리보기에 글자를 칠 때마다 멈췄다.
  * 고정 · 1회 수정본이 없으면 둘은 같은 것이라 한 번만 짓고, 서고 · 대화 · 설정이 그대로인 동안은 지어 둔 것을 다시 쓴다 (미리보기는 엔진에 아무것도 남기지 않는다)
  */
+/** 도움말 · 문제 해결 — 증상마다 풀이 줄 수 */
+const HELP: [string, number][] = [['starved', 3], ['hide', 2], ['cache', 2], ['fix', 3]];
 type Pk = ReturnType<typeof Memory.packet>;
 let pkMemo: { rev: number; at: number; chatId: string; mem: unknown; msgs: unknown; n: number; tail: string; once: string; pin: string; cfg: string; p: Pk; auto: Pk } | null = null;
 function packets(st: StOpen, hist: ReturnType<typeof histOf>): { p: Pk; auto: Pk } {
@@ -233,7 +235,7 @@ export function Overview({ st }: { st: StOpen }) {
     </button>
     {hiddenN > 0 ? <button type="button" className="mm-qcard mm-qwide" onClick={async () => {
       if (!(await confirmBox(t('memoria.tools.unhide.ask', { count: hiddenN }), t('memoria.tools.unhide.ok')))) return;
-      for (const m of msgs) { m.hidden = false; delete m.memHidden; } await persistMsgs(chat, msgs); toast(t('memoria.tools.unhide.done'), 'ok'); st.draw();
+      Memory.unhideAllMessages(chat, msgs, { all: true }); await persistMsgs(chat, msgs); toast(t('memoria.tools.unhide.done'), 'ok'); st.draw();
     }}><span className="mm-qicon"><Ico name="eye" size={15} /></span><span><b>{t('memoria.quick.unhide', { n: hiddenN })}</b> — {t('memoria.quick.unhideDesc')}</span></button> : null}
   </div> : null;
 
@@ -265,6 +267,10 @@ export function Overview({ st }: { st: StOpen }) {
         {st.log.length ? log : null}<div className="row"><input ref={eqRef} className="inp" placeholder={t('memoria.overview.edit.ph')} onKeyDown={enter(() => void send(sendRef.current))} />{btnEl(t('memoria.overview.edit.send'), 'send', '', sendRef, () => void send(sendRef.current))}</div>
         <div className="row"><Btn label={t('common.reset')} cls="ghost" ic="trash" title={t('memoria.overview.edit.resetTitle')} onClick={() => { st.log = []; st.draw(); toast(t('memoria.overview.edit.resetDone')); }} /></div>
       </details>
+    </Sec>
+    <Sec title={t('memoria.overview.help.title')} desc={t('memoria.overview.help.desc')}>
+      {HELP.map(([k, n]) => <details key={k} className="mm-details"><summary>{t('memoria.overview.help.' + k + '.q')}</summary>
+        {Array.from({ length: n }, (_, i) => <p key={i} className="hint">{t('memoria.overview.help.' + k + '.a' + (i + 1))}</p>)}</details>)}
     </Sec>
     <p className="mm-note"><b>{t('memoria.overview.note.howB')}</b>{t('memoria.overview.note.how')}<br />
       <b>{t('memoria.overview.note.swipeB')}</b>{t('memoria.overview.note.swipe')}</p>

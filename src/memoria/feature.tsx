@@ -213,10 +213,21 @@ export function setupMemoria() {
     }
     // 장부는 "마지막 메시지 바로 앞"(깊이 1)에 들어가는데, 내 입력이 끝에 있으면 [마지막 답변] [장부] [내 입력] 이 되어
     // 몇 답변 늦은 장부의 장면 · 상태가 가장 무게가 실리는 자리에서 "지금"으로 읽힌다. 끝의 입력들과 마지막 답변 위로 올려 [장부] [마지막 답변] [내 입력] 이 되게 한다
+    // 기록이 몇 답 밀려 있으면(묶어 기록 · 기록 지연) 지난 시점의 장부가 아직 기록 안 된 메시지들 사이에 끼지 않게 그 위로 올린다 (여섯 메시지까지 · 다시 쓰는 끝 답은 세지 않는다)
+    const unrecorded = (() => {
+      if (!mem0 || !Array.isArray(msgs)) return 0;
+      const ids = new Set(mem0.turns.filter(t => !t.failed).map(t => t.msgId)); let last = -1;
+      for (let i = msgs.length - 1; i >= 0; i--) if (ids.has(msgs[i]?.id)) { last = i; break; }
+      if (last < 0) return 0;
+      const end = (type === 'regen' || type === 'swipe') && msgs[msgs.length - 1]?.role === 'assistant' ? msgs.length - 1 : msgs.length; let n = 0;
+      for (let i = end - 1; i > last && n < 6; i--) { const m = msgs[i]; if (m && !m.hidden && (m.role === 'user' || m.role === 'assistant')) n++; }
+      return n;
+    })();
     const lift = (pieces: PromptPiece[]) => { let k = 0; for (let i = history.length - 1; i >= 0 && history[i].role === 'user'; i--) k++;
-      // 입력 없이 이어 받을 때 깊이 0이면 장부가 마지막 답 뒤(맨 끝)에 놓여, 기록이 몇 답 늦은 장부를 지금 장면으로 읽는다 — 적어도 마지막 답 앞에 둔다
-      if (!k) return history.length ? pieces.map(p => p.where === 'depth' && (p.depth ?? 1) < 1 ? { ...p, depth: 1 } : p) : pieces;
-      if (k >= history.length) return pieces; return pieces.map(p => p.where === 'depth' && (p.depth ?? 1) <= k ? { ...p, depth: k + 1 } : p); };
+      // 입력 없이 이어 받을 때 깊이 0이면 장부가 마지막 답 뒤(맨 끝)에 놓여, 기록이 몇 답 늦은 장부를 지금 장면으로 읽는다 — 적어도 마지막 답(과 기록 안 된 메시지) 앞에 둔다
+      const want = Math.max(k ? k + 1 : 1, unrecorded);
+      if (!history.length || k >= history.length) return pieces;
+      return pieces.map(p => p.where === 'depth' && (p.depth ?? 1) < Math.min(want, history.length) ? { ...p, depth: Math.min(want, history.length) } : p); };
     const opts = { msgs, type, preview: commit === false };   // 프롬프트 미리보기는 회상 학습 · 직전 주입 기록 · 고정 장부에 넣지 않는다
     if (M.injection) return lift(M.injection(chat, history, opts) as PromptPiece[]);   // 어디에 실을지(한 덩어리 · 나눠 싣기 · 고정 장부)는 엔진이 정한다
     const p = M.packet(chat, history, opts); if (!p) return [];
@@ -340,7 +351,22 @@ export function setupMemoria() {
       if (!cfg.auto && !side && (cfg.supervisor || cfg.autoHide || cfg.embed?.mode === 'api')) { const prep = t('memoria.feat.ev.preparing'); setActivity(prep); try { await M.post(chat, msgs); } finally { if (activityText() === prep) setActivity(''); } }
     } catch (e) { console.warn('[장기기억]', e); M.logActivity?.('error', t('memoria.engine.log.eventError', { why: (e as Error)?.message || e })); }
   });
-  on('message:received', (a?: { chat?: ChatM }) => { warmAddress(a?.chat, 800); warmRecall(a?.chat, 1500); });   // 새 답변의 부르는 말도 다음 요청 전에 읽어 둔다
+  on('message:received', (a?: { chat?: ChatM }) => { warmAddress(a?.chat, 800); warmRecall(a?.chat, 1500); });
+  // 컨텍스트 여유가 모자라 최근 대화 원문이 프롬프트에서 통째로 빠졌으면 알린다 — 그러면 모델이 장부만 보고 몇 턴 전 장면으로 되돌아간다.
+  // 장부 예산은 사용자가 정한 그대로 둔다 (자동으로 줄이지 않는다). 열 초에 한 번까지
+  let starvedAt = 0;
+  on('prompt:ready', async (d?: { messages?: { role?: string; src?: string }[]; chat?: ChatM; type?: string }) => {
+    try {
+      if (!M.cfg().enabled || !d?.chat?.id || !Array.isArray(d.messages) || Date.now() - starvedAt < 10000) return;
+      const packed = M.last(d.chat.id)?.tokens || 0; if (!(packed > 0)) return;
+      if (d.messages.some(m => m?.src === 'history' && m.role === 'assistant')) return;
+      const msgs = await core.S.msgs(d.chat.id), end = (d.type === 'regen' || d.type === 'swipe') && msgs[msgs.length - 1]?.role === 'assistant' ? msgs.length - 1 : msgs.length;
+      if (!msgs.slice(0, end).some(m => m && m.role === 'assistant' && !m.hidden && core.msgText(m).trim())) return;
+      starvedAt = Date.now();
+      M.logActivity('error', t('memoria.feat.starvedLog', { n: packed.toLocaleString() }));
+      toast(t('memoria.feat.starved'), 'err');
+    } catch (e) { console.warn('[장기기억]', e); }
+  });   // 새 답변의 부르는 말도 다음 요청 전에 읽어 둔다
   on('memory:msgs', (chat?: ChatM) => { if (isCur(chat)) chatApi.redraw(); });
   on('memory:hidden-first', (d?: { chat: ChatM; n: number }) => { if (d && isCur(d.chat)) toast(t('memoria.feat.hiddenFirst', { n: d.n })); });
   on('memory:unhid', (d?: { chat: ChatM; n: number }) => { if (d && isCur(d.chat)) toast(t('memoria.feat.unhid', { n: d.n })); });

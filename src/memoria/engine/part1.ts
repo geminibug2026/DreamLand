@@ -642,9 +642,10 @@ export const part1: Part1 & ThisType<MemoryApi> = {
   dropTurn(mem, msgId) {
     const at = mem.turns.findIndex(x => x.msgId === msgId);
     this.clearDerived(mem, msgId);
-    if (at >= 0) { mem.turns.splice(at, 1); this.shiftTurns(mem, at, -1); }
+    // 그 턴을 걸친 묶음 · 연대기 요약도 걷는다 (안 걸친 묶음은 되살린다) — 옛 글로 쓴 요약이 새로 기록될 턴과 겹쳐 남지 않게. 고정 장부도 새로 뜬다
+    if (at >= 0) { this.dropAffectedSummaries(mem, [at]); mem.turns.splice(at, 1); this.shiftTurns(mem, at, -1); freezes.delete(mem.id); }
   },
-  /** 한 답변의 턴을 무효로 한다 — 그 턴에서 나온 기록을 걷어내고 번호를 빈틈없이 다시 매긴다. 요약은 건드리지 않는다 */
+  /** 한 답변의 턴을 무효로 한다 — 그 턴에서 나온 기록 · 그 턴을 걸친 요약을 걷어내고 번호를 빈틈없이 다시 매긴다 */
   invalidateTurnByMesId(mem, msgId) { return this.dropTurn(mem, msgId); },
   /** 이미 어떤 턴 기록이 덮고 있는 메시지 id 들 (그 턴의 답변 · 함께 묶인 parts · 옛 묶음 span 포함). onlyParts: 다른 턴에 묶여 들어간 앞 메시지만 */
   coveredByTurns(mem, msgs, onlyParts = false) {

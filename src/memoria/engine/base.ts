@@ -765,9 +765,15 @@ export function tidyOldShelves(mem: Mem): void {
         const drop = hit.length >= 2 ? hit : hit.filter(a => /^[a-z][a-z \-]*$/.test(String(a).trim()));
         if (drop.length) (c as Record<string, unknown>)[k] = (v as string[]).filter(a => !drop.includes(a));
       }
-      if (Array.isArray(mem.arcs)) for (const { arc, pieces } of nestedArcSplits(mem.arcs, mem.chunks || [])) {
-        mem.arcs = [...mem.arcs.filter(a => a !== arc), ...pieces.map(x => ({ id: 'a' + uid(), ...x, src: [{ ...x }] }))];
-        if ((mem.arcCursor || 0) >= arc.from) mem.arcCursor = Math.max(0, arc.from - 1);
+      if (Array.isArray(mem.arcs)) {
+        let splitAny = false;
+        for (const { arc, pieces } of nestedArcSplits(mem.arcs, mem.chunks || [])) {
+          mem.arcs = [...mem.arcs.filter(a => a !== arc), ...pieces.map(x => ({ id: 'a' + uid(), ...x, src: [{ ...x }] }))];
+          if ((mem.arcCursor || 0) >= arc.from) mem.arcCursor = Math.max(0, arc.from - 1);
+          splitAny = true;
+        }
+        // 푼 조각은 뒤에 붙으니 턴 차례로 다시 세운다 (이어받은 이야기는 맨 앞 그대로)
+        if (splitAny) mem.arcs.sort((a, b) => (b.carried ? 1 : 0) - (a.carried ? 1 : 0) || (a.carried ? 0 : (a.from || 0) - (b.from || 0)));
       }
     } catch (e) { console.warn('[장기기억] 별칭 · 연대기 정리 실패', e); }
     mem.sumRev = 4;

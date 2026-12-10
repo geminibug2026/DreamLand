@@ -171,7 +171,7 @@ export const part6: Part6 & ThisType<MemoryApi> = {
     let flagged = 0; done();
     for (const d of Array.isArray(parsed?.done) ? parsed!.done! : []) {
       const l = tags.get(String(d?.tag || '').trim().toLowerCase().replace(/[\[\]]/g, '')), how = cleanStr(d?.how, 200);
-      if (!l || l.status !== 'active' || l.suggestResolved || !groundedIn(d?.said, story) || soundsHedged(how)) continue;
+      if (!l || l.status !== 'active' || l.suggestResolved || !groundedIn(d?.said, `${story}\n${l.summary || ''}`) || soundsHedged(how)) continue;
       l.suggestResolved = true; l.suggestTurn = null; l.suggestBy = ''; l.suggestHow = how || null; flagged++;   // 요약 전체를 보고 붙인 의견이라 어느 한 턴에 묶지 않는다 (그 턴의 답변을 다시 받았다고 의견이 사라지지 않게)
     }
     for (const l of rows) l.checkedTurn = Math.max(l.checkedTurn ?? -1, mem.turns.length - 1);

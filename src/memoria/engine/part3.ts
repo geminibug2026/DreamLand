@@ -70,6 +70,12 @@ function centeredCos(C: EmbedCenter, q: Float32Array, qm: number, qq: number, m:
   const den = Math.sqrt(Math.max(1e-9, qq - 2 * qm + C.mm) * Math.max(1e-9, p.vv - 2 * p.vm + C.mm));
   return (cos(q, v) - qm - p.vm + C.mm) / den;
 }
+/** 평균을 뺀 두 벡터의 코사인 — 미리 재 두지 않은 벡터(단서 벡터 acv)용 */
+function centeredCosVec(C: EmbedCenter, q: Float32Array, qm: number, qq: number, v: Float32Array | null | undefined): number | null {
+  if (!v || !C?.mu || v.length !== C.mu.length) return null;
+  const vm = cos(v, C.mu), vv = cos(v, v), den = Math.sqrt(Math.max(1e-9, qq - 2 * qm + C.mm) * Math.max(1e-9, vv - 2 * vm + C.mm));
+  return (cos(q, v) - qm - vm + C.mm) / den;
+}
 /** 평균을 빼고 보면 거의 닮지 않은 짝(흔한 결로만 닮음)은 의미 유사도를 덜 믿는다: 0 이하 → 0.4배, 0.1 이상 → 그대로 */
 const genericGate = (cc: number | null) => cc == null ? 1 : cc <= 0 ? 0.4 : cc >= 0.1 ? 1 : 0.4 + 6 * cc;
 /** 연상의 씨앗 · 연상으로 이어진 기억 */
@@ -820,6 +826,7 @@ export const part3: Part3 & ThisType<MemoryApi> = {
   /** 자동 숨김으로 가린 메시지를 다시 보인다 (all: 직접 숨긴 것까지 전부). 반환: 보이게 한 수 — 저장은 부른 쪽이 */
   unhideAllMessages(chat, msgs, { all = false } = {}): Keep<typeof chat, number> {
     let n = 0; for (const m of msgs || []) if (m?.hidden && (all || m.memHidden)) { m.hidden = false; delete m.memHidden; S.touchMsgs(m); n++; }
+    if (n && chat?.id) freezes.delete(chat.id);   // 숨김을 풀면 고정 장부를 바로 비운다 — 이제 원문으로 보이는 구간의 요약 · OPEN 이 얼린 장부에 남지 않게
     return n;
   },
   /**
@@ -1310,10 +1317,14 @@ export const part3: Part3 & ThisType<MemoryApi> = {
     const oneCharHits = new Map<string, { word: string; idf: number }[]>(), rareWordSet = new Set(rareWords.map(r => r.word));
     // 부르는 말("형 · 님")은 내용이 아니다 — "잘 자, 형."에 「형」이라는 글자가 적힌 기억이 딸려 오던 것. 관계선에 적힌 한 글자 호칭도 같다
     const callWords = new Set(['형', '님', '씨', '쌤', '놈', ...(mem.bonds || []).flatMap(b => (b.log || []).flatMap(x => String(x.calls || '').split(/[\/,，·;\s]+/))).map(x => x.replace(/["'“”‘’()（）]/g, '').trim()).filter(x => [...x].length === 1)]);
-    const oneCharQuery = [...qT].filter(w => [...w].length <= 2 && !ONE_SYL_VERB_FORM.test(w)).map(looseStem).filter(w => ((/^[가-힣]$/.test(w) && !ONE_CHAR_SKIP.has(w) && !ONE_CHAR_VERB.has(w) && !callWords.has(w)) || (/^\p{Script=Han}$/u.test(w) && !cjkStop(w) && !CJK_ONE_CHAR_SKIP.has(w))) && !isNameBit(w) && !rareWordSet.has(w));
+    // 받침 ㅆ(왔 · 댔 · 냈 · 됐 · 있 · 없) · ㄶ(않 · 많 · 끊)으로 끝난 한 글자는 자립 한 글자 이름씨가 아니다
+    const badOneCharVerb = (w: string) => { const j = (w.charCodeAt(0) - 0xAC00) % 28; return j === 20 || j === 6; };
+    // 한국어 풀이말 활용형("지냈다 · 나왔다 · 느껴")은 겹낱말 이름씨로 치지 않는다
+    const verbish = (rw: string) => verbStems(rw).length > 0 || /^[가-힣]{2,}다$/.test(rw);
+    const oneCharQuery = [...qT].filter(w => [...w].length <= 2 && !ONE_SYL_VERB_FORM.test(w) && !verbStems(w).length && !/^[가-힣]다$/.test(w)).map(looseStem).filter(w => ((/^[가-힣]$/.test(w) && !ONE_CHAR_SKIP.has(w) && !ONE_CHAR_VERB.has(w) && !badOneCharVerb(w) && !callWords.has(w)) || (/^\p{Script=Han}$/u.test(w) && !cjkStop(w) && !CJK_ONE_CHAR_SKIP.has(w))) && !isNameBit(w) && !rareWordSet.has(w));
     for (const ch of new Set(oneCharQuery)) {
       const han = /^\p{Script=Han}$/u.test(ch), script = han ? /^\p{Script=Han}+$/u : /^[가-힣]+$/, ids: string[] = [], minLen = han || !ONE_CHAR_TAILISH.has(ch) ? 2 : 3;
-      for (const m of active) { const d = lexW.docs.get(m.id); if (d && ((han ? d.words.has(ch) : [...d.raw].some(rw => looseStem(rw) === ch)) || [...d.raw].some(rw => { const w = han ? rw : looseStem(rw); return w.length >= minLen && w.length <= 4 && w.endsWith(ch) && script.test(w) && !w.endsWith(`${ch}${ch}`); }))) ids.push(m.id); }   // 조사를 뗀 꼴로 겹낱말 끝을 본다
+      for (const m of active) { const d = lexW.docs.get(m.id); if (d && ((han ? d.words.has(ch) : [...d.raw].some(rw => !verbish(rw) && looseStem(rw) === ch)) || [...d.raw].some(rw => { if (!han && verbish(rw)) return false; const w = han ? rw : looseStem(rw); return w.length >= minLen && w.length <= 4 && w.endsWith(ch) && script.test(w) && !w.endsWith(`${ch}${ch}`); }))) ids.push(m.id); }   // 조사를 뗀 꼴로 겹낱말 끝을 본다
       if (!ids.length || ids.length > Math.max(2, Math.floor(active.length * 0.04))) continue;
       const idf = lexW.idf(ids.length);
       for (const id of ids) oneCharHits.set(id, [...(oneCharHits.get(id) || []), { word: ch, idf }]);
@@ -1397,7 +1408,8 @@ export const part3: Part3 & ThisType<MemoryApi> = {
         const zQ = standsOut(m.id); if (zQ != null) { const f = Math.max(0, Math.min(1, zQ - 0.5)); qPart *= f; apiTopic *= f; }
         const zS = standsOutScene(m.id); if (zS != null) sPart *= Math.max(0, Math.min(1, zS - 0.5));
         sem = Math.max(qPart, sPart);
-        if (C && sem > 0) { const cc = [cQ && centeredCos(C, cQ.q, cQ.qm, cQ.qq, m), cS && centeredCos(C, cS.q, cS.qm, cS.qq, m)].filter((x): x is number => typeof x === 'number'); gate = cc.length ? genericGate(Math.max(...cc)) : 1; sem *= gate; apiTopic *= gate; }
+        // 흔한 결 거르기 — 단서 벡터(acv)도 함께 본다
+        if (C && sem > 0) { const acv = m.acv instanceof Float32Array ? m.acv : null; const cc = [cQ && centeredCos(C, cQ.q, cQ.qm, cQ.qq, m), cS && centeredCos(C, cS.q, cS.qm, cS.qq, m), cQ && acv && centeredCosVec(C, cQ.q, cQ.qm, cQ.qq, acv), cS && acv && centeredCosVec(C, cS.q, cS.qm, cS.qq, acv)].filter((x): x is number => typeof x === 'number'); gate = cc.length ? genericGate(Math.max(...cc)) : 1; sem *= gate; apiTopic *= gate; }
         c = Math.max(c, sem);
       }
       // 어휘 축: 맞은 낱말 · 글자 조각을 그 채팅에서 드문 정도로 무게 매겨 견준다 (흔한 말만 겹치면 예전 셈의 절반까지)
@@ -1559,8 +1571,8 @@ export const part3: Part3 & ThisType<MemoryApi> = {
           if (!((wantBefore && dt < 0 && dt >= -2) || (wantAfter && dt > 0 && dt <= 3) || whyAfter)) continue;
           // 살을 맞대는 장면의 기억은 앞뒤 턴이라는 것만으로 싣지 않는다
           if (!heatedNow && INTIMATE_RE.test(String(m.summary || '')) && !findC(m.id)?.topicHit) continue;
-          if (whyAfter) after++;
           if (!(m.entities || []).some(e => anchorKeys.has(keyOf(e)))) continue;
+          if (whyAfter) after++;   // 앵커와 같은 사람 · 물건을 다룬 뒤 기억만 센다
           // 맨 위 일이 까닭을 스스로 말하지 않는 "왜" · 콕 집은 "직전 · 직후"면 그 바로 위로 올린다
           // "왜"만 물었을 때는 바로 앞 턴 하나만 올린다 — 두 턴 앞까지 둘을 올리면 정작 짚은 장면과 뒤에 온 해명이 넷째 아래로 밀렸다
           const above = ((beforeQ && dt < 0) || (afterQ && dt > 0) || (whyQ && dt === -1 && !selfExplains)) && lifted < (whyQ && !beforeQ && !afterQ ? 1 : 2); if (above) lifted++;   // 앵커 위로 올리는 것은 둘까지
@@ -1889,6 +1901,7 @@ export const part3: Part3 & ThisType<MemoryApi> = {
       if (s.expired != null) return true;
       const slot = low(s.slot), at = s.turn || 0, earlier = ages.prior.has(at) || (dayOf(at) ?? today) < today;   // 되돌아가기 전 시간선의 것은 지난 날의 것
       if (low(s.entity) === 'scene') return slot === 'mood' && at < Math.max(moved, clock);
+      if (slot === 'location') return at < moved || earlier;   // 사람의 자리도 장면이 옮겨 갔거나 날이 바뀌었으면 지난 자리다
       if (!VOL.has(slot)) return false;
       return slot === 'outfit' ? earlier : (at < moved || earlier);
     };

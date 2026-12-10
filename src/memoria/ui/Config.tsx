@@ -262,7 +262,7 @@ export function Config({ st }: { st: St }) {
           <Btn label={t('memoria.quick.index')} ic="play" cls="ghost" onClick={async () => { await backfill(chat!); await st.reload(); }} />
           <Btn label={t('memoria.quick.rewind')} ic="refresh" cls="ghost" onClick={() => openRewindDialog(openSt)} />
           <Btn label={t('memoria.config.manage.bible')} ic="book" cls="ghost" title={t('memoria.tools.bible.btnTitle')} onClick={() => { core.download(`${file('story-bible')}.md`, bible(chat!, mem!), 'text/markdown'); toast(t('memoria.tools.bible.done'), 'ok'); }} />
-          <Btn label={hiddenN ? t('memoria.tools.unhide.labelN', { count: hiddenN }) : t('memoria.tools.unhide.label')} ic="eye" cls="ghost" onClick={async () => { if (!hiddenN) return toast(t('memoria.tools.unhide.none')); if (!(await confirmBox(t('memoria.tools.unhide.ask', { count: hiddenN }), t('memoria.tools.unhide.ok')))) return; for (const x of st.msgs) { x.hidden = false; delete x.memHidden; } await persistMsgs(chat!, st.msgs); toast(t('memoria.tools.unhide.done'), 'ok'); st.draw(); }} />
+          <Btn label={hiddenN ? t('memoria.tools.unhide.labelN', { count: hiddenN }) : t('memoria.tools.unhide.label')} ic="eye" cls="ghost" onClick={async () => { if (!hiddenN) return toast(t('memoria.tools.unhide.none')); if (!(await confirmBox(t('memoria.tools.unhide.ask', { count: hiddenN }), t('memoria.tools.unhide.ok')))) return; M().unhideAllMessages(chat!, st.msgs, { all: true }); await persistMsgs(chat!, st.msgs); toast(t('memoria.tools.unhide.done'), 'ok'); st.draw(); }} />
           <Btn label={t('common.export')} ic="import" cls="ghost" onClick={() => { core.download(`${file('memoria')}.json`, JSON.stringify(Mm.exportData(chat!, mem!), null, 2)); toast(t('memoria.tools.backup.exported'), 'ok'); }} />
           <Btn label={t('common.import')} ic="upload" cls="ghost" onClick={() => void importBackup()} />
           <Btn label={t('memoria.tools.cues.btn')} ic="sparkle" cls="ghost" title={t('memoria.tools.cues.btnTitle')} onClick={() => void fillCues(chat!, openSt)} />
@@ -368,6 +368,7 @@ export function Config({ st }: { st: St }) {
 
     <Sec title={t('memoria.config.inject.title')}>
       {budgetPresets}
+      <p className="hint">{t('memoria.config.inject.budgetHint')}</p>
       <Grid>
       {budgetInput}
       <Sel k="position" label={t('memoria.config.inject.position.label')} title={t('memoria.config.inject.position.title')} opts={[...(m.position === 'split' || MEMORY_DEFAULTS.position === 'split' ? [['split', t('memoria.config.inject.position.split')] as [string, string]] : []), ['chat', t('memoria.config.inject.position.chat')], ['before', t('memoria.config.inject.position.before')]]} />

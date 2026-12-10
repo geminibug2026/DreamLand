@@ -7,7 +7,7 @@ import type { Part1 } from './part1';
 import type { Part3 } from './part3';
 import type { Turn, Mem, Msg, ChatM, CastCard, Bond, BondStep, MemItem, MemDim, Beat, Pledge, Relation, StatusRow, SaidMark, CanonRow } from '../types';
 import { ago, hash, SCOPES, NARRATOR, MEMORY_DEFAULTS, STANDING_KINDS, CHARACTER_LINES_MAX, CHARACTER_GROWTH_MAX, BOND_LOG_MAX, BOND_SETTLE_TURNS, cache, mesHashOf, list, low, cleanStr, clipStr, toSnake, num01, firstSentence, canonSlot, na, visibleProse, ekey, overlap, parseDurationDays, normKind, normLockKind, normVisibility, pledgeId, upsertRow, nearText, timelineStart, clockTotal, fitProfile, REC_ROOM } from './base';
-import { THREAD_KINDS, SECRET_KINDS, mentionsThread, ungroundedFigures, roughTokens, groundedIn, soundsHedged, noteThreadSightings, threadTouched, pickPledgesToCheck, crossScriptPairs, wordsOf, findRepeatedPhrases, negated } from '../craft';
+import { THREAD_KINDS, SECRET_KINDS, isEndedRuleValue, mentionsThread, ungroundedFigures, roughTokens, groundedIn, soundsHedged, noteThreadSightings, threadTouched, pickPledgesToCheck, crossScriptPairs, wordsOf, findRepeatedPhrases, negated } from '../craft';
 import { ASPECT_SHIFT, CJK_HONORIFIC_TAIL, MEMORY_ASPECTS, assignTurnCues, cueNameList, fillMacros, lockCues, nameIn, summaryScriptWithoutNames, syncSimpMode } from './lexicon';
 import { mainScript } from './base';
 import { attributeQuote, speechRegistersIn, type AddressPerson } from '../stage';
@@ -130,7 +130,7 @@ export function wiKeyHits(keys: unknown[], hay: string, src: string = hay, { rx 
 /** 로어북 참고의 자리 (글자) — full: 바탕을 처음 적을 때 (넉넉히) / lean: 요약 · 바탕이 선 뒤 (짧게) */
 export const WI_ROOM = { full: { each: 3000, total: 24000 }, mid: { each: 1500, total: 10000 }, lean: { each: 800, total: 4000 } };
 /** 로어북 항목 하나 (참고 자료용으로 간추린 것) */
-export interface LoreRow { keys?: unknown; keys2?: unknown; content?: string; constant?: boolean; enabled?: boolean; useRegex?: boolean; /** 정규식 열쇠의 대소문자 구분 (항목 · 책 설정) */ cs?: boolean }
+export interface LoreRow { keys?: unknown; keys2?: unknown; /** 둘째 열쇠 조건 (0 AND_ANY · 1 NOT_ALL · 2 NOT_ANY · 3 AND_ALL) */ logic?: unknown; /** false 면 둘째 열쇠도 첫째처럼 */ selective?: boolean; content?: string; constant?: boolean; enabled?: boolean; useRegex?: boolean; /** 정규식 열쇠의 대소문자 구분 (항목 · 책 설정) */ cs?: boolean }
 /**
  * 로어북 참고 줄 — 앞에서부터 몇 개를 잘라 보내지 않고, 이번 글에 열쇠가 나온 항목 · 상시 항목을 골라 싣는다.
  * 수백 개짜리 로어북에서 앞 스무 개만 가던 탓에 지금 장면의 인물 · 장소 항목이 빠지곤 했다. fill: {{user}} · {{char}} 를 실제 이름으로
@@ -138,8 +138,24 @@ export interface LoreRow { keys?: unknown; keys2?: unknown; content?: string; co
 export function pickLoreLines(rows: LoreRow[] | null | undefined, { lean = false, full = false, hay = '', fill = (t: unknown) => String(t ?? '') }: { lean?: boolean; full?: boolean; hay?: string; fill?: (t: unknown) => string } = {}): string[] {
   const entries = (rows || []).filter(e => e?.content && e.enabled !== false); if (!entries.length) return [];
   const room = WI_ROOM[full ? 'full' : lean ? 'lean' : 'mid'], rawText = String(hay || ''), text = rawText.toLowerCase();
-  const keysOf = (e: LoreRow) => [...(Array.isArray(e.keys) ? e.keys : [e.keys]), ...(Array.isArray(e.keys2) ? e.keys2 : [])].filter(Boolean);
-  const scored = entries.map((e, i) => ({ e, i, hits: text ? wiKeyHits(keysOf(e).map(k => fill(String(k))), text, rawText, { rx: !!e.useRegex, cs: !!e.cs }) : 0 }));
+  const priOf = (e: LoreRow) => (Array.isArray(e.keys) ? e.keys : [e.keys]).filter(Boolean), secOf = (e: LoreRow) => (Array.isArray(e.keys2) ? e.keys2 : [e.keys2]).filter(Boolean);
+  const keysOf = (e: LoreRow) => [...priOf(e), ...secOf(e)];
+  // 둘째 열쇠는 로어북의 선택 조건(AND/NOT)대로 — 첫째 열쇠가 걸려야 하고, 조건이 안 맞으면 고르지 않는다
+  const entryHits = (e: LoreRow) => {
+    if (!text) return 0;
+    const o = { rx: !!e.useRegex, cs: !!e.cs }, priKeys = priOf(e).map(k => fill(String(k))), secKeys = secOf(e).map(k => fill(String(k)));
+    const pri = wiKeyHits(priKeys, text, rawText, o);
+    if (e.selective === false || !secKeys.length) return pri || (!priKeys.length ? wiKeyHits(secKeys, text, rawText, o) : 0);
+    if (!pri) return 0;
+    const validSec = secKeys.filter(k => String(k ?? '').trim().length >= 2);
+    if (!validSec.length) return pri;
+    const sec = wiKeyHits(validSec, text, rawText, o), logic = Number(e.logic ?? 0);
+    if (logic === 1) return sec < validSec.length ? pri : 0;            // NOT_ALL
+    if (logic === 2) return sec === 0 ? pri : 0;                        // NOT_ANY
+    if (logic === 3) return sec >= validSec.length ? pri + sec : 0;     // AND_ALL
+    return sec > 0 ? pri + sec : 0;                                     // AND_ANY (0)
+  };
+  const scored = entries.map((e, i) => ({ e, i, hits: entryHits(e) }));
   const constant = scored.filter(x => x.e.constant), matched = scored.filter(x => !x.e.constant && x.hits).sort((a, b) => b.hits - a.hits || a.i - b.i);
   // 열쇠가 하나도 안 걸리면(글이 없는 호출 · 열쇠 없는 로어북) 예전처럼 앞쪽 항목을 짧게
   const rest = matched.length || constant.length ? [] : scored.slice(0, lean ? 10 : 20);
@@ -249,7 +265,7 @@ export const part2: Part2 & ThisType<MemoryApi> = {
   buildWorldInfoReference(chat, lean = false, { full = false, hay = '' } = {}) {
     try {
       const chars = (chat?.charIds || []).map(id => S.get('chars', id)).filter(Boolean) as CharM[];
-      const rows = activeBooks(chat!, chars).flatMap(b => (b.entries || []).map((e): LoreRow => ({ keys: e.keys, keys2: e.keys2, content: e.content, constant: !!e.constant, enabled: e.enabled, useRegex: !!e.useRegex, cs: !!(e.caseSensitive ?? b.caseSensitive) })));
+      const rows = activeBooks(chat!, chars).flatMap(b => (b.entries || []).map((e): LoreRow => ({ keys: e.keys, keys2: e.keys2, logic: e.logic, content: e.content, constant: !!e.constant, enabled: e.enabled, useRegex: !!e.useRegex, cs: !!(e.caseSensitive ?? b.caseSensitive) })));
       // {{user}} · {{char}} 를 실제 이름으로 ({{char}} 는 캐릭터가 하나인 대화에서만 — 여럿이면 누구인지 모른다)
       const fill = (text: unknown) => fillMacros(text, (chat ? S.persona(chat)?.name : '') || '', chars.length === 1 ? chars[0].name || '' : '');
       const lines = pickLoreLines(rows, { lean, full, hay, fill });
@@ -490,7 +506,7 @@ export const part2: Part2 & ThisType<MemoryApi> = {
     const fileDay = dayOnFile(mem.turns.slice(0, place())), lastNow = [...mem.turns.slice(0, place())].reverse().find(t => t.now)?.now || '';
     const clockLine = cfg.storyClock !== false
       ? `Story time on file — ${[`day ${fileDay} of the story`, lastNow && `"now" as last written: ${lastNow}`, clockSoFar >= 1 && `~${ago(clockSoFar)} have passed since ${wentBack ? 'the story went back in time (the day is counted from that point)' : 'the story began'}`, sceneWas.date && `scene last filed at date: ${sceneWas.date}`, sceneWas.time && `time: ${sceneWas.time}`].filter(Boolean).join(' · ')}. Judge "time_passed" and "clock" against this: a later date, day count or season in the text means that much time went by.\n` : '';
-    const pledgeDirective = pledgeLines.length ? `\n\nPLEDGE CHECK: the file below lists open pledges with tags like [p1]. If this exchange clearly settles one ON-SCREEN (the secret is revealed, the promise is kept, the thread is closed), include a top-level array "settled" naming the tag, how it was settled in one clause, "outcome" — "kept" (carried out, paid off, revealed as intended), "broken" (someone failed it or went back on it: a broken promise, a secret leaked against its keeper's will), "dropped" (called off or no longer needed) or "replaced" (a new arrangement took its place) — and "said": a short phrase (a few words) copied character for character from the exchange that shows it, e.g. "settled":[{"tag":"p1","how":"Mina read the letter aloud at dinner","outcome":"kept","said":"she unfolded the letter and began to read"}]. Only what actually happened — never predict, never guess; something about to happen, half done, or only planned is not settled. If a pledge is still open but this exchange clearly moved it (part of it is done, the search narrowed, the plan changed${askDue ? ', a date was set' : ''}), include "moved":[{"tag":"p2","now":"one clause: where it stands now"${askDue ? ',"due":"only if a date was set: story time from the end of this exchange until it, e.g. 3d"' : ''}}] instead. Most exchanges settle and move nothing.` : '';
+    const pledgeDirective = pledgeLines.length ? `\n\nPLEDGE CHECK: the file below lists open pledges with tags like [p1]. If this exchange clearly settles one ON-SCREEN (the secret is revealed, the promise is kept, the thread is closed), include a top-level array "settled" naming the tag, how it was settled in one clause, "outcome" — "kept" (carried out, paid off, revealed as intended), "broken" (someone failed it or went back on it: a broken promise, a secret leaked against its keeper's will), "dropped" (called off, no longer needed, or a casual offer that simply lapsed — not a betrayal) or "replaced" (a new arrangement took its place) — and "said": a short phrase (a few words) copied character for character from the exchange that shows it, e.g. "settled":[{"tag":"p1","how":"Mina read the letter aloud at dinner","outcome":"kept","said":"she unfolded the letter and began to read"}]. Only what actually happened — never predict, never guess; something about to happen, half done, or only planned is not settled. If a pledge is still open but this exchange clearly moved it (part of it is done, the search narrowed, the plan changed${askDue ? ', a date was set' : ''}), include "moved":[{"tag":"p2","now":"one clause: where it stands now"${askDue ? ',"due":"only if a date was set: story time from the end of this exchange until it, e.g. 3d"' : ''}}] instead. Most exchanges settle and move nothing.` : '';
     const dueDirective = askDue ? '\n\nDEADLINES: when a pledge you file has a deadline or a promised time stated in the text ("by Friday", "in three days", "tomorrow night"), add "due" to it: the story time from the end of this exchange until then, as one compact duration (6h, 1d, 3d, 2w). No stated time, no "due".' : '';
     // 지나간 기억 점검 — 이번 교환과 같은 사람 · 물건을 다루는 옛 기억을 꼬리표와 함께 보여 주고, 이 교환으로 더는 맞지 않게 된 것을 함께 묻는다 (호출을 따로 쓰지 않는다).
     // 잃어버린 물건, 이미 치른 약속, 뒤집힌 사실이 "지금도 그런 것"처럼 계속 회상되는 일을 막는다
@@ -981,6 +997,9 @@ export const part2: Part2 & ThisType<MemoryApi> = {
       if (cur.offCanon && cur.expired != null && cur.value === rule.value) return;   // 세계관이 아니라고 내린 줄 — 같은 값이 또 적혀도 되살리지 않는다
     }
     upsertRow(mem.canon, idx, { ...rule, scopeName: rule.scopeName || '' }, turn, msgId);
+    // 폐기 · 철회된 값으로 적힌 설정은 지나간 설정으로 남긴다 (다시 적혀도 마찬가지)
+    const row = idx < 0 ? mem.canon[mem.canon.length - 1] : mem.canon[idx];
+    if (row && row.turn === turn && isEndedRuleValue(row.value)) row.expired = turn;
   },
   upsertEntityState(mem, state, turn, msgId = '') {
     // 이름 별칭 병합: 사서가 같은 인물을 원어 · 로마자로 번갈아 적어도 인물 카드의 이름 한 줄로 합친다. 슬롯 별칭도 같은 줄로
@@ -1329,12 +1348,15 @@ export const part2: Part2 & ThisType<MemoryApi> = {
   prune(mem) {
     const max = Math.max(50, this.cfg().maxMemories || 400); if (mem.memories.length <= max) return;
     // 정리 순서 — 낮을수록 먼저. 턴 원문 기억(episode_raw)은 요약 · 사서의 기억과 겹치므로, 물린 기억은 이미 지나간 일이므로 먼저
-    const need = mem.memories.length - max, key: (m: MemItem) => number = m => (m.importance ?? 0.5) + ((m.tags || []).includes('episode_raw') ? -0.45 : 0) + (m.retired ? -0.3 : 0) + (m.turn || 0) / 10000;
+    // 오래가는 기억(lasting) · 혼자만 아는 기억은 조금 더 오래 지킨다
+    const need = mem.memories.length - max, key: (m: MemItem) => number = m => (m.importance ?? 0.5) + ((m.tags || []).includes('episode_raw') ? -0.45 : 0) + (m.retired ? -0.3 : 0)
+      + (!m.retired && m.lasting ? 0.2 : 0) + (!m.retired && m.visibility && m.visibility !== 'public' ? 0.15 : 0) + (m.turn || 0) / 10000;
     const covered = this.summarizedTurnMask(mem);
     let pool = mem.memories.filter(m => !m.pinned && !m.manual && !m.star && m.turn != null && !!covered[m.turn]).sort((a, b) => key(a) - key(b));   // 실제로 요약이 덮은 턴의 기억부터 정리한다 (빈 요약 구간의 기억은 지킨다)
     if (pool.length < need) pool = mem.memories.filter(m => !m.pinned && !m.manual && !m.star).sort((a, b) => key(a) - key(b));
     const gone = new Set(pool.slice(0, need).map(m => m.id));
     mem.memories = mem.memories.filter(m => !gone.has(m.id));
+    for (const m of mem.memories) if (Array.isArray(m.links) && m.links.length) m.links = m.links.filter(id => !gone.has(id));   // 정리된 기억을 가리키던 고리도 걷는다
   },
 
   // ════════ 요약 · 연대기 · 서고 정리 ════════

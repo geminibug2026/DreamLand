@@ -33,6 +33,7 @@ export type MemX = MemoryUi & {
   hasChatPerspective?(mem: Mem): unknown;
   setPerspectivePreference?(mem: Mem | null, value: string, local: boolean): Promise<unknown>;
   perspective(mem: Mem): string;
+  unhideAllMessages(chat: ChatM, msgs: Msg[], opts?: { all?: boolean }): number;
   promptDefault?(k: string): string;
   promptOutdated?(): string[];
   resetPrompt?(k: string): void;

@@ -22,7 +22,7 @@ export function WipeSec({ st }: { st: StOpen }) {
     if (!(await confirmList(t('memoria.wipe.ask', { n: fmtNum(total) }), [picked.map(k => `${t('memoria.wipe.kind.' + k)} ${fmtNum(counts[k])}`).join(' · '), unhide ? t('memoria.wipe.lineUnhide', { n: hidden }) : t('memoria.wipe.lineKeep'), t('memoria.tools.reset.line3')], t('memoria.wipe.ok'), true))) return;
     if (!(await guardPoint(st, t('memoria.wipe.cp')))) return;
     const n = wipeShelves(mem, picked); await M.save(mem);
-    if (unhide) { for (const x of msgs) if (x.memHidden) { x.hidden = false; delete x.memHidden; } await persistMsgs(chat, msgs); }
+    if (unhide) { M.unhideAllMessages(chat, msgs); await persistMsgs(chat, msgs); }
     M.override(chat.id, null); st.draft = null; M.reinjectNow?.(chat);
     toast(t('memoria.wipe.done', { n: fmtNum(n) }), 'ok'); st.draw();
   };

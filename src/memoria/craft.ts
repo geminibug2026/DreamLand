@@ -1306,6 +1306,12 @@ const ENDED_VALUE_RE = /^(?:none|nothing|n\/?a|no (?:injur\w*|wounds?|longer [\w
 export function isEndedValue(value: unknown): boolean {
     return ENDED_VALUE_RE.test(String(value ?? '').trim());
 }
+/** 폐기 · 철회된 세계관 값 — 그런 설정은 적히는 즉시 지나간 설정으로 둔다 */
+const ENDED_RULE_RE = /^(?:폐기(?:됨|되었다)?|철회(?:됨|되었다)?|파기(?:됨|되었다)?|무효(?:화|됨)?|종료(?:됨)?|해지(?:됨)?|해제(?:됨)?|obsolete|revoked|abolished|repealed|voided|rescinded|cancelled|canceled|lifted)(?:\s*[-—:·.(]|$)/i;
+export function isEndedRuleValue(value: unknown): boolean {
+    const s = String(value || '').trim();
+    return Boolean(s) && (ENDED_RULE_RE.test(s) || isEndedValue(s));
+}
 
 /**
  * 오래 손대지 않은 떡밥을 잠재운다 (지우지 않는다 — 서고에 남고, 다시 언급되면 깨어난다).
