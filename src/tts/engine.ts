@@ -71,10 +71,25 @@ export function loudness(b: AudioBuffer): number {
   if (!top.length) return -60;
   return 20 * Math.log10(top.reduce((a, x) => a + x, 0) / top.length);
 }
+// 잰 크기는 이 브라우저에 남겨 두어, 다음에 열었을 때 첫 문장부터 고르게 맞는다 (목소리 하나에 숫자 하나 · 최근 60개)
+const LV_KEY = 'dl-tts-levels';
+let lvLoaded = false, lvTimer = 0;
+function loadLevels() {
+  if (lvLoaded) return; lvLoaded = true;
+  try { const o = JSON.parse(localStorage.getItem(LV_KEY) || '{}') as Record<string, number>; for (const [k, v] of Object.entries(o)) if (typeof v === 'number' && isFinite(v) && !levels.has(k)) levels.set(k, v); } catch { /* 저장소를 못 쓰는 창 */ }
+}
+function saveLevels() {
+  clearTimeout(lvTimer);
+  lvTimer = window.setTimeout(() => {
+    while (levels.size > 60) levels.delete(levels.keys().next().value!);
+    try { localStorage.setItem(LV_KEY, JSON.stringify(Object.fromEntries([...levels].map(([k, v]) => [k, Math.round(v * 10) / 10])))); } catch { /* 저장소를 못 쓰는 창 */ }
+  }, 3000);
+}
 function evenGain(voiceKey: string, b: AudioBuffer): number {
   const now = loudness(b); if (now < -50) return 1;
+  loadLevels();
   const prev = levels.get(voiceKey), lv = prev == null ? now : prev * 0.7 + now * 0.3;   // 목소리마다 천천히 따라간다 (문장마다 들쭉날쭉하지 않게)
-  levels.set(voiceKey, lv);
+  levels.delete(voiceKey); levels.set(voiceKey, lv); saveLevels();
   return Math.pow(10, Math.max(-9, Math.min(5, TARGET - lv)) / 20);
 }
 
@@ -173,7 +188,7 @@ let busy = 0, jobNo = 0;
 /** 목소리 하나를 읽을 준비: 고른 목소리 · 연결 · 빠르기 */
 export interface Voice { v: VoicePick; conn?: Conn; speed: number; key: string; charId?: string | null; name?: string }
 /** 읽을 조각 하나 (문장 하나쯤). 토막에서 나왔으면 그 토막의 목소리 · 말투 · 효과음을 가진다 */
-export interface Seg { text: string; voice: Voice; how?: string[]; kind?: Take['kind']; fx: Fx; sound?: string; bed?: string; clip?: Promise<Clip | null>; acc?: number[]; acted?: Acted }
+export interface Seg { text: string; voice: Voice; how?: string[]; kind?: Take['kind']; fx: Fx; sound?: string; bed?: string; clip?: Promise<Clip | null>; /** 미리 풀어 둔 소리 (지금 것을 읽는 동안 다음 것을 풀어 틈 없이 잇는다) */ buf?: Promise<AudioBuffer | null>; acc?: number[]; acted?: Acted }
 
 function voiceOf(charId: string | null | undefined, over: Partial<VoicePick> | undefined, name?: string): Voice {
   const c = cfg(), v = { ...impl.voiceFor(charId), ...(over || {}) } as VoicePick;
@@ -197,6 +212,8 @@ export function segsOf(takes: Take[], o: SpeakOpts = {}): Seg[] {
   return out;
 }
 /** 한 조각을 소리로 (보관한 것이 있으면 그것). 말투 · 발음 사전을 반영한 글을 보낸다. 음성 연결이 아니면(브라우저 음성) null */
+/** 받은 소리를 풀어 둔다 (못 풀면 null → <audio> 로 튼다) */
+const bufOf = (p: Promise<Clip | null>): Promise<AudioBuffer | null> => p.then(async clip => clip && mixer() ? decode(await clip.blob.arrayBuffer()) : null).catch(() => null);
 export function clipOf(sg: Seg, signal?: AbortSignal): Promise<Clip> | null {
   const vc = sg.voice; if (!vc.conn) return null;
   const c = cfg(), power = Math.max(0, Math.min(2, +c.acting || 0)), model = String(vc.v.model || vc.conn.model || '');
@@ -233,6 +250,9 @@ function makeStream(o: SpeakOpts = {}, takes?: Take[]): SpeechStream & { error?:
   };
   const fetchAhead = () => {   // 지금 것과 뒤로 두 조각까지 미리 받아 둔다 (앞 문장으로 돌아가면 받아 둔 것을 다시 튼다)
     for (let i = idx; i < Math.min(segs.length, idx + 3); i++) { const sg = segs[i]; if (!sg.clip && sg.text && sg.voice.conn) sg.clip = synthOf(sg); }
+    // 바로 다음 조각까지만 미리 푼다 (풀린 소리는 커서 몇 개만 들고 있는다). 지나간 것은 두 개 뒤까지만 남긴다 (앞 문장으로 돌아가기)
+    for (let i = idx; i < Math.min(segs.length, idx + 2); i++) { const sg = segs[i]; if (sg.clip && !sg.buf) sg.buf = bufOf(sg.clip); }
+    for (let i = 0; i < idx - 2; i++) segs[i].buf = undefined;
   };
   /** 지금 읽는 글자 위치가 바뀌었다 (낱말이 넘어갈 때만 알린다) */
   const at = (sg: Seg, i: number) => {
@@ -265,7 +285,7 @@ function makeStream(o: SpeakOpts = {}, takes?: Take[]): SpeechStream & { error?:
             const clip = await sg.clip;
             if (clip && !ac.signal.aborted) {
               const onTime = (sec: number, dur: number) => { if (clip.marks) return at(sg, charAtTime(clip.marks, sec)); if (isFinite(dur) && dur > 0) at(sg, charAtFraction(sg.acc ||= weights(sg.text), sec / dur)); };
-              const b = await wake() ? await decode(await clip.blob.arrayBuffer()).catch(() => null) : null;
+              const b = await wake() ? await (sg.buf ||= bufOf(sg.clip!)) : null;
               if (b) await playBuffer(b, ac.signal, volume * gainOf(sg, b), onTime, sg.fx);
               else await playElement(clip.blob, ac.signal, volume, onTime);
             }

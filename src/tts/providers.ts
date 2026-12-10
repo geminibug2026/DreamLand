@@ -31,7 +31,34 @@ export const baseOf = (c: Conn) => (c.baseUrl || defOf(c).base || '').trim().rep
 // ── 요청: 연결의 "서버를 거쳐 연결" 설정을 따르고, 막히면 서버를 거쳐 다시 한 번 ──
 const viaProxy = (url: string, method: string, headers: Record<string, string>, body: string | undefined, signal?: AbortSignal) =>
   Server.proxy({ url, method, headers, body }, signal);
+// ── 잠깐 막힌 것(너무 잦은 요청 · 서버가 바쁨 · 연결이 끊김)은 조금 쉬었다 두 번까지 다시 묻는다. 키가 틀린 것 같은 오류는 바로 알린다 ──
+const RETRY_MAX = 2;
+/** n 번째 다시 묻기 전에 쉴 시간 (밀리초). 다시 묻지 않을 오류면 -1. status 0 = 연결이 끊김 */
+export function retryWait(status: number, n: number, after?: string | null): number {
+  if (n >= RETRY_MAX || !(status === 0 || status === 408 || status === 425 || status === 429 || status >= 500 && status !== 501)) return -1;
+  const sec = after ? (/^\d+(\.\d+)?$/.test(after.trim()) ? +after : (Date.parse(after) - Date.now()) / 1000) : NaN;
+  if (isFinite(sec) && sec >= 0) return sec > 8 ? -1 : Math.round(sec * 1000);   // 오래 기다리라면 기다리지 않고 알린다
+  return Math.round(700 * 2 ** n * (0.8 + Math.random() * 0.4));
+}
+const nap = (ms: number, signal?: AbortSignal) => new Promise<void>((res, rej) => {
+  if (signal?.aborted) return rej(new DOMException('aborted', 'AbortError'));
+  const tm = setTimeout(() => { signal?.removeEventListener('abort', ab); res(); }, ms);
+  const ab = () => { clearTimeout(tm); rej(new DOMException('aborted', 'AbortError')); };
+  signal?.addEventListener('abort', ab, { once: true });
+});
+class HttpErr extends Error { constructor(msg: string, public status: number, public after: string | null) { super(msg); } }
 async function req(c: Conn, url: string, o: { method?: string; headers?: Record<string, string>; body?: string; signal?: AbortSignal } = {}): Promise<Response> {
+  for (let n = 0; ; n++) {
+    try { return await req1(c, url, o); }
+    catch (e) {
+      if ((e as Error)?.name === 'AbortError') throw e;
+      const w = retryWait(e instanceof HttpErr ? e.status : 0, n, e instanceof HttpErr ? e.after : null);
+      if (w < 0) throw e;
+      await nap(w, o.signal);
+    }
+  }
+}
+async function req1(c: Conn, url: string, o: { method?: string; headers?: Record<string, string>; body?: string; signal?: AbortSignal } = {}): Promise<Response> {
   const method = o.method || (o.body ? 'POST' : 'GET'), headers = o.headers || {};
   let r: Response;
   try { r = c.proxy ? await viaProxy(url, method, headers, o.body, o.signal) : await fetch(url, { method, headers, body: o.body, signal: o.signal }); }
@@ -43,7 +70,7 @@ async function req(c: Conn, url: string, o: { method?: string; headers?: Record<
     const raw = await r.text().catch(() => '');
     let why = raw.slice(0, 300);
     try { const j = JSON.parse(raw); const e = j.error ?? j.detail ?? j.message ?? j.base_resp?.status_msg; why = typeof e === 'string' ? e : e?.message || JSON.stringify(e).slice(0, 300); } catch { }
-    throw new Error(`${r.status} ${why}`.trim());
+    throw new HttpErr(`${r.status} ${why}`.trim(), r.status, r.headers.get('retry-after'));
   }
   return r;
 }

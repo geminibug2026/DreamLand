@@ -1,0 +1,1 @@
+export{t as openDiary}from"./Book-Hmd9gp48.js";
