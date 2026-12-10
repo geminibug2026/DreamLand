@@ -23,6 +23,7 @@ function snap(): { html: string; ready: { sel: string; n: number; pic?: number }
     const prune = (le: Element) => {
       for (const ch of Array.from(le.children)) {
         const cc = live.get(ch); if (!cc) continue;
+        if ((ch as HTMLElement).hidden && (ch as HTMLElement).dataset?.keepPage) { cc.remove(); continue; }   // 숨겨 둔 화면(css/app.css)은 재지 않고 뺀다
         const cr = ch.getBoundingClientRect(); if ((!cr.width && !cr.height) || (ch as HTMLElement).dataset?.keepPage) { if (ch.children.length) prune(ch); continue; }   // 크기 없는 칸(display: contents · keep-alive 틀)은 안으로
         if (cr.bottom < top || cr.top > bot) { cc.remove(); continue; }
         if (cr.height > (bot - top) * 1.5 && (ch.children.length > 3 || ch.tagName === 'SECTION')) prune(ch);
@@ -32,6 +33,8 @@ function snap(): { html: string; ready: { sel: string; n: number; pic?: number }
   }
   // 지금 안 보이는 것(display: none)은 덮개에서 뺀다 — 덮개를 그릴 때는 기능 css(삽화 등)가 아직 없어서, 숨겨 둔 것
   // (문단 사이로 옮긴 삽화의 원래 칸 · 꾸미기 전 원래 그림 등)이 드러나 같은 그림이 두 번 보였다
+  // 숨겨 둔 홈 · 기능 화면: 모양은 남겨 두고 감춘 것이라(display 가 none 이 아니다) 따로 뺀다
+  for (const el of clone.querySelectorAll('[data-keep-page][hidden]')) el.remove();
   for (const c of clone.querySelectorAll('*')) { const l = back.get(c); if (l && !l.getClientRects().length && getComputedStyle(l).display === 'none') c.remove(); }
   for (const el of clone.querySelectorAll('script, noscript, template')) el.remove();
   // 메시지 번호(data-id)를 뗀다: 켜는 동안 기능(삽화 · 장기기억 · 번역 …)이 문서 전체에서 메시지 칸을 찾다가 덮개 속 칸까지 고치지 않게

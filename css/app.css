@@ -180,8 +180,11 @@ button.chip:hover { color: var(--text); background: var(--surface2); }
 /* 기능 화면: 미리 그리는 탭은 보이지 않게 실제 폭으로 잠깐 둔다 (그 뒤 숨김) */
 .st-page { position: relative; } .st-warm { position: absolute; inset: 0; overflow: hidden; padding-inline: inherit; visibility: hidden; pointer-events: none; contain: layout style paint; }
 .st-pane { display: flex; flex-direction: column; gap: 18px; min-width: 0; contain: style; }
-.st-pane[hidden], .page-keep[hidden] { display: none !important; }
-.page-keep:not([hidden]) { display: contents; }
+.st-pane[hidden] { display: none !important; }
+/* 숨겨 둔 홈 · 기능 화면: 지우지 않고(display: none) 그린 모양을 그대로 둔 채 감춘다 — 다시 올 때 수천 칸을 처음부터 다시 재지 않게.
+   보일 때도 같은 틀(block)이어야 모양이 버려지지 않는다. 숨길 때는 높이 0 · 그리지 않음 · 넘침도 잘림이라 자리도 스크롤도 차지하지 않는다 */
+.page-keep { display: block; }
+.page-keep[hidden] { display: block !important; content-visibility: hidden; contain-intrinsic-size: none; height: 0; overflow: clip; }
 .pagebox > h1, .lib-head h1 { font-size: 1.25em; display: flex; align-items: center; gap: 9px; } .pagebox > h1 .ic, .lib-head h1 .ic { color: var(--accent-ink); }
 
 /* 홈 */
