@@ -1,12 +1,12 @@
 // ════════ 말풍선 · 효과음 적용 및 편집 창 ════════
 // 원본 그림은 갤러리에 그대로 두고, 글자를 넣은 사본은 'illust-lettered' 로 보관함에 따로 저장해 채팅 · 큰 그림 · 비교 · 내보내기에만 보여 준다.
 import { useEffect, useRef, useState } from 'react';
-import { Chk, Fld, Sel, openModal } from './parts';
+import { Chk, Fld, Seg, Sel, openModal } from './parts';
 import { EFFECT_FONTS, EFFECT_SIZES, bubbleFont, effectFont, encodeLettered, findLettering, letter, pairLines, pictureCanvas, readyFont } from './lettering';
 import { pageCells, pageLines, type Page } from './comic';
 import { flow, refreshFig } from './live';
 import { Illust } from './illust';
-import { cur, errText } from './util';
+import { cur, errText, guard } from './util';
 import type { Box, Effect, Letters, Msg, Scene, Slot, Swipe, Version } from './types';
 import { toast } from '../ui';
 import { chatApi } from '../chat/actions';
@@ -134,6 +134,23 @@ function BubbleEditorBody({ canvas, boxes, spare, marks, hold }: { canvas: HTMLC
   const seq = useRef(marks.length), list = useRef<HTMLDivElement>(null), focusKey = useRef<number | null>(null);
   const [rows, setRows] = useState<MarkRow[]>(() => marks.map((box, i) => ({ key: i, box, own: false, eff: { ...(hold.effects[i] || {}), face: validFace(hold.effects[i]?.face) } })));
   const [named, setNamed] = useState(hold.named);
+  // 대사 번역해 보기: 번역 설정의 언어로 옮겨 칸에 넣는다 (적용을 누르기 전까지 그림은 그대로). 원문으로 돌아가면 고친 번역도 기억해 둔다
+  const [lang, setLang] = useState<'src' | 'tr'>('src'), [trBusy, setTrBusy] = useState(false), orig = useRef<string[] | null>(null), done = useRef<string[] | null>(null);
+  const toSource = () => { if (lang !== 'tr' || !orig.current) return; done.current = texts; setTexts(orig.current); setLang('src'); };
+  const toTranslation = guard(async () => {
+    if (lang === 'tr' || trBusy) return;
+    if (done.current) { orig.current = texts; setTexts(done.current); setLang('tr'); return; }
+    const at = texts.map((x, i) => x.trim() ? i : -1).filter(i => i >= 0), src = at.map(i => texts[i].replace(/\s+/g, ' ').trim()); if (!src.length) return;
+    setTrBusy(true);
+    try {
+      const { translate } = await import('../translate/logic');
+      // 한 번에 줄 단위로 옮기고, 줄 수가 어긋나면 한 줄씩
+      let out = (await translate(src.join('\n'))).split(/\n+/).map(x => x.trim()).filter(Boolean);
+      if (out.length !== src.length) out = await Promise.all(src.map(x => translate(x)));
+      const next = [...texts]; at.forEach((i, k) => { next[i] = out[k] ?? next[i]; });
+      orig.current = texts; done.current = next; setTexts(next); setLang('tr');
+    } finally { setTrBusy(false); }
+  });
   hold.texts = texts;
   hold.marks = rows.map(r => r.box);
   hold.effects = rows.map(r => r.eff);
@@ -151,11 +168,14 @@ function BubbleEditorBody({ canvas, boxes, spare, marks, hold }: { canvas: HTMLC
   let found = 0;
   return <>
     <p className="hint">{t('scenebook.bubble.editorHint')}</p>
+    {texts.some(x => x.trim()) ? <div className="field sb-bubble-lang"><span className="field-label">{t('scenebook.bubble.lang')}</span>
+      <Seg key={lang + String(trBusy)} label={t('scenebook.bubble.lang')} choices={[['src', t('scenebook.bubble.langSrc')], ['tr', trBusy ? t('scenebook.bubble.langBusy') : t('scenebook.bubble.langTr')]]} value={lang} onChange={v => { if (v === 'tr') void toTranslation(); else toSource(); }} />
+      <small className="hint">{t('scenebook.bubble.langHint')}</small></div> : null}
     {boxes.length ? <div className="sb-bubble-list">
       {boxes.map((box, i) => <div className="sb-bubble-row" key={i}>
         <Peek canvas={canvas} box={box} />
         <Fld label={t('scenebook.bubble.n', { n: i + 1 })}>
-          <textarea className="inp" rows={2} value={texts[i] ?? ''} onChange={e => setTexts(prev => prev.map((x, k) => k === i ? e.target.value : x))} />
+          <textarea className="inp" rows={2} value={texts[i] ?? ''} onChange={e => { if (lang === 'src') done.current = null; setTexts(prev => prev.map((x, k) => k === i ? e.target.value : x)); }} />
         </Fld>
       </div>)}
     </div> : null}

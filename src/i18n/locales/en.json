@@ -12954,5 +12954,21 @@
   "scenebook.bubble.sfxSize.same": "Original size",
   "scenebook.bubble.sfxSize.small": "Smaller",
   "scenebook.bubble.sfxSize.large": "Larger",
-  "scenebook.bubble.sfxSize.huge": "Much larger"
+  "scenebook.bubble.sfxSize.huge": "Much larger",
+  "scenebook.quick.format": "Picture format",
+  "scenebook.quick.formatHint": "Redraws only this picture in another format. If this spot already has a picture in that format, its scene is loaded; otherwise the AI rewrites the scene once.",
+  "scenebook.quick.fmtLoaded": "Loaded the scene drawn earlier in that format. Press Regenerate to draw it.",
+  "scenebook.quick.fmtRewriting": "The AI is rewriting the scene for the new format…",
+  "scenebook.quick.fmtRewritten": "Rewritten for the new format. Check it and press Regenerate.",
+  "scenebook.studio.gal.formAll": "All formats",
+  "scenebook.bubble.lang": "Dialogue language",
+  "scenebook.bubble.langSrc": "Original",
+  "scenebook.bubble.langTr": "Translation",
+  "scenebook.bubble.langBusy": "Translating…",
+  "scenebook.bubble.langHint": "Translates into the language set in Translation. Press Apply to put it in the picture.",
+  "scenebook.img.savePreset": "Save as preset",
+  "scenebook.img.presetName": "Preset name",
+  "scenebook.img.presetSaved": "Saved as preset “{name}”. Your current settings are unchanged.",
+  "illust.nai.offline": "Lost the connection to the DreamLand server, so the result couldn't be confirmed. To avoid double charges it isn't retried automatically. Check the connection and draw again.",
+  "illust.nai.offlineCheck": "Couldn't reach the DreamLand server. Check that it is running and your network."
 }

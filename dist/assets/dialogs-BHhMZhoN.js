@@ -1,1 +1,0 @@
-export{t as bindDialog,o as promiseDialog}from"./dialogs-DXxUds6Q.js";

@@ -12844,5 +12844,21 @@
   "scenebook.bubble.sfxSize.same": "原来大小",
   "scenebook.bubble.sfxSize.small": "小一些",
   "scenebook.bubble.sfxSize.large": "大一些",
-  "scenebook.bubble.sfxSize.huge": "非常大"
+  "scenebook.bubble.sfxSize.huge": "非常大",
+  "scenebook.quick.format": "图片形式",
+  "scenebook.quick.formatHint": "只把这张图改成别的形式重画。此处若已有该形式的图，就载入那个场景；否则由 AI 重写一次场景。",
+  "scenebook.quick.fmtLoaded": "已载入之前用该形式画的场景。按重新生成即可绘制。",
+  "scenebook.quick.fmtRewriting": "AI 正在按新形式重写场景…",
+  "scenebook.quick.fmtRewritten": "已按新形式重写。确认后请按重新生成。",
+  "scenebook.studio.gal.formAll": "所有形式",
+  "scenebook.bubble.lang": "台词语言",
+  "scenebook.bubble.langSrc": "原文",
+  "scenebook.bubble.langTr": "译文",
+  "scenebook.bubble.langBusy": "翻译中…",
+  "scenebook.bubble.langHint": "按翻译设置中的语言翻译。按应用后才会写进图片。",
+  "scenebook.img.savePreset": "存为预设",
+  "scenebook.img.presetName": "预设名称",
+  "scenebook.img.presetSaved": "已存为预设「{name}」。当前设置不变。",
+  "illust.nai.offline": "与 DreamLand 服务器的连接中断，无法确认生成结果。为避免重复扣费不会自动重试。请检查连接后重新绘制。",
+  "illust.nai.offlineCheck": "无法连接 DreamLand 服务器。请确认服务器已启动并检查网络。"
 }

@@ -1,1 +1,0 @@
-export{Ag as displaySwipesVars,jg as displayVarsOf,Mg as migrateVars,Ng as setVarsOf,Pg as swipesVars,Fg as varsOf}from"./boot-C6o_y6H7.js";

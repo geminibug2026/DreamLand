@@ -10,7 +10,7 @@ import { Frames, frameChoices, frameLayout, validFrame } from './frames';
 import { FrameArt } from './frameArt';
 import { LOOKS } from './framing';
 import { prepareReference } from './refimg';
-import { shelf, type Card } from './shelf';
+import { formOf, shelf, type Card } from './shelf';
 import { UC_PRESETS, mergeTags, sceneLabel } from './tagrules';
 import { INKS } from './ornaments';
 import { fixModel } from './Composer';
@@ -444,7 +444,7 @@ const dayKey = (ts: number) => { const d = new Date(ts); return `${d.getFullYear
 /** 갤러리: 날짜별로 이어 보고(쪽 넘기기 없이 내려가면 더 불러온다), 대화별로 묶어 보고, 골라서 여러 장 지운다. 목록은 가벼운 정보 · 칸은 작은 그림만 */
 function GalleryPage({ reopen, all }: { reopen: () => void; all: Card[] }) {
   const S = C.S, I = Illust, chat = cur().chat;
-  const [query, setQuery] = useState(''), [scope, setScope0] = useState('all'), [limit, setLimit] = useState(PAGE), [picking, setPicking] = useState(false), [sel, setSel] = useState<Set<string>>(() => new Set()), [person, setPerson] = useState(''), [, reFav] = useState(0);
+  const [query, setQuery] = useState(''), [scope, setScope0] = useState('all'), [limit, setLimit] = useState(PAGE), [picking, setPicking] = useState(false), [sel, setSel] = useState<Set<string>>(() => new Set()), [person, setPerson] = useState(''), [form, setForm] = useState(''), [, reFav] = useState(0);
   const more = useRef<HTMLDivElement>(null);
   // 갤러리에서만 뺀 그림: 대화 · 그림 파일은 그대로 두고 목록에만 안 보인다 (숨긴 그림 보기에서 다시 보이게 할 수 있다)
   const hidden = new Set(Illust.cfg().galleryHide || []), favs = new Set(Illust.cfg().galleryFav || []);
@@ -453,7 +453,7 @@ function GalleryPage({ reopen, all }: { reopen: () => void; all: Card[] }) {
   const hide = (ids: string[]) => Illust.saveCfg({ galleryHide: [...new Set([...(Illust.cfg().galleryHide || []), ...ids])].filter(id => known.has(id) || ids.includes(id)) });
   const unhide = (ids: string[]) => Illust.saveCfg({ galleryHide: (Illust.cfg().galleryHide || []).filter(id => !ids.includes(id)) });
   const known = new Set(all.map(a => a.id));
-  const setScope = (v: string) => { setScope0(v); setLimit(PAGE); setSel(new Set()); setPerson(''); };
+  const setScope = (v: string) => { setScope0(v); setLimit(PAGE); setSel(new Set()); setPerson(''); setForm(''); };
   const chatOf = (a: { owner: string }) => String(a.owner).replace(/^chat:/, '');
   const chatName = (a: { owner: string }) => { const c = S.get('chats', chatOf(a)); return c ? (c.name || c.charIds.map(id => S.get('chars', id)?.name).filter(Boolean).join(', ') || t('scenebook.studio.gal.chat')) : t('scenebook.studio.gal.deletedChat'); };
   const [used] = useState(() => new Set((cur().msgs || []).flatMap(m => (m.swipes || []).flatMap(sw => (sw.illust || []).flatMap(it => [it.id, ...(it.versions || []).map(v => v.id)])))));
@@ -478,8 +478,11 @@ function GalleryPage({ reopen, all }: { reopen: () => void; all: Card[] }) {
   const photoScope = scope === 'photos' ? (chat?.id || '') : scope === 'feedphotos' ? 'feed' : '';
   const hidScope = scope === 'hidden', favScope = scope === 'fav', inScope = off || photoScope ? [] : all.filter(a => hidden.has(a.id) === hidScope && (!favScope || favs.has(a.id)) && (scope !== 'chat' || mine(a)) && (scope !== 'loose' || (mine(a) && !used.has(a.id))) && (!inChat || chatOf(a) === inChat) && (!q || `${a.find || ''} ${chatName(a).toLowerCase()}`.includes(q)));
   // 인물별 앨범: 이 범위의 그림에 많이 나오는 사람 (둘 이상일 때만 고르기를 보인다)
-  const tally = new Map<string, number>(); for (const a of inScope) for (const n of a.people || []) tally.set(n, (tally.get(n) || 0) + 1);
-  const names = [...tally.entries()].sort((x, y) => y[1] - x[1]).slice(0, 12).map(([n]) => n), pics = person ? inScope.filter(a => a.people?.includes(person)) : inScope;
+  // 그림 형식(한 장 · 흑백 만화 · 컬러 만화 · 세로 웹툰)으로 거르기 — 이 범위에 형식이 둘 이상일 때만 고르기를 보인다
+  const forms = new Map<string, number>(); for (const a of inScope) { const f = formOf(a); forms.set(f, (forms.get(f) || 0) + 1); }
+  const byForm = form && forms.has(form) ? inScope.filter(a => formOf(a) === form) : inScope;
+  const tally = new Map<string, number>(); for (const a of byForm) for (const n of a.people || []) tally.set(n, (tally.get(n) || 0) + 1);
+  const names = [...tally.entries()].sort((x, y) => y[1] - x[1]).slice(0, 12).map(([n]) => n), pics = person ? byForm.filter(a => a.people?.includes(person)) : byForm;
   // 대화별 묶음: 가장 최근에 그린 대화부터, 표지는 그 대화의 가장 새 그림
   const groups = folders ? [...pics.reduce((m, a) => { const k = chatOf(a), g = m.get(k) || { id: k, n: 0, size: 0, top: a }; g.n++; g.size += a.size || 0; if (a.ts > g.top.ts) g.top = a; return m.set(k, g); }, new Map<string, { id: string; n: number; size: number; top: Card }>()).values()].sort((x, y) => y.top.ts - x.top.ts) : [];
   const total = off ? jobs.length : folders ? groups.length : pics.length, bytes = pics.reduce((n, a) => n + (a.size || 0), 0);
@@ -513,7 +516,7 @@ function GalleryPage({ reopen, all }: { reopen: () => void; all: Card[] }) {
         <p className="hint">{t('scenebook.studio.gal.st.note')}</p>
       </>);
   });
-  const scopeLabel = (off ? t('scenebook.studio.gal.scopeUnfinished') : inChat ? chatName({ owner: 'chat:' + inChat }) : scope === 'chat' ? t('scenebook.studio.gal.thisChat') : scope === 'loose' ? t('scenebook.studio.gal.scopeLoose') : hidScope ? t('scenebook.studio.gal.scopeHidden') : favScope ? t('scenebook.studio.gal.scopeFav') : t('scenebook.studio.gal.scopeAll')) + (person ? ` · ${person}` : '');
+  const scopeLabel = (off ? t('scenebook.studio.gal.scopeUnfinished') : inChat ? chatName({ owner: 'chat:' + inChat }) : scope === 'chat' ? t('scenebook.studio.gal.thisChat') : scope === 'loose' ? t('scenebook.studio.gal.scopeLoose') : hidScope ? t('scenebook.studio.gal.scopeHidden') : favScope ? t('scenebook.studio.gal.scopeFav') : t('scenebook.studio.gal.scopeAll')) + (form && forms.has(form) ? ` · ${t('scenebook.page.fmt.' + form)}` : '') + (person ? ` · ${person}` : '');
   const countLine = folders ? t('scenebook.studio.gal.chatsLine', { chats: groups.length, n: pics.length, size: sizeText(bytes) }) : tn('scenebook.studio.gal.count', total, { scope: scopeLabel }) + (!off && bytes ? ` · ${t('scenebook.studio.gal.sizeAbout', { size: sizeText(bytes) })}` : '');
   // 날짜 머리줄 (그날 그린 장 수와 함께) — 지금 대화 안에서는 대화 이름 대신 시각을 적는다
   const dayCount = new Map<string, number>(); if (!folders && !off) for (const a of pics) { const k = dayKey(a.ts); dayCount.set(k, (dayCount.get(k) || 0) + 1); }
@@ -537,6 +540,7 @@ function GalleryPage({ reopen, all }: { reopen: () => void; all: Card[] }) {
         { label: t('scenebook.studio.gal.storage'), ic: 'folder', onclick: storage },
         { label: t('scenebook.studio.refresh'), ic: 'refresh', onclick: reopen }, { label: t('scenebook.studio.gal.exportChat'), ic: 'import', onclick: exportChat }])} /></div>
     {inChat ? <div className="sb-gal-crumb"><button type="button" className="btn ghost" onClick={() => { stopPick(); setScope('chats'); }}><Icon name="left" size={15} />{t('scenebook.studio.gal.byChat')}</button><b>{scopeLabel}</b></div> : null}
+    {!photoScope && !off && !folders && forms.size > 1 ? <div className="sb-gal-form"><Sel opts={[['', t('scenebook.studio.gal.formAll')], ...(['single', 'manga', 'comic', 'webtoon'] as const).filter(f => forms.has(f)).map((f): [string, string] => [f, `${t('scenebook.page.fmt.' + f)} · ${forms.get(f)}`])]} value={forms.has(form) ? form : ''} onChange={v => { setForm(v); setPerson(''); setLimit(PAGE); setSel(new Set()); }} /></div> : null}
     {!photoScope && !off && !folders && names.length > 1 ? <div className="sb-chips sb-gal-people" role="group" aria-label={t('scenebook.studio.gal.byPerson')}>
       {['', ...names].map(n => <button key={n || '*'} type="button" className={'chip' + (person === n ? ' on' : '')} aria-pressed={person === n} onClick={() => { setPerson(n); setLimit(PAGE); setSel(new Set()); }}>{n || t('scenebook.studio.gal.allPeople')}</button>)}</div> : null}
     {photoScope ? <PhotosView key={photoScope} chatId={photoScope === 'feed' ? undefined : photoScope} feed={photoScope === 'feed'} query={q} /> : <>

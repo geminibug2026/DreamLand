@@ -319,6 +319,7 @@
 .sb-format:disabled { opacity: .38; cursor: not-allowed; }
 .sb-glyph { display: block; flex: none; }
 .sb-format-help { margin: 2px 0 0; }
+.sb-formats.four { grid-template-columns: repeat(4, minmax(0, 1fr)); } .sb-formats.four > .sb-format { grid-column: auto; }   /* 장면 수정의 그림 형식: 한 줄 네 칸 (웹툰 컷 없이) */
 /* 얇은 선 화살표 (버전 넘기기) */
 .sb-chevron { display: block; flex: none; }
 /* 터치 화면: 그림 위 도구를 늘 보이게 고른 경우 */
@@ -370,6 +371,7 @@
 .sb-heart:focus-visible { outline: 2px solid #fff; }
 @media (hover: none) { .sb-heart { opacity: 1; } }
 .sb-gal-people { margin-top: -4px; }
+.sb-gal-form { margin-top: -4px; display: grid; } .sb-gal-form .inp, .sb-gal-form select { width: 100%; }
 /* 장면 수정의 로맨스 연출 */
 .sb-quick-romance .sb-chips { margin-top: 2px; }
 .sb-quick-pose { align-items: center; gap: 6px 10px; margin-top: 6px; } .sb-quick-pose .btn { min-height: 32px; padding: 3px 11px; font-size: .86em; }

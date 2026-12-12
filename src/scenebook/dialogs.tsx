@@ -5,13 +5,13 @@ import { Area, Btn, Chk, Empty, Fld, Sel, openModal, type Box } from './parts';
 import { guideSteps, guideTopics } from './guide';
 import { importedConfig, readNaiImage, type NaiMeta } from './png';
 import { compose } from './work';
-import type { Msg, PlanRecord, Slot, Swipe } from './types';
+import type { GenConfig, Msg, PlanRecord, Slot, Swipe } from './types';
 
-import { toast } from '../ui';
+import { confirmBox, promptBox, toast } from '../ui';
 import { chatApi } from '../chat/actions';
 import * as IL from '../lib/illust';
 import * as C from '../lib/core';
-import { cur, errText, guard, lastReply, shownTitle } from './util';
+import { cur, errText, guard, lastReply, pickKeys, shownTitle } from './util';
 import { placeAt } from './place';
 import { slotShownId } from './lettering';
 import { Illust } from './illust';
@@ -70,7 +70,7 @@ export function guide() { openModal({ title: t('scenebook.guideTitle'), wide: tr
 // ════════ 이미지 읽기 ════════
 const IMPORT_LABELS = (): Record<string, string> => ({ width: t('scenebook.gen.width'), height: t('scenebook.gen.height'), steps: 'Steps', scale: 'Guidance (CFG)', sampler: t('scenebook.gen.sampler'), scheduler: t('scenebook.gen.scheduler'), cfgRescale: 'CFG rescale', transparent: t('scenebook.transparent') });
 function ImageImport({ box, onApplied, hold }: { box: Box; onApplied: () => void; hold: { stop: () => void } }) {
-  const [status, setStatus] = useState(''), [got, setGot] = useState<{ r: NaiMeta; url: string } | null>(null), [over, setOver] = useState(false);
+  const [status, setStatus] = useState(''), [got, setGot] = useState<{ r: NaiMeta; url: string; name: string } | null>(null), [over, setOver] = useState(false);
   const serial = useRef(0), url = useRef(''), pick = useRef({ model: '', relax: false }), root = useRef<HTMLDivElement>(null);
   hold.stop = () => { serial.current++; if (url.current) URL.revokeObjectURL(url.current); };
   const read = async (file: File) => {
@@ -78,7 +78,7 @@ function ImageImport({ box, onApplied, hold }: { box: Box; onApplied: () => void
     try {
       const r = await readNaiImage(file); if (ticket !== serial.current) return;
       url.current = URL.createObjectURL(file); pick.current = { model: String(r.patch.model || ''), relax: false };
-      setStatus(`${file.name || t('scenebook.img.pasted')} · ${r.storage}`); setGot({ r, url: url.current });
+      setStatus(`${file.name || t('scenebook.img.pasted')} · ${r.storage}`); setGot({ r, url: url.current, name: String(file.name || '').replace(/\.png$/i, '').trim().slice(0, 60) });
     } catch (e) { if (ticket === serial.current) setStatus(errText(e)); }
   };
   useEffect(() => {   // 창 안 어디에 붙여 넣어도 읽는다
@@ -101,6 +101,15 @@ function ImageImport({ box, onApplied, hold }: { box: Box; onApplied: () => void
       {r.warnings.length ? <ul className="sb-warn">{r.warnings.map((w, i) => <li key={i}>{w}</li>)}</ul> : null}
       <p className="hint">{t('scenebook.img.hint')}</p></> : null}</div>
     <div className="row end wrap">{r ? <>
+      <Btn label={t('scenebook.img.savePreset')} ic="plus" cls="ghost" onClick={guard(async () => {
+        // 불러온 그림의 프롬프트 · 생성 설정을 프리셋으로만 저장한다 (지금 설정은 그대로). 같은 이름이면 덮어쓸지 묻는다
+        const name = (await promptBox(t('scenebook.img.presetName'), got?.name || ''))?.trim().slice(0, 60); if (!name) return;
+        const list = Illust.cfg().presets || [], same = list.some(p => p.name === name);
+        if (same && !(await confirmBox(t('scenebook.studio.preset.overwriteAsk', { name }), t('scenebook.studio.preset.overwrite')))) return;
+        if (!same && list.length >= 30) throw new Error(t('scenebook.studio.preset.max'));
+        const config = pickKeys(importedConfig(Illust.genConfig(), r, { model: pick.current.model, relax: large && pick.current.relax, forScene: false }), IL.RENDER_KEYS) as GenConfig;
+        Illust.saveCfg({ presets: same ? list.map(p => p.name === name ? { ...p, config } : p) : [...list, { name, config }] }); toast(t('scenebook.img.presetSaved', { name }), 'ok');
+      })} />
       <Btn label={t('scenebook.openAsScene')} ic="edit" onClick={guard(async () => { const cfg = importedConfig(Illust.genConfig(), r, { model: pick.current.model, relax: large && pick.current.relax, forScene: true }); await compose(lastReply(), { initial: [r.scene], config: cfg }); box.close(); })} />
       <Btn label={t('scenebook.img.apply')} ic="check" cls="primary" onClick={guard(() => { Illust.saveCfg(importedConfig(Illust.genConfig(), r, { model: pick.current.model, relax: large && pick.current.relax, forScene: false }), { reason: '이미지 읽기 전', force: true }); box.close(); onApplied(); toast(t('scenebook.img.applied'), 'ok'); })} /></> : null}</div>
   </>;

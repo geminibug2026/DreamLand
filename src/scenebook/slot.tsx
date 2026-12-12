@@ -1,5 +1,5 @@
 // 삽화 한 자리에서 여는 것들: 크게 보기 · 생성 기록 · 버전 비교 · AI 검수 · 더 보기 메뉴 · 장면 수정
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { sceneLabel } from './tagrules';
 import type { MenuItem } from '../ui';
 import { Btn, Chk, Fld, Sel, Seg, openModal } from './parts';
@@ -131,8 +131,10 @@ export function slotViewer(m: Msg, sw: Swipe, it: Slot) {
 export const withPreset = (title: string, preset?: string) => [title, preset].filter(Boolean).join(' · ');
 
 /** 장면 수정 창의 안쪽. hold.read 로 지금 적힌 내용을, hold.size 로 고른 화면 비율을 창 아래 단추가 읽는다 */
-type QuickHold = { read: () => Scene; size: string; preset: string; seed: 'new' | 'same' };
-function QuickEdit({ m, chat, start, hold, check, used, pic, seed }: { m: Msg; chat: Chat; start: Scene; hold: QuickHold; check: () => void; used?: string; pic: string; seed?: number | null }) {
+type QuickHold = { read: () => Scene; size: string; preset: string; seed: 'new' | 'same'; /** 그림 형식을 바꿨는지 */ reformat?: boolean };
+/** 장면의 그림 형식: 칸이 있으면 그 형식, 없으면 한 장 */
+const formatOf = (sc?: Scene | null) => sc?.page?.panels?.length ? String(sc.pageFormat || 'webtoon') : 'single';
+function QuickEdit({ m, chat, start, hold, check, used, pic, seed, versions }: { m: Msg; chat: Chat; start: Scene; hold: QuickHold; check: () => void; used?: string; pic: string; seed?: number | null; versions: Version[] }) {
   const [draft, setDraft] = useState(start), [ask, setAsk] = useState(''), [status, setStatus] = useState(''), [busy, setBusy] = useState(false);
   const presets = Illust.cfg().presets || [], active = Illust.activePreset()?.name, [preset, setPreset] = useState('');
   const [camera, setCamera] = useState(start.camera ?? ''), [prompt, setPrompt] = useState(start.prompt ?? ''), [cast, setCast] = useState(() => (start.characters ?? []).map(c => c.prompt ?? ''));
@@ -168,6 +170,20 @@ function QuickEdit({ m, chat, start, hold, check, used, pic, seed }: { m: Msg; c
       setDraft(next); setCamera(next.camera ?? ''); setPrompt(next.prompt ?? ''); setCast((next.characters ?? []).map(c => c.prompt ?? '')); if (next.page) setPage(clone(next.page)); setPose(null); setStatus(t('scenebook.quick.rewritten'));   // 다시 쓴 장면에는 앞 연출이 이미 들어 있다
     } catch (e) { setStatus(t('scenebook.quick.rewriteFail')); throw e; } finally { setBusy(false); }
   });
+  // 그림 형식 바꾸기 (V5 · 웹툰 컷이 아닌 그림): 이 자리에 그 형식으로 그린 그림이 있으면 그 장면을 불러오고(AI 요청 없음), 없으면 AI 가 같은 순간을 새 형식으로 한 번 다시 쓴다
+  const formats = pagesAllowed(Illust.cfg()) && !start.cut ? PAGE_FORMATS.filter(x => x !== 'cuts') : [], [fmt, setFmt] = useState(() => formatOf(start));
+  const rewritten = useRef(new Map<string, Scene>());   // 이 창에서 AI 가 새 형식으로 다시 쓴 장면 — 형식을 오가도 다시 묻지 않는다
+  const load = (next: Scene) => { setDraft(next); setCamera(next.camera ?? ''); setPrompt(next.prompt ?? ''); setCast((next.characters ?? []).map(c => c.prompt ?? '')); setPage(next.page?.panels?.length ? clone(next.page) : null); setPose(null); };
+  const reformat = guard(async (f: string) => {
+    if (f === fmt || busy) return;
+    const before = rewritten.current.get(f) ?? [...versions].reverse().find(x => x.scene && !x.scene.cut && formatOf(x.scene) === f)?.scene;
+    if (before) { load(clone(before as Scene)); setFmt(f); hold.reformat = f !== formatOf(start); setStatus(t('scenebook.quick.fmtLoaded')); return; }
+    setStatus(t('scenebook.quick.fmtRewriting')); setBusy(true);
+    try {
+      check(); const next = (await Illust.analyze(chat, cur().msgs as Msg[], m, null, { existing: [read()], direction: 'Keep the same moment, people and place; plan it again for the new picture format.', scope: 'all', manual: true, format: f }))[0];
+      rewritten.current.set(f, next); load(next); setFmt(f); hold.reformat = f !== formatOf(start); setStatus(t('scenebook.quick.fmtRewritten'));
+    } catch (e) { setStatus(t('scenebook.quick.rewriteFail')); throw e; } finally { setBusy(false); }
+  });
   const lint = paged ? null : cameraIssue({ camera, prompt, characters: cast.map(p => ({ prompt: p })) });
   return <>
     {/* 고치는 그림을 옆에 두고 본다 */}
@@ -186,6 +202,9 @@ function QuickEdit({ m, chat, start, hold, check, used, pic, seed }: { m: Msg; c
         return <button key={x.id} type="button" className={'chip' + (on ? ' on' : '')} title={`${x.camera} · ${x.shared}`} aria-pressed={on} onClick={() => stage(on ? null : x)}>{t('scenebook.romance.' + x.id)}</button>; })}</div>
       {pose ? <div className="row wrap sb-quick-pose"><small className="hint">{`${t('scenebook.romance.' + pose.p.id)} · ${who(pose.lead)} ${pose.p.lead.startsWith('mutual#') ? '↔' : '→'} ${who(pose.partner)}`}</small>
         {pose.p.lead.startsWith('mutual#') ? null : <Btn label={t('scenebook.romance.swap')} ic="refresh" cls="ghost" onClick={() => stage(pose.p, pose.partner)} />}</div> : null}</div> : null}
+    {formats.length ? <div className="field"><span className="field-label">{t('scenebook.quick.format')}</span>
+      <div className="sb-formats four" role="radiogroup" aria-label={t('scenebook.quick.format')}>{formats.map(id => <button key={id} type="button" role="radio" aria-checked={id === fmt} disabled={busy} className={'sb-format' + (id === fmt ? ' on' : '')} title={t('scenebook.page.fmtHelp.' + id)} onClick={() => void reformat(id)}><FormatGlyph id={id} /><span>{t('scenebook.page.fmt.' + id)}</span></button>)}</div>
+      <small className="hint">{t('scenebook.quick.formatHint')}</small></div> : null}
     {presets.length ? <Fld label={t('scenebook.quick.preset')} hint={t('scenebook.quick.presetHint')}><Sel opts={[['', used ? t('scenebook.quick.presetKeepNamed', { name: used }) : t('scenebook.quick.presetKeep')], ...presets.map((p): [string, string] => [p.name, p.name + (p.name === active ? ` · ${t('scenebook.preset.active')}` : '')])]} value={preset} onChange={v => { setPreset(v); hold.preset = v; }} /></Fld> : null}
     {paged ? null : <div className="sb-shape"><span className="field-label">{t('scenebook.ratio')}</span><Seg key={sizeKey} label={t('scenebook.ratio')} choices={[['', t('scenebook.quick.keep')], ...orientations().slice(1)]} value={size} onChange={val => setSize(val)} /></div>}
     {/* 같은 시드는 구도를 되도록 그대로 두고 프롬프트를 바꾼 효과만 볼 때 */}
@@ -202,8 +221,10 @@ export function quickEdit(m: Msg, it: Slot) {
   const check = () => { mustBeOpen(m); if (!sw.illust?.includes(it)) throw new Error(t('scenebook.quick.changed')); };
   openModal({ title: t('scenebook.quick.title'), cls: 'col sb-quick', actions: [
     { label: t('scenebook.quick.detail'), ic: 'sliders', cls: 'ghost', onclick: () => { try { check(); const scene = hold.read(); compose(m, { initial: [scene], slot: it.slotId, config: { ...(v.config || {}), seed: v.seed ?? -1 } as GenConfig, preview: Illust.data(v.id) }).catch(e => toast(errText(e), 'err')); } catch (e) { toast(errText(e), 'err'); return false; } } },
-    { label: t('scenebook.regen'), ic: 'refresh', cls: 'primary', onclick: () => { try { check(); const base = v.config || Illust.genConfig(); const p = hold.preset ? (Illust.cfg().presets || []).find(x => x.name === hold.preset) : null, cfg = { ...base, seed: hold.seed === 'same' && v.seed != null ? v.seed : -1, ...(hold.size ? sizeFor(base, hold.size) : {}) } as GenConfig; draw(m, [hold.read()], p ? Illust.withPreset(cfg, p) : cfg, it.slotId, true); } catch (e) { toast(errText(e), 'err'); return false; } } }] },
-    () => <QuickEdit m={m} chat={chat as Chat} start={start} hold={hold} check={check} used={v.preset} pic={Illust.url(shownId(v)) || Illust.data(shownId(v))} seed={v.seed} />);
+    { label: t('scenebook.regen'), ic: 'refresh', cls: 'primary', onclick: () => { try { check(); const base = v.config || Illust.genConfig(); const p = hold.preset ? (Illust.cfg().presets || []).find(x => x.name === hold.preset) : null, scene = hold.read(), now = Illust.genConfig();
+      // 칸 있는 그림을 한 장으로 바꾸면 페이지 크기 대신 지금 설정의 크기로 (비율을 고르지 않았을 때)
+      const cfg = { ...base, seed: hold.seed === 'same' && v.seed != null ? v.seed : -1, ...(hold.reformat && !scene.page && !hold.size ? { width: now.width, height: now.height } : {}), ...(hold.size ? sizeFor(base, hold.size) : {}) } as GenConfig; draw(m, [scene], p ? Illust.withPreset(cfg, p) : cfg, it.slotId, true); } catch (e) { toast(errText(e), 'err'); return false; } } }] },
+    () => <QuickEdit m={m} chat={chat as Chat} start={start} hold={hold} check={check} used={v.preset} pic={Illust.url(shownId(v)) || Illust.data(shownId(v))} seed={v.seed} versions={it.versions} />);
 }
 
 /** 수동 생성: 고른 답변의 그림을 지금 만든다 (자동 삽화가 꺼져 있어도). 저장된 장면 · AI 가 장면 쓰기 · 직접 쓰기 가운데 고르고 화면 비율을 정한다 */

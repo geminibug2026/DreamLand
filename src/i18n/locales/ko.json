@@ -12844,5 +12844,21 @@
   "scenebook.bubble.sfxSize.same": "원래 크기",
   "scenebook.bubble.sfxSize.small": "작게",
   "scenebook.bubble.sfxSize.large": "크게",
-  "scenebook.bubble.sfxSize.huge": "아주 크게"
+  "scenebook.bubble.sfxSize.huge": "아주 크게",
+  "scenebook.quick.format": "그림 형식",
+  "scenebook.quick.formatHint": "이 그림만 다른 형식으로 다시 그려요. 이 자리에 그 형식으로 그린 그림이 있으면 그 장면을 불러오고, 없으면 AI 가 장면을 한 번 다시 써요.",
+  "scenebook.quick.fmtLoaded": "그 형식으로 그렸던 장면을 불러왔어요. 재생성을 누르면 그려요.",
+  "scenebook.quick.fmtRewriting": "AI 가 장면을 새 형식으로 다시 쓰는 중…",
+  "scenebook.quick.fmtRewritten": "새 형식으로 다시 썼어요. 확인하고 재생성을 눌러 주세요.",
+  "scenebook.studio.gal.formAll": "모든 형식",
+  "scenebook.bubble.lang": "대사 언어",
+  "scenebook.bubble.langSrc": "원문",
+  "scenebook.bubble.langTr": "번역",
+  "scenebook.bubble.langBusy": "번역 중…",
+  "scenebook.bubble.langHint": "번역은 번역 설정의 언어로 옮겨요. 적용을 눌러야 그림에 들어가요.",
+  "scenebook.img.savePreset": "프리셋으로 저장",
+  "scenebook.img.presetName": "프리셋 이름",
+  "scenebook.img.presetSaved": "「{name}」 프리셋으로 저장했어요. 지금 설정은 그대로예요.",
+  "illust.nai.offline": "드림랜드 서버와 연결이 끊겨 생성 결과를 확인하지 못했어요. 중복 결제를 막기 위해 자동으로 다시 시도하지 않아요. 연결을 확인하고 다시 그려 주세요.",
+  "illust.nai.offlineCheck": "드림랜드 서버에 연결하지 못했어요. 서버가 켜져 있는지 · 네트워크를 확인해 주세요."
 }

@@ -1,0 +1,1 @@
+import{t as e}from"./ui-BuObCOO8.js";var t={name:`atlas`,Component:e};export{t as page};

@@ -186,10 +186,10 @@ function rows(inside: Inside) {
   return { cx, cy, left, right };
 }
 const words = (text: string) => text.trim().split(/\s+/).filter(Boolean);
-function wrap(tokens: string[], measure: (v: string) => number, limit: (k: number) => number, count: number, cap = Infinity): string[] | null {
+function wrap(tokens: string[], measure: (v: string) => number, limit: (k: number) => number, count: number, cap = Infinity, sep = ' '): string[] | null {
   const lines: string[] = []; let line = '';
   for (const token of tokens) {
-    const max = Math.min(cap, limit(lines.length)), next = line ? `${line} ${token}` : token;
+    const max = Math.min(cap, limit(lines.length)), next = line ? `${line}${sep}${token}` : token;
     if (measure(next) <= max) { line = next; continue; }
     if (!line || lines.length + 1 >= count) return null;
     lines.push(line); line = token;
@@ -224,13 +224,64 @@ function fit(ctx: CanvasRenderingContext2D, inside: Inside, text: string, font: 
   return { ...(attempt(smallest, [...text.replace(/\s+/g, ' ').trim()]) ?? { size: smallest, lineHeight: smallest * 1.24, lines: [text], top: cy - smallest * .62 }), cx, loose: true };
 }
 
+// ── 일본어 세로쓰기 ── 가나가 든 대사는 일본 만화처럼 오른쪽 줄부터 위에서 아래로 쓴다
+const KANA = /[\u3040-\u30ff]/;
+export const isVertical = (text: string) => KANA.test(text);
+/** 줄 첫머리에 오면 안 되는 글자 (문장부호 · 작은 가나 · 장음 · 닫는 괄호 · 문장 끝 조사는 앞말에 붙인다) */
+const NO_HEAD = new Set([...'、。，．・：；！？!?…‥ーっゃゅょぁぃぅぇぉッャュョァィゥェォ」』）〉》】'] );
+const BREAK_AFTER = new Set([...'、。！？!? 　…」』']);
+/** 세로로 쓸 때 모양을 바꾸는 글자 */
+const UPRIGHT: Record<string, string> = { 'ー': '丨', '―': '丨', '-': '丨', '…': '︙', '‥': '︰', '「': '﹁', '」': '﹂', '『': '﹃', '』': '﹄', '（': '︵', '）': '︶', '(': '︵', ')': '︶', '〜': '≀', '~': '≀' };
+/** 한 줄에 rows 글자까지 — 문장부호 · 띄어쓰기 뒤에서 끊기를 좋아하고, 줄 첫머리 금칙 글자는 앞줄로 붙인다 */
+function columns(text: string, rows: number): string[] {
+  const chars = [...text.replace(/\s+/g, ' ').trim()], out: string[][] = []; let col: string[] = [];
+  for (const ch of chars) {
+    if (col.length >= rows) {
+      if (NO_HEAD.has(ch) && col.length <= rows) { col.push(ch); continue; }   // 금칙 글자 하나는 줄 끝에 매단다
+      let cut = -1; for (let k = col.length - 1; k >= Math.ceil(col.length / 2); k--) if (BREAK_AFTER.has(col[k])) { cut = k + 1; break; }
+      if (cut > 0 && cut < col.length) { out.push(col.slice(0, cut)); col = col.slice(cut); } else { out.push(col); col = []; }
+    }
+    if (ch === ' ' && !col.length) continue;
+    col.push(ch);
+  }
+  if (col.length) out.push(col);
+  return out.map(c => c.join('').trim()).filter(Boolean);
+}
+/** 말풍선 속을 세로 줄로 채울 가장 큰 글씨 크기. 말풍선 가운데 네모(타원 안쪽)에 들어가야 한다 */
+function fitVertical(ctx: CanvasRenderingContext2D, inside: Inside, text: string, font: FontSpec, largest: number, smallest: number) {
+  const { cx, cy, left, right } = rows(inside); if (left[cy] < 0) return null;
+  let top = cy, bottom = cy; while (top > 0 && left[top - 1] >= 0) top--; while (bottom < inside.h - 1 && left[bottom + 1] >= 0) bottom++;
+  const tall = (bottom - top) * .82, wide = Math.max(0, Math.min(cx - left[cy], right[cy] - cx) * 2) * .8;
+  for (let size = largest; size >= smallest; size -= Math.max(1, size * .06)) {
+    const sz = Math.round(size), per = Math.floor(tall / (sz * 1.04)); if (per < 2) continue;
+    const cols = columns(text, per), gap = sz * 1.18;
+    if (cols.length * gap <= wide) { ctx.font = `${font.weight} ${sz}px ${font.family}`; return { size: sz, cols, gap, per, cx, cy, top: cy - Math.max(...cols.map(c => [...c].length)) * sz * 1.04 / 2 }; }
+  }
+  return null;
+}
+function drawVertical(ctx: CanvasRenderingContext2D, x0: number, y0: number, v: NonNullable<ReturnType<typeof fitVertical>>, font: FontSpec) {
+  ctx.font = `${font.weight} ${v.size}px ${font.family}`;
+  const step = v.size * 1.04, right = x0 + v.cx + (v.cols.length - 1) * v.gap / 2;
+  v.cols.forEach((col, k) => {
+    const x = right - k * v.gap;
+    [...col].forEach((ch, j) => {
+      const y = y0 + v.top + (j + .5) * step;
+      // 、 。 은 칸의 오른쪽 위에
+      if (ch === '、' || ch === '。') ctx.fillText(ch, x + v.size * .32, y - v.size * .32);
+      else ctx.fillText(UPRIGHT[ch] ?? ch, x, y);
+    });
+  });
+}
+
 /** 대사를 감싸는 둥근 말풍선 — 원래 말풍선 가운데에, 그림 밖으로 나가지 않게. 줄바꿈은 가로가 세로의 두 배 조금 못 되는 타원에 가깝게 */
 function ownBubble(ctx: CanvasRenderingContext2D, box: Box, inside: Inside | null, text: string, font: FontSpec, size: number, W: number, H: number) {
   ctx.font = `${font.weight} ${size}px ${font.family}`;
-  const measure = (v: string) => ctx.measureText(v).width, tokens = words(text), lineHeight = size * 1.24, widest = Math.max(...tokens.map(measure)), whole = measure(tokens.join(' '));
+  // 띄어쓰기 없는 긴 말(일본어 · 중국어)은 글자 단위로 나눈다
+  const spaced = words(text), bare = spaced.length === 1 && [...text].length > 6, tokens = bare ? [...spaced[0]] : spaced, sep = bare ? '' : ' ';
+  const measure = (v: string) => ctx.measureText(v).width, lineHeight = size * 1.24, widest = Math.max(...tokens.map(measure)), whole = measure(tokens.join(sep));
   let best: { lines: string[]; w: number; h: number; off: number } | null = null;
   for (let limit = widest; limit <= whole + 1; limit += Math.max(4, size * .5)) {
-    const lines = wrap(tokens, measure, () => limit, 12); if (!lines) continue;
+    const lines = wrap(tokens, measure, () => limit, 12, Infinity, sep); if (!lines) continue;
     const w = Math.max(...lines.map(measure)), h = lines.length * lineHeight, off = Math.abs(Math.log(w / h / 1.8)) + (w > W * .7 ? 2 : 0);
     if (!best || off < best.off) best = { lines, w, h, off };
   }
@@ -398,11 +449,14 @@ export function letter(canvas: HTMLCanvasElement, bubbles: Box[], lines: string[
   ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
   for (const [i, inside] of insides.entries()) {
     let placed = set[i];
+    // 일본어 대사는 세로로 — 가로로는 들어가지 않는 말풍선에도 세로로는 들어가는 일이 많아 먼저 해 본다
+    const upright = inside && lines[i]?.trim() && isVertical(lines[i]) ? fitVertical(ctx, inside, lines[i], font, Math.min(page || largest, largest, Math.round(inside.h * .45)), smallest) : null;
+    if (upright && inside) { const dark = inside.paper[0] * .299 + inside.paper[1] * .587 + inside.paper[2] * .114 < 110; ctx.fillStyle = dark ? '#f4f4f4' : '#141414'; drawVertical(ctx, inside.x0, inside.y0, upright, font); done.push({ size: upright.size, lines: upright.cols.length, loose: false }); continue; }
     // 대사가 들어가지 않는 작은 말풍선(또는 속을 못 찾은 말풍선)은 대사에 맞는 둥근 말풍선을 그 자리에 새로 그려 덮는다
     if (lines[i]?.trim() && (!inside || placed?.loose)) { done.push(ownBubble(ctx, bubbles[i], inside, lines[i], font, page, W, H)); ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; continue; }
     if (!inside || !placed) { done.push(null); continue; }
-    if (placed.size > page) placed = fit(ctx, inside, lines[i], font, page, smallest);
     const dark = inside.paper[0] * .299 + inside.paper[1] * .587 + inside.paper[2] * .114 < 110;
+    if (placed.size > page) placed = fit(ctx, inside, lines[i], font, page, smallest);
     ctx.font = `${font.weight} ${placed.size}px ${font.family}`; ctx.fillStyle = dark ? '#f4f4f4' : '#141414';
     for (const [k, line] of placed.lines.entries()) ctx.fillText(line, inside.x0 + placed.cx, inside.y0 + placed.top + (k + .5) * placed.lineHeight);
     done.push({ size: placed.size, lines: placed.lines.length, loose: !!placed.loose });
