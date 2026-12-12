@@ -7253,7 +7253,7 @@
   "scenebook.page.layoutHint.story": "每张分镜放在它所画段落的正后方，文字和图片交替出现。",
   "scenebook.page.layoutHint.stack": "所有分镜在回复末尾上下连在一起。",
   "scenebook.page.bubbles": "在对话气泡里放台词",
-  "scenebook.page.bubblesHint": "有人说话的格子会放上对应的对话气泡，安静的格子留空。",
+  "scenebook.page.bubblesHint": "每格在对话气泡里放一句台词。",
   "scenebook.bubble.enable": "由 SceneBook 自动排版台词",
   "scenebook.bubble.enableHint": "自动识别画出来的对话气泡，擦掉糊掉的文字并用清晰字体重新填入台词。关闭则保留图片模型原字。首次使用时会加载约 26MB 的气泡识别工具。",
   "scenebook.bubble.font": "对话气泡字体",
@@ -12837,5 +12837,12 @@
   "memoria.overview.help.fix.q": "模型弄错设定或记忆，或想修改旧记录",
   "memoria.overview.help.fix.a1": "查看载入内容 — 上方的「注入预览」显示下一条回复实际会收到的账本。",
   "memoria.overview.help.fix.a2": "修改记录、日期、总结 — 在「向档案提问」下方请管理员更正，或在记忆、人物、世界、故事页直接编辑、固定或停用条目。",
-  "memoria.overview.help.fix.a3": "人物的底色、特质定错时 — 点人物卡上的「重写」，下次记录时会重新读取角色卡和人设并重写。"
+  "memoria.overview.help.fix.a3": "人物的底色、特质定错时 — 点人物卡上的「重写」，下次记录时会重新读取角色卡和人设并重写。",
+  "scenebook.bubble.sfxFont.sehyun": "UhBee Se-hyun（手写）",
+  "scenebook.bubble.sfxFont.star": "Shining Star（手写）",
+  "scenebook.bubble.sfxSize.label": "大小",
+  "scenebook.bubble.sfxSize.same": "原来大小",
+  "scenebook.bubble.sfxSize.small": "小一些",
+  "scenebook.bubble.sfxSize.large": "大一些",
+  "scenebook.bubble.sfxSize.huge": "非常大"
 }

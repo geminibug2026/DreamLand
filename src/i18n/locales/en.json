@@ -7322,7 +7322,7 @@
   "scenebook.page.layoutHint.story": "Each cut sits right after the paragraph it shows, so text and pictures alternate.",
   "scenebook.page.layoutHint.stack": "All cuts are joined one under another at the end of the reply.",
   "scenebook.page.bubbles": "Dialogue in speech bubbles",
-  "scenebook.page.bubblesHint": "Adds a speech bubble for panels where someone speaks; silent panels stay blank.",
+  "scenebook.page.bubblesHint": "Puts one line of dialogue in a speech bubble in each panel.",
   "scenebook.bubble.enable": "Typeset dialogue with SceneBook",
   "scenebook.bubble.enableHint": "Detects drawn speech bubbles, wipes garbled text, and typesets clean dialogue. Turn off to keep the image model's own lettering. Loads a ~26MB bubble detector once on first use.",
   "scenebook.bubble.font": "Speech bubble font",
@@ -12947,5 +12947,12 @@
   "memoria.overview.help.fix.q": "The model gets facts or memories wrong, or you want to fix old records",
   "memoria.overview.help.fix.a1": "See what is loaded — \"Injection preview\" above shows the exact ledger the next reply will get.",
   "memoria.overview.help.fix.a2": "Fix records, dates or summaries — ask the archivist to correct them under \"Ask the archive\", or edit, pin or disable lines directly on the Memories, People, World and Story tabs.",
-  "memoria.overview.help.fix.a3": "A person's core or traits set wrong — press \"Rewrite\" on their card; the card and persona are reread and rewritten at the next record."
+  "memoria.overview.help.fix.a3": "A person's core or traits set wrong — press \"Rewrite\" on their card; the card and persona are reread and rewritten at the next record.",
+  "scenebook.bubble.sfxFont.sehyun": "UhBee Se-hyun (handwriting)",
+  "scenebook.bubble.sfxFont.star": "Shining Star (handwriting)",
+  "scenebook.bubble.sfxSize.label": "Size",
+  "scenebook.bubble.sfxSize.same": "Original size",
+  "scenebook.bubble.sfxSize.small": "Smaller",
+  "scenebook.bubble.sfxSize.large": "Larger",
+  "scenebook.bubble.sfxSize.huge": "Much larger"
 }

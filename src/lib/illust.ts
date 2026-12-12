@@ -6,7 +6,7 @@ import { unzip } from './assets';
 import { parseLoose } from '../memoria/loose';
 import { quickFor, snapDbRef } from './blobUrl';
 import * as SB from '../scenebook/prompts';
-import { orientation, sizeFor, LOOKS, withLook, parsePlanText, looksLikeLinePlan, cameraIssue, cameraClashes, isCountTag, splitTags, tagKey, tidyTags, withoutConflicts, readingOrder, spelled } from '../scenebook/framing';
+import { orientation, sizeFor, LOOKS, withLook, parsePlanText, looksLikeLinePlan, cameraIssue, cameraClashes, isCountTag, splitTags, tagKey, tidyTags, withoutConflicts, readingOrder, spelled, blushEars } from '../scenebook/framing';
 import { compilePage, cutMode, pageFormat, pageRules, pageSize, placementOf, readPage, sceneLimit, type Page } from '../scenebook/comic';
 import { unfeminize, unfeminizeScene, wantedTags, cardSaysFeminine } from '../scenebook/gender';
 import { bucketFromPadded } from '../scenebook/refimg';
@@ -725,13 +725,13 @@ export const Illust = {
     if (source.page?.panels?.length) { const r = compilePage(source, cfg as GenCfg & { width: number; height: number }, { limit: nai ? (m?.characters || 6) : 4, quality }); s = r.scene; over = r.config; cfg = { ...cfg, ...over }; }
     // 태그 정리: 인원수 태그를 맨 앞으로(NovelAI 권장), 같은 태그는 한 번만, 카메라 칸과 겹치는 다른 시점 · 크기 태그는 뺀다. 직접 쓴 최종 프롬프트는 그대로
     // NovelAI 는 시점을 "three quarter view" 로 안다 (예전 규칙이 가르친 하이픈 표기도 고쳐 보낸다)
-    const camera = spelled(s.camera), parts = splitTags(spelled(s.prompt)), clash = cameraClashes(camera), rest = parts.filter(x => !isCountTag(x) && !clash.has(tagKey(x)));
+    const everyone = [s.prompt, ...s.characters.map(c => c.prompt)].join(', '), camera = spelled(s.camera), parts = splitTags(blushEars(spelled(s.prompt), everyone)), clash = cameraClashes(camera), rest = parts.filter(x => !isCountTag(x) && !clash.has(tagKey(x)));
     // 인물마다 성별(boy · girl · other)이 정해졌으면 맨 앞 인원수 태그를 그것에 맞춘다 — 계획이 '1girl' 이라 적었어도 남자 인물이면 '1boy' (남캐가 여자로 그려지지 않게). 군중처럼 인원수가 인물 수와 다르면 그대로
     const counts = s.finalPrompt ? [] : fitCounts(parts.filter(isCountTag), s.characters.map(c => (/^(boy|girl|other)\b/i.exec(String(c.prompt || '').trim())?.[1] || '').toLowerCase()));
     const base = s.finalPrompt ? s.prompt : tidyTags([counts.join(', '), cfg.style, camera, rest.join(', '), quality, nai && v5 && cfg.transparent ? 'transparent background, has alpha' : '']).join(', ');
     // 그림체(메인 프롬프트)가 넣는 태그를 UC 가 빼라고 하면 서로 반대로 당긴다 — 그림체 쪽을 따른다 (film grain · screentones · monochrome …)
     const negative = s.finalPrompt ? s.negative : withoutConflicts(tidyTags([cfg.negative, s.negative]).join(', '), cfg.style);
-    const looks = s.characters.filter(l => l.prompt).map(l => ({ name: l.name, caption: s.finalPrompt ? l.prompt : tidyTags([l.prompt]).join(', '), negative: l.negative || '', x: l.x, y: l.y }));
+    const looks = s.characters.filter(l => l.prompt).map(l => ({ name: l.name, caption: s.finalPrompt ? l.prompt : tidyTags([blushEars(l.prompt)]).join(', '), negative: l.negative || '', x: l.x, y: l.y }));
     // 문장을 읽는 그림 모델(OpenAI · Gemini)에는 사람마다 화면의 자리를 붙여 한 설명으로
     const where = (x: number) => x < 0.38 ? 'on the left' : x > 0.62 ? 'on the right' : 'in the center';
     const full = cfg.backend === 'openai' || cfg.backend === 'gemini' ? [base, ...looks.map(l => `${looks.length > 1 ? `${where(l.x)}: ` : ''}${l.caption}`)].join('. ') : [base, ...looks.map(l => l.caption)].join(', ');

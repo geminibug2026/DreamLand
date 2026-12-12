@@ -7253,7 +7253,7 @@
   "scenebook.page.layoutHint.story": "컷마다 그 장면을 그린 문단 바로 뒤에 놓여 글과 그림이 번갈아 나와요.",
   "scenebook.page.layoutHint.stack": "모든 컷을 답변 끝에 위아래로 이어 붙여요.",
   "scenebook.page.bubbles": "말풍선에 대사 넣기",
-  "scenebook.page.bubblesHint": "말하는 사람이 있는 칸에 그 대사를 말풍선으로 넣어요. 조용한 칸은 비워 둬요.",
+  "scenebook.page.bubblesHint": "칸마다 대사 한 줄을 말풍선에 넣어요.",
   "scenebook.bubble.enable": "대사는 씬북이 써넣기",
   "scenebook.bubble.enableHint": "그림 엔진이 그린 말풍선을 찾아 뭉개진 글자를 지우고 대사를 또렷한 글자로 다시 써넣어요. 끄면 그림 엔진이 그린 글자 그대로 둬요. 처음 쓸 때 말풍선 찾는 도구(약 26MB)를 한 번 불러와요.",
   "scenebook.bubble.font": "말풍선 글꼴",
@@ -12837,5 +12837,12 @@
   "memoria.overview.help.fix.q": "모델이 설정 · 기억을 틀리거나 옛 기록을 고치고 싶을 때",
   "memoria.overview.help.fix.a1": "실린 기억 보기 — 위의 「주입 미리보기」에서 다음 답에 실제로 들어가는 장부를 그대로 볼 수 있어요.",
   "memoria.overview.help.fix.a2": "기록 · 날짜 · 요약 고치기 — 「서고에 질문」 아래의 사서에게 정정 요청으로 말로 고치거나, 기억 · 인물 · 세계 · 이야기 탭에서 줄을 직접 고치고 고정하거나 끌 수 있어요.",
-  "memoria.overview.help.fix.a3": "인물의 바탕 · 특성이 잘못 굳었을 때 — 인물 카드의 「다시 쓰기」를 누르면 다음 기록 때 카드와 페르소나를 다시 읽고 새로 써요."
+  "memoria.overview.help.fix.a3": "인물의 바탕 · 특성이 잘못 굳었을 때 — 인물 카드의 「다시 쓰기」를 누르면 다음 기록 때 카드와 페르소나를 다시 읽고 새로 써요.",
+  "scenebook.bubble.sfxFont.sehyun": "어비 세현체 (손글씨)",
+  "scenebook.bubble.sfxFont.star": "빛나는별 (손글씨)",
+  "scenebook.bubble.sfxSize.label": "크기",
+  "scenebook.bubble.sfxSize.same": "원래 크기",
+  "scenebook.bubble.sfxSize.small": "작게",
+  "scenebook.bubble.sfxSize.large": "크게",
+  "scenebook.bubble.sfxSize.huge": "아주 크게"
 }

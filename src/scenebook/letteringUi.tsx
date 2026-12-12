@@ -2,7 +2,7 @@
 // 원본 그림은 갤러리에 그대로 두고, 글자를 넣은 사본은 'illust-lettered' 로 보관함에 따로 저장해 채팅 · 큰 그림 · 비교 · 내보내기에만 보여 준다.
 import { useEffect, useRef, useState } from 'react';
 import { Chk, Fld, Sel, openModal } from './parts';
-import { EFFECT_FONTS, bubbleFont, effectFont, encodeLettered, findLettering, letter, pairLines, pictureCanvas, readyFont } from './lettering';
+import { EFFECT_FONTS, EFFECT_SIZES, bubbleFont, effectFont, encodeLettered, findLettering, letter, pairLines, pictureCanvas, readyFont } from './lettering';
 import { pageCells, pageLines, type Page } from './comic';
 import { flow, refreshFig } from './live';
 import { Illust } from './illust';
@@ -15,10 +15,11 @@ import { t } from '../i18n';
 
 const plainBox = ({ x0, y0, x1, y1 }: Box): Box => ({ x0, y0, x1, y1 });
 const validFace = (id?: string) => EFFECT_FONTS.some(([k]) => k === id) ? id! : EFFECT_FONTS[0][0];
+const sizeOf = (e?: Effect) => e?.size && EFFECT_SIZES.some(([k]) => k === e.size) ? { size: e.size } : {};
 const cleanEffect = (e?: Effect): Effect => {
   if (e?.text) {
     const face = validFace(e.face);
-    return { text: e.text, face, ...(face === 'custom' && e.named ? { named: String(e.named).slice(0, 100) } : {}) };
+    return { text: e.text, face, ...sizeOf(e), ...(face === 'custom' && e.named ? { named: String(e.named).slice(0, 100) } : {}) };
   }
   return e?.erase ? { erase: true } : {};
 };
@@ -138,6 +139,7 @@ function BubbleEditorBody({ canvas, boxes, spare, marks, hold }: { canvas: HTMLC
   hold.effects = rows.map(r => r.eff);
   hold.named = named;
   const faceOpts: [string, string][] = EFFECT_FONTS.map(([id, key]) => [id, t(key)]);
+  const sizeOpts: [string, string][] = EFFECT_SIZES.map(([id, key]) => [id, t(key)]);
   const anyCustom = rows.some(r => r.eff.face === 'custom');
   const patch = (key: number, f: (e: Effect) => Effect) => setRows(prev => prev.map(r => r.key === key ? { ...r, eff: f(r.eff) } : r));
   // 새로 표시한 자리: 그 칸으로 가서 바로 적게
@@ -177,6 +179,9 @@ function BubbleEditorBody({ canvas, boxes, spare, marks, hold }: { canvas: HTMLC
                   // 비어 있는 다른 자리도 방금 고른 글씨를 따라간다
                   setRows(prev => prev.map(r => r.key === row.key || !String(r.eff.text ?? '').trim() ? { ...r, eff: { ...r.eff, face: v } } : r));
                 }} />
+              </Fld>
+              <Fld label={t('scenebook.bubble.sfxSize.label')}>
+                <Sel opts={sizeOpts} value={eff.size ?? ''} onChange={v => patch(row.key, x => ({ ...x, size: v || undefined }))} />
               </Fld>
               <Chk label={t('scenebook.bubble.eraseOnly')} checked={!!eff.erase && !eff.text} onChange={v => patch(row.key, x => ({ ...x, erase: v }))} />
               {row.own ? <button type="button" className="btn ghost sm" onClick={() => setRows(prev => prev.filter(r => r.key !== row.key))}><span>{t('scenebook.bubble.sfxDrop')}</span></button> : null}
@@ -238,7 +243,7 @@ export async function editBubbles(m: Msg, sw: Swipe, it: Slot, v: Version): Prom
               const nextMarks = hold.marks.map(plainBox);
               const nextEffects: Effect[] = nextMarks.map((_, i) => {
                 const raw = hold.effects[i], text = String(raw?.text ?? '').replace(/\s+/g, '').slice(0, 8), face = validFace(raw?.face);
-                return text ? { text, face, ...(face === 'custom' && customNamed ? { named: customNamed } : {}) } : raw?.erase ? { erase: true } : {};
+                return text ? { text, face, ...sizeOf(raw), ...(face === 'custom' && customNamed ? { named: customNamed } : {}) } : raw?.erase ? { erase: true } : {};
               });
               const before = { lettered: v.lettered, letters: v.letters };
               const next = await renderLettered(chat!.id, data, finalBoxes, nextTexts, finalSpare, nextMarks, nextEffects);

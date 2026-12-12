@@ -2,7 +2,7 @@
 // 그림 한 장을 여러 칸으로 나눠 그린다 (흑백 만화 · 컬러 만화 · 세로 웹툰). 웹툰 컷은 답변 하나를 세로 웹툰 몇 장으로 그린다.
 // 칸 나눔은 정해 둔 격자 가운데 하나를 AI 가 고르고, 인물 위치는 AI 가 그 칸 안에서만 정한다. 페이지 위의 자리로는 여기서 바꾼다 —
 // 모델이 페이지 좌표를 계산하지 않아도 되니 인물이 제 칸에 그려진다. 칸을 읽는 그림은 NovelAI V5 에서만 그린다
-import { cameraIssue, withoutConflicts } from './framing';
+import { blushEars, cameraIssue, splitTags, withoutConflicts } from './framing';
 
 export type PageFormat = 'single' | 'cuts' | 'manga' | 'comic' | 'webtoon';
 /** 그림 형식: 삽화(한 장씩) · 웹툰 컷 · 흑백 만화 · 컬러 만화 · 세로 웹툰 (이름 · 설명은 scenebook.page.fmt.* · scenebook.page.fmtHelp.*) */
@@ -76,23 +76,17 @@ export function pageRules(c: Cfg, format: 'text' | 'json' | 'analysis' | 'lean' 
   const cuts = cutMode(c), webtoon = kind === 'webtoon', fixed = fixedPanels(c), count = fixed ? `exactly ${fixed}` : '2 to 4', max = sceneLimit(c);
   const label = { manga: 'black-and-white manga page', comic: 'full-color comic page', webtoon: 'vertical webtoon strip' }[kind];
   const grids = (fixed ? [fixed] : [2, 3, 4]).flatMap(n => PAGE_GRIDS[n].map(g => `${g[0]} (${g[1]})`)).join('; ');
-  // 말풍선 대사: 씬북이 직접 써넣기를 켜면 말하는 사람이 있는 칸마다 대사를 넣고(30자 안팎, 한 칸 둘까지), 끄면 전처럼 짧은 한 줄
-  const bubbles = !c.speechBubbles
-    ? 'No speech bubbles, captions, sound effects, numbers or other text anywhere.'
-    : c.bubbleLettering === false
-      ? 'A speaker\'s bubble may carry one short line from the reply in its original language: end that character\'s action for that panel with "speech bubble, Text: <line>" (NovelAI reads text that comes last). Never add other text.'
-      : 'Dialogue: a panel in which someone speaks carries that person\'s bubble. One bubble a panel is the rule; a second person in the same panel may answer in a few words. Take the words from the reply in its original language: the line that carries the beat, one or two short sentences of about 30 characters; shorten a long line instead of dropping it, and never invent one. In a stretch full of talk most panels carry a bubble; leave a panel silent when a look, a touch or an action says more, and a quiet stretch may have none. End that character\'s action for that panel with "speech bubble, Text: <line>" (NovelAI reads text that comes last). Never add other text.';
-  // 세로 웹툰 · 웹툰 컷: 두 사람을 같은 거리로 되풀이해 잡지 않고 다양한 컷을 섞어 연재 웹툰처럼 구성한다
-  const craft = webtoon
-    ? '\nWebtoon craft: tell the stretch the way a serialized webtoon does, not as the same two people framed three times. Open on the place or on the people together when a new place or a new beat begins, then move in; a strip that continues the one before starts where that one stopped. Use at most one medium shot of two people per strip and make the other panels different kinds: a face close-up or an extreme close-up of the eyes or the mouth for a held feeling; an insert with no face (a hand closing on a sleeve, fingers on a letter, feet stopping at a door); a tall full-body panel for an entrance, a pose or a height difference; a back view or over-the-shoulder shot for distance between people; a reaction panel on a plain or mood background (soft gradient, sparkles, drifting petals, dark aura, focus lines) when the feeling matters more than the room. Give the strongest panel the tall height and keep pauses short. End the strip on the beat that makes the reader scroll on: a look, a line, a hand that stops.\nAn insert of hands, feet or a thing lists no people: say in the panel text whose hand it is by role or build and what it does. A panel that shows only the place lists no people either. A panel of eyes only or a back view does list the person, and their action begins with that.'
-    : '';
+  // 말풍선 대사: 말하는 칸마다 짧은 한 줄 (씬북 0.6.28 에서 0.6.15 의 짧은 지시로 되돌림 — 직접 써넣기는 그대로)
+  const bubbles = c.speechBubbles
+    ? 'A speaker\'s bubble may carry one short line from the reply in its original language: end that character\'s action for that panel with "speech bubble, Text: <line>" (NovelAI reads text that comes last). Never add other text.'
+    : 'No speech bubbles, captions, sound effects, numbers or other text anywhere.';
   const lines = [
     cuts ? `EPISODE MODE: draw this reply as 1 to ${max} vertical webtoon strips read top to bottom; each scene is one strip of ${count} panels. Give a strip only to a stretch with something new to see (arrival, decisive action, strong reaction, turn); skip talk, thought and repetition. A quiet reply gets one strip; never pad. Strips and panels follow story order and never draw an instant twice. This replaces any other scene-count advice.`
       : `PAGE MODE: every scene is one ${label} of ${count} panels telling this moment as a short sequence (approach, contact, reaction; or cause, action, result). Plan the beats, then the panels.`,
     webtoon ? 'Panels stack in one column. Give each a height: short (pause, glance, small reaction), medium, tall (decisive beat, full-body action, wide view of the place). Vary the heights.'
       : `Pick the grid whose biggest panel holds the decisive beat: ${grids}.`,
     `Camera per panel, in the same order as for a single image: who must be seen, where they are and their posture, a physically possible viewpoint that blocks no one, then shot size. Neighbouring panels change shot distance or angle (repeat only on purpose). Each person keeps the same side of the frame, outfit, light and place stay continuous${cuts ? ' across strips' : ''}, and heads, hands and the key detail stay inside the border, except in a deliberate close-up or insert.`,
-    `Panel text stands alone (never "again" or "same pose"): viewpoint and shot, who is visible and where, exact action and expression, the background seen, one key detail. Refer to people by role, build or side (the taller man, the woman on the left), never by name and never by hair, eye or clothing colour: the panel text is shared by the whole page, so a colour there spreads to everyone; say which hand touches what. Under a panel list only the people visible in it; their action starts with girl, boy or other, then how much of them the shot shows (face close-up, upper body, cowboy shot, full body); pos is x, y inside that panel.${craft}`,
+    `Panel text stands alone (never "again" or "same pose"): viewpoint and shot, who is visible and where, exact action and expression, the background seen, one key detail. Refer to people by role, build or side (the taller man, the woman on the left), never by name and never by hair, eye or clothing colour: the panel text is shared by the whole page, so a colour there spreads to everyone; say which hand touches what. Under a panel list only the people visible in it; their action starts with girl, boy or other, then how much of them the shot shows (face close-up, upper body, cowboy shot, full body); pos is x, y inside that panel.`,
     bubbles,
     format === 'text' || format === 'lean'
       ? `Page layout: prompt (what every panel shares: place, time, light, weather)${webtoon ? '' : ', grid'}, then for each panel in reading order a panel line${webtoon ? ', a height line' : ''} and the char, action, pos lines of the people in it. No camera or size line.\nscene\nprompt: shared place, time, light\n${webtoon ? '' : 'grid: grid id\n'}panel: viewpoint, shot, who is where, action, background, key detail\n${webtoon ? 'height: tall\n' : ''}char: exact character name\naction: girl, upper body, pose, expression, gaze\npos: 0.4, 0.5`
@@ -142,10 +136,31 @@ const header = (format: string, n: number) => {
   return `a ${w}-panel full color comic page, clean lineart, cel shading, clean panel borders with thin white gutters`;
 };
 // 페이지와 싸우는 UC 태그: 무거운 UC 의 multiple views · screentone · halftone 같은 것
-const CONFLICTS = { all: ['multiple views', 'split screen', 'comic', '4koma', 'panel', 'panels', 'manga'], manga: ['monochrome', 'greyscale', 'grayscale', 'screentone', 'halftone', 'limited palette'] };
+// 말풍선을 켜면 글자 태그(text · speech bubble · dialogue …)도 막지 않는다
+const CONFLICTS = {
+  all: ['multiple views', 'split screen', 'comic', 'comics', '4koma', 'panel', 'panels', 'manga', 'toon', 'cartoon', 'webtoon', 'manhwa', 'manhua', 'comic strip', 'panel border', 'border', 'borders', 'frame', 'framed'],
+  text: ['text', 'texts', 'speech bubble', 'speech bubbles', 'thought bubble', 'dialogue', 'dialog', 'sound effects', 'sound effect', 'english text', 'korean text', 'japanese text', 'chinese text', 'translated'],
+  manga: ['monochrome', 'greyscale', 'grayscale', 'screentone', 'halftone', 'limited palette'],
+};
+const bare = (tag: string) => String(tag).toLowerCase().replace(/[{}[\]()]/g, '').replace(/_/g, ' ').trim();
+const refused = (format: string, bubbles: boolean) => new Set([...CONFLICTS.all, ...(bubbles ? CONFLICTS.text : []), ...(format === 'manga' ? CONFLICTS.manga : [])]);
+/** 메인 프롬프트 · 장면의 음수 가중치(-1::text ::) 안에 든, 페이지를 막는 태그를 뺀다 (저장된 설정은 그대로) */
+function withoutRefusals(prompt: unknown, format: string, bubbles: boolean) {
+  const drop = refused(format, bubbles);
+  return String(prompt ?? '').replace(/(-[\d.]+)::([\s\S]*?)::\s*,?/g, (all, weight: string, inner: string) => {
+    const before = inner.split(',').filter(x => x.trim()), kept = before.map(x => x.trim()).filter(x => x && !drop.has(bare(x)));
+    return kept.length === before.length ? all : kept.length ? `${weight}::${kept.join(', ')}::, ` : '';
+  }).replace(/\s*,(\s*,)+/g, ',').replace(/ {2,}/g, ' ').replace(/^[\s,]+|[\s,]+$/g, '');
+}
 function pageNegative(format: string, negative: string, bubbles: boolean) {
-  const drop = new Set([...CONFLICTS.all, ...(format === 'manga' ? CONFLICTS.manga : [])]);
-  const kept = String(negative ?? '').split(',').map(x => x.trim()).filter(x => x && !drop.has(x.toLowerCase()));
+  const drop = refused(format, bubbles);
+  // UC 의 가중치 묶음(1.3::text, logo::)은 페이지를 막는 태그만 빠진다
+  const kept = splitTags(negative).map(tag => {
+    const span = tag.match(/^(-?[\d.]+::)([\s\S]*?)(::)?$/);
+    if (!span) return drop.has(bare(tag)) ? '' : tag;
+    const inner = span[2].split(',').map(x => x.trim()).filter(x => x && !drop.has(bare(x)));
+    return inner.length ? `${span[1]}${inner.join(', ')}::` : '';
+  }).filter(Boolean);
   const extra = ['panel numbers', 'page number', 'watermark', ...(bubbles ? [] : ['speech bubble', 'text', 'sound effects']), ...(format === 'manga' ? [] : ['monochrome', 'greyscale'])];
   return [...new Set([...kept, ...extra])].join(', ');
 }
@@ -181,13 +196,14 @@ export function compilePage<S extends PageScene>(scene: S, c: Cfg & { width: num
     return { scene: { ...scene, page: undefined, prompt: [scene.prompt, k.text].filter(Boolean).join(', '), characters: k.characters.length ? k.characters : scene.characters ?? [] }, config: {} };
   }
   const bubbles = !!(scene.bubbles ?? c.speechBubbles), n = page.panels.length, cells = pageCells(page, format);
-  const occurrences = page.panels.flatMap((p, i) => p.characters.map(x => cells ? { ...x, ...toPage(x, cells[i]) } : { ...x }));
+  const occurrences = page.panels.flatMap((p, i) => p.characters.map(x => cells ? { ...x, ...toPage(x, cells[i]), prompt: blushEars(x.prompt) } : { ...x, prompt: blushEars(x.prompt) }));
   // 한 그림이 받는 인물 수를 넘으면 사람마다 하나씩만, 위치는 문장으로
   const perPanel = occurrences.length > 0 && occurrences.length <= o.limit;
   const characters = perPanel ? occurrences : [...new Map([...(scene.characters ?? []), ...occurrences].map(x => [x.name || x.prompt, x])).values()].slice(0, o.limit);
-  const panels = page.panels.map((p, i) => `${ORDER[i]} panel${cells ? `, ${cells[i].name}` : ''}: ${p.text.replace(/[.,\s]+$/, '')}`).join('. ');
+  const everyone = [scene.prompt, ...page.panels.map(p => p.text), ...occurrences.map(x => x.prompt), ...(scene.characters ?? []).map(x => x.prompt)].join(', ');
+  const panels = page.panels.map((p, i) => `${ORDER[i]} panel${cells ? `, ${cells[i].name}` : ''}: ${blushEars(p.text, everyone).replace(/[.,\s]+$/, '')}`).join('. ');
   const quality = o.quality ? o.quality.replace(/,?\s*no text/, bubbles ? '' : ', no text').replace(/^,\s*/, '') : '';
-  const prompt = [header(format, n), c.style, scene.prompt, layoutSentence(page, format, cells), panels, quality].map(x => String(x ?? '').trim()).filter(Boolean).join(', ');
+  const prompt = [header(format, n), withoutRefusals(c.style, format, bubbles), withoutRefusals(blushEars(scene.prompt, everyone), format, bubbles), layoutSentence(page, format, cells), panels, quality].map(x => String(x ?? '').trim()).filter(Boolean).join(', ');
   return {
     scene: { ...scene, camera: '', prompt, negative: withoutConflicts(pageNegative(format, [c.negative, scene.negative].filter(Boolean).join(', '), bubbles), c.style), finalPrompt: true, characters },   // 그림체와 겹치는 UC 태그는 뺀다
     config: { useCoords: perPanel, ...pageSize(format, page, c) },

@@ -34,6 +34,9 @@ export const CAMERA_TAGS:[tag:string,label:string,group:'view'|'shot'][]=[
 ];
 /** NovelAI 는 시점을 "three quarter view" 로 안다 (예전 규칙이 가르친 하이픈 표기를 고친다) */
 export const spelled=(value:unknown)=>String(value??'').replace(/\bthree-quarter view\b/gi,'three quarter view');
+/** "red ears" 는 빨간 동물 귀로 그려진다 — 얼굴이 붉어진 귀는 "flushed ears". 동물 귀가 있는 인물이면 귀 색일 수 있어 적힌 그대로 둔다 (around: 장면 · 인물 묘사 전체) */
+const BEAST=/\b(?:animal|cat|fox|wolf|dog|rabbit|bunny|bear|mouse|tiger|lion|horse|cow|deer|sheep|goat|raccoon|squirrel|panda|dragon|bat|kemono)\s+ears?\b|\bkemonomimi\b|\banimal ear fluff\b|\b(?:cat|fox|wolf|dog|rabbit|bunny|tiger|lion)\s*(?:boy|girl)\b|\bfurry\b/i;
+export const blushEars=(value:unknown,around:unknown=value)=>BEAST.test(String(around??''))?String(value??''):String(value??'').replace(/\b(?:red|reddened|blushing) ears?\b/gi,'flushed ears');
 const tags=(text:unknown)=>spelled(text).split(',').map(x=>x.trim()).filter(Boolean);
 export const hasCameraTag=(camera:unknown,tag:string)=>tags(camera).some(x=>x.toLowerCase()===tag);
 export function toggleCameraTag(camera:unknown,tag:string):string{

@@ -14,7 +14,7 @@ export interface IllustScene { title?: string; prompt?: string; camera?: string;
 /** 만화 페이지: 격자 id · 손으로 적은 칸 배치 · 칸들 (local: 인물 좌표가 칸 안의 좌표) */
 export interface IllustPage { grid?: string; layout?: string; local?: boolean; panels: { text: string; height?: string; characters: IllustPerson[] }[] }
 export interface IllustBox { x0: number; y0: number; x1: number; y1: number }
-export interface IllustEffect { text?: string; erase?: boolean; face?: string; named?: string }
+export interface IllustEffect { text?: string; erase?: boolean; face?: string; named?: string; /** 원래 글자에 견준 크기 (EFFECT_SIZES) */ size?: string }
 export interface IllustLetters { boxes: IllustBox[]; texts: string[]; spare?: string[]; marks?: IllustBox[]; effects?: IllustEffect[]; /** 효과음을 지금 방식으로 찾아본 그림인지 (2) */ scan?: number }
 export interface IllustRefUse { id: string; kind: string; mode?: string; strength?: number; fidelity?: number; information?: number; /** 참조 그림의 옷차림도 따라 그린다 (V5 의 인물 참조) */ sameOutfit?: boolean }
 /** 그림 한 장에 얼려 두는 생성 설정 */
