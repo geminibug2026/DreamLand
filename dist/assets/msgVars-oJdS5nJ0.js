@@ -1,0 +1,1 @@
+export{Ag as displaySwipesVars,jg as displayVarsOf,Mg as migrateVars,Ng as setVarsOf,Pg as swipesVars,Fg as varsOf}from"./boot-DWiVmWRC.js";

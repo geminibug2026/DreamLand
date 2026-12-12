@@ -70,6 +70,12 @@ export const answerPrompt = (c: FeedCfg) => c.mingle !== false ? ANSWER_PROMPT.r
 const LANGS: Record<string, string> = { ko: 'Korean', en: 'English', 'zh-CN': 'Simplified Chinese', ja: 'Japanese' };
 const langLine = (c: FeedCfg) => `Write every note and reply in ${LANGS[c.lang] || c.lang || LANGS[getLang()] || 'the language the members use'} unless a member would clearly write in another language.`;
 
+/** 캐릭터 글타래 잇기: 답 받기 지침의 첫머리만 바꾼다 (내 글이 아니라 남의 글타래를 더 읽고 싶을 때) */
+const ANSWER_HEAD = 'The reader has just pinned or replied to something and is waiting. Decide which one or two members would actually respond, and write only their responses to that one note,';
+const CONTINUE_HEAD = 'The reader is reading a thread and wants it to keep going. Decide which one to three members would really add to it (the poster answering a reply, someone who has not spoken yet, a pair picking up their back-and-forth), and write only their new replies in that thread, never repeating what is already there,';
+/** 넣지 않을 것 (사용자가 적은 목록) — 모든 글 · 답글에 */
+const avoidLine = (c: FeedCfg) => { const v = (c.avoid || '').trim(); return v ? `The reader asked that none of these appear in any note or reply, not even hinted at or worked around: ${v}` : ''; };
+
 // ── 도우미 ──
 const sec = (title: string, lines: string[]) => lines.length ? `## ${title}\n${lines.join('\n')}` : '';
 export const whoList = (st: FeedState): Who[] => members(st).map(m => ({ id: m.char.id, handle: m.handle, name: m.char.name }));
@@ -149,7 +155,8 @@ export async function buildBoard(st: FeedState, cfg: FeedCfg, { now = Date.now()
     const root = only.root ? st.notes.find(n => n.id === only.root) || only : only;
     parts.push(sec('The note in question', boardLines(st, [root], now, refs, 8)));
     const code = Object.keys(refs).find(k => refs[k] === only.id) || 'e1';
-    parts.push(`The reader is waiting for a response to ${code}${only.root ? ' (their reply)' : ''}. ${langLine(cfg)}`);
+    parts.push(only.by === ME ? `The reader is waiting for a response to ${code}${only.root ? ' (their reply)' : ''}. ${langLine(cfg)}`
+      : `Keep the thread under ${code} going: replies go "on":"${code}" (use "under" to answer a specific reply). ${langLine(cfg)}`);
   } else {
     const roots = st.notes.filter(n => !n.root && visible(n)), recent = roots.slice(-14), old = sampleRecall(roots.filter(n => !recent.includes(n)), { now, k: cfg.recall, rnd });
     if (old.length) parts.push(sec('Older notes that came back to mind (may be picked up again)', fit(boardLines(st, old, now, refs, 1), 500)));
@@ -161,7 +168,9 @@ export async function buildBoard(st: FeedState, cfg: FeedCfg, { now = Date.now()
     const q = mem.filter(m => quota[m.char.id]).map(m => `${m.char.name} ×${quota[m.char.id]}`);
     parts.push(sec('Quota for this batch', [`New notes: ${q.join(', ') || 'none'}. Nobody else pins a new note. Replies, marks, echoes and votes may come from any member.`, `It is now ${new Date(now).toLocaleString('en-GB', { weekday: 'long', hour: '2-digit', minute: '2-digit' })}.`, langLine(cfg), ...(cfg.guide.trim() ? [cfg.guide.trim()] : [])]));
   }
-  return { system: only ? answerPrompt(cfg) : boardPrompt(cfg), user: parts.filter(Boolean).join('\n\n'), refs, who: whoList(st), me: [me.handle, me.name, ME, 'reader', 'the reader', 'user'], quota, knows: rel.knows };
+  const av = avoidLine(cfg); if (av) parts.push(av);
+  const cont = !!only && only.by !== ME;
+  return { system: only ? (cont ? answerPrompt(cfg).replace(ANSWER_HEAD, CONTINUE_HEAD) : answerPrompt(cfg)) : boardPrompt(cfg), user: parts.filter(Boolean).join('\n\n'), refs, who: whoList(st), me: [me.handle, me.name, ME, 'reader', 'the reader', 'user'], quota, knows: rel.knows };
 }
 
 /** 새 계정들의 손잡이 · 소개 · 말투를 한 번에 짓게 할 글 */

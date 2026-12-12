@@ -11,7 +11,7 @@ import type { Chat } from '../lib/types';
 import { fmtDate, t } from '../i18n';
 import { ME, type ChatFeed, type Note, type Poll } from './types';
 import { visible } from './logic';
-import { F, account, answerNow, canDraw, cfg, draw, echo, hide, imgOf, like, remove, run, talkAbout, vote } from './store';
+import { F, account, answerNow, canDraw, cfg, draw, echo, hide, imgOf, like, remove, run, stopRun, talkAbout, vote } from './store';
 import { feedPhoto } from '../photos/prompt';
 import { FeedPhotoCard } from '../photos/ui';
 import { chatFeed } from './prompt';
@@ -84,6 +84,7 @@ export function noteMenu(e: MouseEvent, n: Note) {
   e.stopPropagation();
   menu(e.currentTarget, [
     n.by !== ME && !faceOf(n.by).gone && { label: t('feed.act.talk'), ic: 'fdtalk', hint: t('feed.act.talkHint'), onclick: () => void talkAbout(n.id) },
+    n.by !== ME && !faceOf(n.by).gone && { label: t('feed.act.more'), ic: 'fdspark', hint: t('feed.act.moreHint'), onclick: () => void answerNow(n.id) },
     n.by === ME && { label: t('feed.act.answer'), ic: 'fdspark', hint: t('feed.act.answerHint'), onclick: () => void answerNow(n.id) },
     n.imagePrompt && !n.image && canDraw() && { label: t('feed.draw.go'), ic: 'fdbrush', hint: t('feed.cost.image'), onclick: () => void draw(n.id) },
     { label: t('feed.act.profile'), ic: 'user', onclick: () => show({ k: 'profile', id: n.by }) },
@@ -100,7 +101,7 @@ export function Acts({ n, replies, onReply }: { n: Note; replies: number; onRepl
     <button type="button" className="fd-act reply" aria-label={t('feed.act.reply')} title={t('feed.act.reply')} onClick={stop(onReply)}><span className="fd-act-i"><Ic name="fdreply" /></span><span className="fd-act-n">{count(replies)}</span></button>
     <button type="button" className={'fd-act echo' + (echoed ? ' on' : '')} aria-pressed={echoed} aria-label={t('feed.act.echo')} title={t('feed.act.echo')} onClick={stop(() => echo(n.id))}><span className="fd-act-i"><Ic name="fdecho" /></span><span className="fd-act-n">{count(n.echoes.length)}</span></button>
     <button type="button" className={'fd-act heart' + (liked ? ' on' : '')} aria-pressed={liked} aria-label={t('feed.act.like')} title={t('feed.act.like')} onClick={stop(() => like(n.id))}><span className="fd-act-i"><Ic name="fdheart" fill={liked} /></span><span className="fd-act-n">{count(n.likes.length)}</span></button>
-    {mine ? <button type="button" className={'fd-act share' + (waiting ? ' busy' : '')} disabled={run.busy || !!run.answering} aria-label={t('feed.act.answer')} title={t('feed.act.answer') + ' · ' + t('feed.cost.one')} onClick={stop(() => void answerNow(n.id))}><span className="fd-act-i"><Ic name="fdspark" /></span></button>
+    {mine ? <button type="button" className={'fd-act share' + (waiting ? ' busy' : '')} disabled={run.busy || (!!run.answering && !waiting)} aria-label={waiting ? t('feed.refresh.stop') : t('feed.act.answer')} title={waiting ? t('feed.refresh.stop') : t('feed.act.answer') + ' · ' + t('feed.cost.one')} onClick={stop(() => waiting ? stopRun() : void answerNow(n.id))}><span className="fd-act-i"><Ic name="fdspark" /></span></button>
       : faceOf(n.by).gone ? <span className="fd-act" /> : <button type="button" className="fd-act share" aria-label={t('feed.act.talk')} title={t('feed.act.talk')} onClick={stop(() => void talkAbout(n.id))}><span className="fd-act-i"><Ic name="fdtalk" /></span></button>}
   </div>;
 }

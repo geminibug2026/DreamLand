@@ -23,6 +23,10 @@ export const OWNER = 'feed';
 export let F: FeedState = emptyState();
 /** 화면에 알릴 진행 상태 */
 export const run = { busy: false, answering: '', drawing: new Set<string>(), fresh: new Set<string>(), loaded: false };
+/** 지금 가고 있는 호출 (새로 고침 · 답 받기) — 멈추기를 누르면 요청을 끊고 답은 버린다 */
+let ctl: AbortController | null = null;
+export function stopRun() { if (!ctl) return; ctl.abort(); ctl = null; toast(t('feed.stopped')); }
+const stopped = (sig: AbortSignal, e?: unknown) => sig.aborted || (e as Error)?.name === 'AbortError';
 export const cfg = (): FeedCfg => { const s = S.settings as unknown as { feed?: Partial<FeedCfg> }, c = (s.feed ||= {}); for (const k of Object.keys(FEED_DEFAULTS) as (keyof FeedCfg)[]) if (c[k] === undefined) (c as Record<string, unknown>)[k] = FEED_DEFAULTS[k]; return c as FeedCfg; };
 const changed = () => emit('feed:changed');
 const write = debounce(() => { void DB.put('kv', F).catch(e => console.warn('[게시판 저장]', e)); }, 300);
@@ -84,39 +88,45 @@ export async function refresh({ auto = false }: { auto?: boolean } = {}): Promis
   if (run.busy) return 0;
   if (!members(F).length) { if (!auto) toast(t('feed.err.noMembers'), 'err'); return 0; }
   run.busy = true; changed();
+  const ac = ctl = new AbortController(), sig = ac.signal;
   try {
     const { buildBoard, cleanBatch, applyBatch, repairJson } = await gen();
     const now = Date.now(), c = cfg(), id = nid('b'), built = await buildBoard(F, c, { now, rnd: rng(seedOf(id)) });
     let clean = null as CleanBatch | null;
     for (let turn = 0; turn < 2 && !clean; turn++) {
-      const raw = await quickCall(built.system, built.user, { maxTokens: c.maxTokens, conn: helper() });
+      if (sig.aborted) return 0;
+      const raw = await quickCall(built.system, built.user, { maxTokens: c.maxTokens, conn: helper(), signal: sig, lowThink: !!c.fast });
+      if (sig.aborted) return 0;   // 멈춘 뒤에 온 답은 버린다
       const got = repairJson(raw), cb = got ? cleanBatch(got, { who: built.who, me: built.me, refs: built.refs, notes: F.notes, quota: built.quota, maxText: 500, knows: built.knows }) : null;
       if (cb && (cb.notes.length || cb.acts.length)) clean = cb; else console.warn('[게시판] 답을 읽지 못했어요', turn ? '(다시 해도)' : '(한 번 더 해 봅니다)', cb?.dropped || String(raw).slice(0, 200));
     }
-    if (!clean) { if (!auto) toast(t('feed.err.parse'), 'err'); return 0; }
+    if (!clean) { if (!auto && !sig.aborted) toast(t('feed.err.parse'), 'err'); return 0; }
+    if (sig.aborted) return 0;
     const log = applyBatch(F, clean, { id, now, rnd: rng(seedOf(id) + 1) });
     run.fresh = new Set(log.notes); await tidy(); save();
     if (c.autoImage && canDraw()) { const first = F.notes.find(n => log.notes.includes(n.id) && n.imagePrompt && !n.image); if (first) void draw(first.id); }   // 저절로 그리는 것은 묶음마다 한 장만
     return log.notes.length;
-  } catch (e) { console.warn('[게시판]', e); if (!auto) toast(t('feed.err.call', { err: (e as Error).message || String(e) }), 'err'); return 0; }
-  finally { run.busy = false; changed(); }
+  } catch (e) { if (stopped(sig, e)) return 0; console.warn('[게시판]', e); if (!auto) toast(t('feed.err.call', { err: (e as Error).message || String(e) }), 'err'); return 0; }
+  finally { if (ctl === ac) ctl = null; run.busy = false; changed(); }
 }
-/** 이 글(내 글이나 내 답글)에 대해서만 지금 답을 받는다 = 작은 호출 1번 */
+/** 이 글에 대해서만 지금 답을 받는다 = 작은 호출 1번. 내 글 · 내 답글이면 그 답을, 캐릭터 글이면 그 글타래를 이어 간다 */
 export async function answerNow(noteId: string): Promise<number> {
   const note = F.notes.find(n => n.id === noteId); if (!note || run.busy || run.answering) return 0;
   if (!members(F).length) { toast(t('feed.err.noMembers'), 'err'); return 0; }
   run.answering = noteId; changed();
+  const ac = ctl = new AbortController(), sig = ac.signal;
   try {
     const { buildBoard, cleanBatch, applyBatch, repairJson } = await gen();
     const now = Date.now(), id = nid('b'), built = await buildBoard(F, cfg(), { now, only: note });
-    const raw = await quickCall(built.system, built.user, { maxTokens: cfg().mingle !== false ? 900 : 500, conn: helper(), lowThink: true });   // 캐릭터끼리 주고받으면 조금 길어진다
+    const raw = await quickCall(built.system, built.user, { maxTokens: cfg().mingle !== false || note.by !== ME ? 900 : 500, conn: helper(), lowThink: true, signal: sig });   // 캐릭터끼리 주고받으면 조금 길어진다
+    if (sig.aborted) return 0;
     const got = repairJson(raw), clean = got ? cleanBatch({ acts: (got as { acts?: unknown }).acts }, { who: built.who, me: built.me, refs: built.refs, notes: F.notes, maxText: 400, knows: built.knows }) : null;
     if (!clean?.acts.length) { toast(t('feed.answer.none')); return 0; }
     // 작은 호출은 "방금 묶음"을 덮지 않는다 — 되돌리기는 새로 고침 것만
     const keep = F.last, keepAt = F.lastAt, log = applyBatch(F, clean, { id, now: now + 1000, rnd: () => 0.95 }); F.last = keep; F.lastAt = keepAt;
     run.fresh = new Set(log.notes); save(); return log.notes.length + log.likes.length;
-  } catch (e) { toast(t('feed.err.call', { err: (e as Error).message || String(e) }), 'err'); return 0; }
-  finally { run.answering = ''; changed(); }
+  } catch (e) { if (!stopped(sig, e)) toast(t('feed.err.call', { err: (e as Error).message || String(e) }), 'err'); return 0; }
+  finally { if (ctl === ac) ctl = null; run.answering = ''; changed(); }
 }
 export async function undo() { const n = F.last?.notes.length || 0; await dropImgs(undoBatch(F)); save(); return n; }
 

@@ -44,8 +44,10 @@ export interface FeedCfg {
   /** 사진 곁들인 글: 글에 붙일 휴대폰 사진의 설명을 종류(셀카 · 거울 셀카 · 사진)와 함께, 드물지 않게 쓰게 한다 (기본 꺼짐 — 지침이 그대로) */ photoPosts: boolean;
   /** 캐릭터별로 그 캐릭터에게 보일 내 페르소나 (없으면 캐릭터에 연결된 페르소나, 그것도 없으면 지금 페르소나) */ personaFor?: Record<string, string>;
   /** 캐릭터끼리 어울리기: 서로의 글 · 답글에 답하고 인용하며 논다 (기본 켬) */ mingle: boolean;
+  /** 넣지 않을 것: 글 · 답글에 나오지 않게 할 말 · 소재 (쉼표나 줄바꿈으로, 비우면 없음) */ avoid?: string;
+  /** 빠르게: 새로 고침도 생각을 줄여 부른다 (답 받기는 원래 줄여 부른다 · 기본 꺼짐) */ fast?: boolean;
 }
-export const FEED_DEFAULTS: FeedCfg = { mingle: true, n: 4, maxTokens: 2400, limit: 280, auto: 0, autoImage: false, carry: true, carryHours: 48, carryMax: 5, carryTokens: 320, chatPost: true, recall: 3, mentionLines: 6, memLines: 3, guide: '', lang: '', photoPosts: false };
+export const FEED_DEFAULTS: FeedCfg = { mingle: true, n: 4, maxTokens: 2400, limit: 280, auto: 0, autoImage: false, carry: true, carryHours: 48, carryMax: 5, carryTokens: 320, chatPost: true, recall: 3, mentionLines: 6, memLines: 3, guide: '', lang: '', photoPosts: false, avoid: '', fast: false };
 /** 대화별 스위치 (chat.feed) */
 export interface ChatFeed { /** 게시판에서 이 대화를 언급해도 됨 (기본 꺼짐) */ mention?: boolean; /** 게시판 활동을 이 대화에 싣기 (정하지 않으면 대화 모드에서만) */ carry?: boolean }
 

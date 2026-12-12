@@ -12,7 +12,7 @@ import { Photos, type PhotoItem } from '../../photos/api';
 import { feedPhoto } from '../../photos/prompt';
 import { ME, type Note } from '../../feed/types';
 import { threadOf, unseen, visible } from '../../feed/logic';
-import { F, account, answerNow, cfg, echo, editText, imgOf, like, markSeen, members, myAccount, personaFor, personaOfNote, post, redraw, refresh, remove, run, setPersonaFor } from '../../feed/store';
+import { F, account, answerNow, cfg, echo, editText, imgOf, like, markSeen, members, myAccount, personaFor, personaOfNote, post, redraw, refresh, remove, run, setPersonaFor, stopRun } from '../../feed/store';
 import { linkedPersona, pickedPersona } from '../../feed/persona';
 import { openMembers, openRelations, openSettings, pickMembers } from '../../feed/ui';
 import { readDataURL, shrinkImage } from '../../lib/core';
@@ -97,8 +97,8 @@ function Home() {
       ])} /></>} />
     {!mem ? <Empty art={<Emb kind="book" className="pn-empty-art" />} title={t('phone.sns.noMembers')} text={t('phone.sns.noMembersHint')}><button type="button" className="pn-btn" onClick={() => void pickMembers()}>{t('phone.sns.pickMembers')}</button></Empty> : <>
       <Seg label={t('phone.app.board')} value={tab} onChange={k => { setTab(k); setShown(PAGE); }} opts={[['time', t('phone.sns.timeline')], ['photo', t('phone.sns.photos')]] as const} />
-      <button type="button" className={'pn-sns-refresh' + (run.busy ? ' busy' : '')} disabled={run.busy} onClick={() => void doRefresh()}>
-        <i className="pn-song-ic"><Glyph name={run.busy ? 'clock' : 'spark'} size={18} /></i><span><b>{run.busy ? t('feed.refresh.busy') : t('phone.sns.refresh')}</b><small>{t('feed.cost.one')}</small></span></button>
+      <button type="button" className={'pn-sns-refresh' + (run.busy ? ' busy' : '')} onClick={() => run.busy ? stopRun() : void doRefresh()}>
+        <i className="pn-song-ic"><Glyph name={run.busy ? 'clock' : 'spark'} size={18} /></i><span><b>{run.busy ? t('feed.refresh.busy') : t('phone.sns.refresh')}</b><small>{run.busy ? t('feed.refresh.stop') : t('feed.cost.one')}</small></span></button>
       {tab === 'time'
         ? (roots.length ? <ul className="pn-posts">{roots.slice(0, shown).map(n => <Post key={n.id} n={n} />)}</ul> : <Empty title={t('feed.empty.allTitle')} text={t('phone.sns.emptyHint')} />)
         : (withPics.length ? <ul className="pn-phgrid pn-sns-grid">{withPics.slice(0, shown).map(n => { const src = picsOf(n)[0], alt = n.imagePrompt ? feedPhoto(n.imagePrompt).alt : n.text;
@@ -150,7 +150,8 @@ function Detail({ id }: { id: string }) {
   const P = usePhone(), n = F.notes.find(x => x.id === id), [to, setTo] = useState<string | undefined>(undefined), box = useRef<HTMLDivElement>(null);
   if (!n) return <div className="pn-appbody"><AppHead title={t('phone.sns.post')} /><Empty title={t('phone.sns.gone')} /></div>;
   const w = who(n.by, n), thread = threadOf(F.notes, n.id), mineIn = [n, ...thread.map(x => x.n)].filter(x => x.by === ME).pop();
-  const waiting = run.answering === mineIn?.id;
+  // 내 글 · 답글이 있으면 그 답을, 없으면 캐릭터 글타래를 이어 받는다
+  const target = mineIn || (account(n.by) && S.get('chars', n.by) ? n : undefined), waiting = !!target && run.answering === target.id;
   const reTo = (x: Note) => { setTo(x.id); requestAnimationFrame(() => box.current?.querySelector('input')?.focus()); };
   // 답글 고치기 · 지우기 (지우면 그 답글에 달린 답글도 함께)
   const fix = async (x: Note) => { const v = await promptBox(t('feed.act.editReply'), x.text, { area: true }); if (v != null) editText(x.id, v); };
@@ -170,8 +171,8 @@ function Detail({ id }: { id: string }) {
       <div className="pn-post-body"><div className="pn-post-who"><b>{rw.name}</b><span>{agoText(r.ts)}</span></div>{r.text ? <p className="pn-post-text">{r.text}</p> : null}<Pics n={r} />
         <div className="pn-thread-do"><button type="button" onClick={() => reTo(r)}>{t('feed.act.reply')}</button><button type="button" className={r.likes.includes(ME) ? 'on' : undefined} aria-pressed={r.likes.includes(ME)} onClick={() => like(r.id)}>{t('feed.act.like')}{r.likes.length ? ' ' + r.likes.length : ''}</button><button type="button" className="pn-thread-own" onClick={() => void fix(r)}>{t('feed.act.edit')}</button><button type="button" onClick={() => void drop(r)}>{t('common.delete')}</button></div></div></li>; })}</ul>
       : <p className="pn-hint pn-center">{t('phone.sns.noReplies')}</p>}
-    {mineIn ? <button type="button" className={'pn-sns-refresh' + (waiting ? ' busy' : '')} disabled={run.busy || !!run.answering} onClick={() => void answerNow(mineIn.id)}>
-      <i className="pn-song-ic"><Glyph name={waiting ? 'clock' : 'spark'} size={18} /></i><span><b>{waiting ? t('feed.act.answering') : t('phone.sns.getReplies')}</b><small>{t('feed.cost.one')}</small></span></button> : null}
+    {target ? <button type="button" className={'pn-sns-refresh' + (waiting ? ' busy' : '')} disabled={run.busy || (!!run.answering && !waiting)} onClick={() => waiting ? stopRun() : void answerNow(target.id)}>
+      <i className="pn-song-ic"><Glyph name={waiting ? 'clock' : 'spark'} size={18} /></i><span><b>{waiting ? t('feed.act.answering') : mineIn ? t('phone.sns.getReplies') : t('feed.act.more')}</b><small>{waiting ? t('feed.refresh.stop') : t('feed.cost.one')}</small></span></button> : null}
     <div ref={box}><ReplyBox root={n.id} re={to && to !== n.id ? to : undefined} name={who(to ? F.notes.find(x => x.id === to)?.by || n.by : n.by).handle} /></div>
   </div>;
 }

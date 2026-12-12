@@ -8,7 +8,7 @@ import { openModal } from '../addons/parts';
 import { fmtDate, t } from '../i18n';
 import { ME, type Note, type Notice } from './types';
 import { pairsFrom, relKey, threadOf, unseen, visible } from './logic';
-import { F, account, cfg, follow, makeProfiles, markSeen, members, myAccount, post, refresh, run, save, setMembers, undo, wipe } from './store';
+import { F, account, cfg, follow, makeProfiles, markSeen, members, myAccount, post, refresh, run, save, setMembers, stopRun, undo, wipe } from './store';
 import { Acts, Face, Ic, Media, PollView, Row, agoLabel, back, faceOf, noteMenu, picsOf, show, view } from './parts';
 import { FeedPhotosBar } from '../photos/ui';
 
@@ -70,7 +70,7 @@ function Home() {
     </header>
     {!mem.length ? <Empty title={t('feed.welcome.title')} line={t('feed.first.line')}><button type="button" className="fd-pill solid big" onClick={pickMembers}>{t('feed.members.pick')}</button><p className="fd-meta">{t('feed.first.cost')}</p></Empty> : <>
       <div className="fd-inline-write"><Write /></div>
-      <button type="button" className={'fd-band' + (run.busy ? ' busy' : '')} disabled={run.busy} onClick={() => void doRefresh()}>{run.busy ? t('feed.refresh.busy') : t('feed.band.new')}<small>{t('feed.cost.one')}</small>{run.busy ? <i className="fd-progress" aria-hidden="true" /> : null}</button>
+      <button type="button" className={'fd-band' + (run.busy ? ' busy' : '')} onClick={() => run.busy ? stopRun() : void doRefresh()}>{run.busy ? t('feed.refresh.busy') : t('feed.band.new')}<small>{run.busy ? t('feed.refresh.stop') : t('feed.cost.one')}</small>{run.busy ? <i className="fd-progress" aria-hidden="true" /> : null}</button>
       {F.last && !run.busy ? <UndoLine /> : null}
       <FeedPhotosBar />
       {shown.length ? shown.map(n => <Row key={n.id} n={n} fresh={run.fresh.has(n.id)} />) : <Empty title={view.tab === 'following' ? t('feed.empty.followingTitle') : t('feed.empty.allTitle')} line={view.tab === 'following' ? t('feed.empty.following') : t('feed.empty.all')} />}
@@ -164,7 +164,7 @@ function Side() {
   const mem = members(F), mine = new Set(F.follows[ME] || []), sug = [...mem.filter(m => !mine.has(m.char.id)), ...mem.filter(m => mine.has(m.char.id))].slice(0, 5), auto = cfg().auto;
   return <aside className="fd-side">
     <section className="fd-card"><h3>{t('feed.side.refreshTitle')}</h3><p className="fd-meta">{t('feed.side.refreshLine')}</p>
-      <button type="button" className="fd-pill solid" disabled={run.busy || !mem.length} onClick={() => void refresh()}>{run.busy ? t('feed.refresh.busy') : t('feed.refresh.go')}<small>{t('feed.cost.one')}</small></button>
+      <button type="button" className="fd-pill solid" disabled={!run.busy && !mem.length} onClick={() => run.busy ? stopRun() : void refresh()}>{run.busy ? t('feed.refresh.busy') : t('feed.refresh.go')}<small>{run.busy ? t('feed.refresh.stop') : t('feed.cost.one')}</small></button>
       {F.lastAt ? <p className="fd-meta">{t('feed.mast.last', { ago: agoLabel(F.lastAt) })}{auto > 0 ? ' · ' + t('feed.mast.auto', { n: F.auto.day === new Date().toDateString() ? F.auto.count : 0, max: auto }) : ''}</p> : null}</section>
     <section className="fd-card"><h3>{t('feed.side.suggest')}</h3>
       {sug.length ? sug.map(m => <div className="fd-sug" key={m.char.id} onClick={() => show({ k: 'profile', id: m.char.id })}><Face id={m.char.id} /><div className="fd-main-id"><span className="fd-name">{m.char.name}</span><span className="fd-handle">@{m.handle}</span></div>
@@ -249,6 +249,8 @@ export function openSettings() {
       { k: 'lang', label: t('feed.set.lang'), type: 'text', ph: t('feed.set.langPh'), half: true },
       { k: 'limit', label: t('feed.set.limit'), type: 'num', min: 40, max: 2000, step: 10, half: true },
       { k: 'guide', label: t('feed.set.guide'), type: 'area', rows: 3, ph: t('feed.set.guidePh') },
+      { k: 'avoid', label: t('feed.set.avoid'), type: 'area', rows: 2, ph: t('feed.set.avoidPh'), hint: t('feed.set.avoidHint') },
+      { k: 'fast', label: t('feed.set.fast'), type: 'check', hint: t('feed.set.fastHint') },
       { k: 'autoImage', label: t('feed.set.autoImage'), type: 'check', hint: t('feed.set.autoImageHint') },
       { k: 'photoPosts', label: t('feed.set.photoPosts'), type: 'check', hint: t('feed.set.photoPostsHint') },
       { section: t('feed.set.secCarry') },

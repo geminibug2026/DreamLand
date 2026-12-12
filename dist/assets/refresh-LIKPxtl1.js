@@ -1,0 +1,1 @@
+import{Bb as e,Lb as t,Wx as n}from"./boot-DWiVmWRC.js";var r=e=>e instanceof Error?e.message:String(e),i=()=>{e.page===`home`?n(`chars`,null):t()};export{i as n,r as t};
