@@ -1,7 +1,7 @@
 // ════════ 스튜디오 ════════ 기능 › 삽화: 연결 · 자동 처리 + 생성 · 인물 · 참조 · 갤러리 · 작업 탭, 대화 옆 패널
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Icon } from '../kit';
-import { Form, type FieldDef, choiceBox, confirmBox, menu, promptBox, toast } from '../ui';
+import { Form, type FieldDef, choiceBox, confirmBox, menu, promptBox, toast, useLongPressSort } from '../ui';
 import { Area, Btn, Chk, Empty, Fld, Group, IBtn, Sel, Seg, Text, openGroups, openModal, useBump } from './parts';
 import { CUT_LAYOUTS, PAGE_FORMATS, PANEL_COUNTS, SCENE_COUNTS, pagesAllowed } from './comic';
 import { BUBBLE_FONTS } from './lettering';
@@ -14,6 +14,7 @@ import { formOf, shelf, type Card } from './shelf';
 import { UC_PRESETS, mergeTags, sceneLabel } from './tagrules';
 import { INKS } from './ornaments';
 import { fixModel } from './Composer';
+import { PresetBrowser, PresetDrift, PromptSets, applyPreset, deletePresets, installPickers, presetSheet } from './organize';
 import { guide, imageImport, promptEditor, showPlans, exportChat } from './dialogs';
 import { inspect, isFav, review, setFav, showReview, viewer, withPreset, type ViewItem } from './slot';
 import { compose, draw, flow, generateDrafts, pendingDrafts } from './work';
@@ -160,19 +161,15 @@ function GenPage({ reopen }: { reopen: () => void }) {
     const known = Object.keys(Illust.cfg()).filter(k => !['naiKey', 'history', 'auto'].includes(k));
     Illust.saveCfg({ ...pickKeys(s, known), automatic: 'off' }, { reason: t('scenebook.studio.reason.beforeImport'), force: true }); reopen(); toast(t('scenebook.studio.import.done'), 'ok');
   });
-  const savePreset = guard(() => { const name = presetName.current?.value.trim(); if (!name) throw new Error(t('scenebook.studio.preset.needName')); const list = Illust.cfg().presets || []; if (list.some(p => p.name === name)) throw new Error(t('scenebook.studio.preset.dup')); if (list.length >= 30) throw new Error(t('scenebook.studio.preset.max')); Illust.saveCfg({ presets: [...list, { name, config: pickKeys(Illust.cfg(), RENDER_KEYS) as GenConfig }] }); reopen(); });
+  const savePreset = guard(() => { const name = presetName.current?.value.trim(); if (!name) throw new Error(t('scenebook.studio.preset.needName')); const list = Illust.cfg().presets || []; if (list.some(p => p.name === name)) throw new Error(t('scenebook.studio.preset.dup')); Illust.saveCfg({ presets: [...list, { name, config: pickKeys(Illust.cfg(), RENDER_KEYS) as GenConfig }], appliedPreset: name }); reopen(); });
   const presets = c.presets || [], active = Illust.activePreset()?.name || '';
-  const presetMenu = (anchor: Element, p: { name: string }) => menu(anchor, [
-    { label: t('scenebook.studio.preset.rename'), ic: 'edit', onclick: guard(async () => { const name = (await promptBox(t('scenebook.studio.preset.rename'), p.name))?.trim(); if (!name || name === p.name) return; const list = Illust.cfg().presets || []; if (list.some(x => x.name === name)) throw new Error(t('scenebook.studio.preset.dup')); Illust.saveCfg({ presets: list.map(x => x.name === p.name ? { ...x, name } : x) }); reopen(); }) },
-    { label: t('scenebook.studio.preset.overwrite'), ic: 'import', onclick: guard(async () => { if (!(await confirmBox(t('scenebook.studio.preset.overwriteAsk', { name: p.name }), t('scenebook.studio.preset.overwriteOk')))) return; Illust.saveCfg({ presets: (Illust.cfg().presets || []).map(x => x.name === p.name ? { name: p.name, config: pickKeys(Illust.cfg(), RENDER_KEYS) as GenConfig } : x) }); toast(t('scenebook.studio.preset.overwritten', { name: p.name }), 'ok'); reopen(); }) },
-    '-',
-    { label: t('scenebook.studio.preset.delete'), ic: 'trash', danger: true, onclick: guard(async () => { if (!(await confirmBox(t('scenebook.studio.preset.deleteAsk', { name: p.name }), t('scenebook.delete'), true))) return; Illust.saveCfg({ presets: Illust.cfg().presets.filter(x => x.name !== p.name) }); reopen(); }) }]);
-  const applyPreset = (p: { name: string; config: object }) => { Illust.saveCfg(pickKeys(p.config, RENDER_KEYS), { reason: t('scenebook.studio.reason.beforePreset', { name: p.name }), force: true }); toast(t('scenebook.studio.preset.applied', { name: p.name }), 'ok'); reopen(); };
   return <div className="sb-gen">
     {/* 그림체 프리셋 빠른 선택: 맨 위에서 바로 고른다. 지금 설정과 같은 프리셋에는 '적용 중' */}
     <section className="sb-quickpreset"><Fld label={t('scenebook.studio.preset.quick')}>{presets.length
-      ? <Sel opts={[...(active ? [] : [['', t('scenebook.studio.preset.custom')] as [string, string]]), ...presets.map((p): [string, string] => [p.name, p.name + (p.name === active ? ` · ${t('scenebook.preset.active')}` : '')])]} value={active} onChange={name => { const p = presets.find(x => x.name === name); if (p) applyPreset(p); }} />
+      ? <Sel opts={[...(active ? [] : [['', t('scenebook.studio.preset.custom')] as [string, string]]), ...presets.map((p): [string, string] => [p.name, p.name + (p.name === active ? ` · ${t('scenebook.preset.active')}` : '')])]} value={active} onChange={name => { const p = presets.find(x => x.name === name); if (p) applyPreset(p, reopen); }} />
       : <small className="hint">{t('scenebook.studio.preset.quickEmpty')}</small>}</Fld>
+      {presets.length ? <div className="row wrap sb-quickpreset-btns"><Btn label={t('scenebook.org.sheet')} ic="menu" cls="ghost" onClick={() => presetSheet(reopen)} /><Btn label={t('scenebook.delete')} ic="trash" cls="ghost" onClick={guard(() => deletePresets(reopen))} /></div> : null}
+      <PresetDrift after={reopen} />
       <details className="sb-fold sb-preset-what"><summary>{active ? t('scenebook.preset.what', { name: active }) : t('scenebook.preset.whatNow')}</summary>
         <dl className="sb-preset-lines">{presetLines((presets.find(x => x.name === active)?.config || c) as Record<string, unknown>).map(([k, v]) => [<dt key={k + ':k'}>{k}</dt>, <dd key={k + ':v'}>{v}</dd>])}</dl></details></section>
     <Group title={t('scenebook.studio.g.image')} id="image">{f([
@@ -189,6 +186,7 @@ function GenPage({ reopen }: { reopen: () => void }) {
     <Group title={t('scenebook.prompt')}>{() => <>{f([{ k: 'style', label: t('scenebook.studio.styleLabel'), type: 'area', rows: 3, ph: 'watercolor, soft lighting …' }, { k: 'negative', label: t('scenebook.uc'), type: 'area', rows: 2 }, { k: 'quality', label: t('scenebook.qualityAuto'), type: 'check' },
       { k: 'leanPrompt', label: t('scenebook.studio.lean'), type: 'check', hint: t('scenebook.studio.leanHint') }])}
       <div className="row wrap">{UC_PRESETS.map(([id, text]) => <Btn key={id} label={t('scenebook.studio.uc.' + id)} ic="plus" cls="ghost" title={t('scenebook.studio.uc.hint')} onClick={() => { Illust.saveCfg({ negative: mergeTags(text, String(Illust.cfg().negative || '')) }); reopen(); }} />)}</div>
+      <PromptSets after={reopen} />
       <div className="row"><Btn label={t('scenebook.studio.editShare')} ic="edit" cls="ghost" onClick={() => promptEditor(0, reopen)} /><small className="hint">{t('scenebook.studio.editShareHint')}</small></div></>}</Group>
     <Group title={t('scenebook.studio.g.writer')} id="writer">{() => <><Form obj={S.settings} defs={[{ k: 'helpers.illust', label: t('scenebook.guide.topic.conn.title'), type: 'select', opts: [['', t('scenebook.studio.chatConn')], ...C.chatConns().map((x): [string, string] => [x.id, `${x.name}${x.model ? ' · ' + x.model : ''}`])], hint: t('scenebook.studio.analysisConnHint') }]} onChange={() => S.set({})} />
       {f([{ k: 'analysisMode', label: t('scenebook.guide.topic.analysis.title'), type: 'select', opts: [['quick', t('scenebook.studio.quick')], ['precise', t('scenebook.studio.precise')]], half: true }, { k: 'contextMessages', label: t('scenebook.guide.topic.context.title'), type: 'num', min: 0, max: 30, step: 1, half: true }])}
@@ -219,9 +217,7 @@ function GenPage({ reopen }: { reopen: () => void }) {
       <small className="hint">{t('scenebook.studio.frame.hint')}</small></>}</Group>
     <div className="sb-savebar"><span className={'sb-state' + (bad ? ' bad' : '')} role="status">{state}</span></div>
     <Group title={t('scenebook.guide.topic.presets.title')}>{() => <><div className="row"><input className="inp" placeholder={t('scenebook.studio.preset.name')} ref={presetName} /><Btn label={t('scenebook.studio.preset.save')} ic="plus" onClick={savePreset} /></div>
-      {presets.length ? <div className="col">{presets.map(p => <div className={'sb-preset' + (p.name === active ? ' on' : '')} key={p.name}><b>{p.name}{p.name === active ? <em className="sb-badge">{t('scenebook.preset.active')}</em> : null}</b><small>{configLine(p.config)}</small><Btn label={p.name === active ? t('scenebook.preset.active') : t('scenebook.studio.apply')} cls="ghost" disabled={p.name === active} onClick={() => applyPreset(p)} />
-        <IBtn ic="more" title={t('scenebook.more')} cls="tiny" onClick={e => presetMenu(e.currentTarget, p)} /></div>)}</div>
-        : <small className="hint">{t('scenebook.studio.preset.hint')}</small>}
+      {presets.length ? <><PresetBrowser after={reopen} /><div className="row"><Btn label={t('scenebook.org.showAll')} ic="menu" cls="ghost" onClick={() => presetSheet(reopen)} /></div></> : <small className="hint">{t('scenebook.studio.preset.hint')}</small>}
       <div className="sb-backup"><span className="field-label">{t('scenebook.studio.backupTitle')}</span>
         <div className="sb-backup-btns sb-tiles"><Btn label={t('scenebook.studio.history')} ic="refresh" onClick={history} /><Btn label={t('scenebook.studio.export')} ic="import" onClick={exportAll} /><Btn label={t('scenebook.studio.import')} ic="upload" onClick={importAll} /></div></div></>}</Group>
   </div>;
@@ -229,10 +225,11 @@ function GenPage({ reopen }: { reopen: () => void }) {
 
 // ════════ 인물 탭 ════════
 const scopeName = (w: string) => ({ account: t('scenebook.ed.scopeAll'), character: t('scenebook.studio.scope.character'), chat: t('scenebook.studio.scope.chat') } as Record<string, string>)[w];
-function CharCard({ item, i, n, later, commit, change }: { item: LibPerson; i: number; n: number; later: () => void; commit: () => void; /** 되돌릴 수 있게 적어 두고 목록을 고친 뒤 다시 그린다 */ change: (fn: (list: LibPerson[]) => void) => void }) {
+function CharCard({ item, i, n, later, commit, change, picked, onPick }: { item: LibPerson; i: number; n: number; later: () => void; commit: () => void; /** 되돌릴 수 있게 적어 두고 목록을 고친 뒤 다시 그린다 */ change: (fn: (list: LibPerson[]) => void) => void; /** 고르는 중이면 true/false */ picked?: boolean | null; onPick?: () => void }) {
   const bump = useBump(), [open] = useState(n === 1 || !item.name), profiles = (item.profiles ||= []);
-  return <details className="sb-char" open={open}>
-    <summary><span className="sb-char-no">{String(i + 1).padStart(2, '0')}</span><span>{item.name || t('scenebook.studio.cast.newPerson')}</span><em className="badge" hidden={!item.player}>{t('scenebook.myChar')}</em><small>{[item.appearance, item.outfit].filter(Boolean).join(' · ').slice(0, 80)}</small></summary>
+  const selecting = picked != null;
+  return <details className={'sb-char' + (picked ? ' picked' : '')} open={open && !selecting}>
+    <summary onClick={selecting ? e => { e.preventDefault(); onPick?.(); } : undefined}>{selecting ? <span className={'sb-tick' + (picked ? ' on' : '')} aria-hidden="true">{picked ? <Icon name="check" size={14} /> : null}</span> : null}<span className="sb-char-no">{String(i + 1).padStart(2, '0')}</span><span>{item.name || t('scenebook.studio.cast.newPerson')}</span><em className="badge" hidden={!item.player}>{t('scenebook.myChar')}</em><small>{[item.appearance, item.outfit].filter(Boolean).join(' · ').slice(0, 80)}</small></summary>
     <div className="col">
       <Text obj={item} k="name" label={t('scenebook.studio.cast.name')} ph={t('scenebook.studio.cast.namePh')} onInput={() => { bump(); later(); }} />
       <Area obj={item} k="appearance" label={t('scenebook.studio.cast.appearance')} rows={3} ph="girl, long hair, pink hair, purple eyes, petite · boy, mature male, tall male, broad shoulders" onInput={later} hint={t('scenebook.studio.cast.appearanceHint')} />
@@ -247,6 +244,11 @@ function CharCard({ item, i, n, later, commit, change }: { item: LibPerson; i: n
         <Btn label={t('scenebook.deletePerson')} ic="trash" cls="ghost" onClick={async () => { if (!(await confirmBox(t('scenebook.studio.cast.deleteAsk', { name: item.name || t('scenebook.studio.cast.thisPerson') }), t('scenebook.delete'), true))) return; change(l => { l.splice(i, 1); }); }} /></div>
     </div>
   </details>;
+}
+/** 인물 카드 묶음: 머리(summary)를 꾹 눌러 끌면 순서가 바뀐다. idx 는 전체 목록에서의 자리 */
+function SortList({ idx, edit, off, children }: { idx: number[]; edit: (fn: (list: LibPerson[]) => void) => void; off: boolean; children: ReactNode }) {
+  const ref = useLongPressSort((from, to) => { if (off) return; edit(l => { const part = idx.map(i => l[i]), [it] = part.splice(from, 1); part.splice(to, 0, it); idx.forEach((gi, k) => { l[gi] = part[k]; }); }); }, { handle: 'summary' });
+  return <div className="col sb-chars" ref={ref}>{children}</div>;
 }
 function CastPage({ reopen }: { reopen: () => void }) {
   const bump = useBump(), S = C.S, I = Illust, chat = cur().chat ?? null, key = I.visualKey(chat), alive = useRef(true);
@@ -285,17 +287,57 @@ function CastPage({ reopen }: { reopen: () => void }) {
     if (w === 'account' && !(await confirmBox(t('scenebook.studio.scope.copyAskAccount'), t('scenebook.studio.copy')))) return;
     await I.saveVisual(chat, w, value()); castScope = w; reopen(); toast(t('scenebook.studio.scope.copied', { scope: scopeName(w) }), 'ok'); }) })));
   const reset = guard(async () => { if (!(await confirmBox(t('scenebook.studio.scope.resetAsk'), t('scenebook.studio.release')))) return; await I.resetVisual(chat, scope); reopen(); });
+  // ── 고르기 · 폴더 · 다른 범위로 ──
+  const [pick, setPick] = useState<Set<string> | null>(null), keyOf = (x: LibPerson, i: number) => x.id || `#${i}`;
+  const pickedIds = () => new Set(pick || []), sel = (ids: Set<string>) => m.drafts.filter((x, i) => ids.has(keyOf(x, i)));
+  const edit = (fn: (list: LibPerson[]) => void) => { remember(); fn(m.drafts); render(); commit(); };
+  const folderNames = [...new Set(m.drafts.map(x => x.folder || '').filter(Boolean))];
+  const toFolder = (anchor: Element, ids: Set<string>) => { if (!ids.size) return toast(t('scenebook.org.pickFirst'));
+    const put = (f: string) => { edit(l => l.forEach((x, i) => { if (ids.has(keyOf(x, i))) x.folder = f || undefined; })); setPick(null); };
+    menu(anchor, [...folderNames.map(f => ({ label: f, ic: 'folder', onclick: () => put(f) })), { label: t('scenebook.org.newFolder'), ic: 'plus', onclick: guard(async () => { const f = (await promptBox(t('scenebook.org.folderName'), ''))?.trim().slice(0, 40); if (f) put(f); }) }, '-', { label: t('scenebook.org.outFolder'), ic: 'minus', onclick: () => put('') }]); };
+  /** 고른 인물을 다른 범위로 복사 · 이동. 받는 쪽에 같은 이름이 있으면 건너뛸지 덮어쓸지 묻는다 */
+  const sendTo = guard(async (people: LibPerson[], w: string, move: boolean) => {
+    if (!people.length) return toast(t('scenebook.org.pickFirst'));
+    const target = clone(I.visual(chat, w)), lib = (target.library ||= []), clash = people.filter(p => lib.some(x => x.name === p.name));
+    let over = false;
+    if (clash.length) { const how = await choiceBox(t('scenebook.org.cast.clash', { list: clash.map(p => p.name).join(', ') }), <span />, [{ key: 'skip', label: t('scenebook.org.cast.skip') }, { key: 'over', label: t('scenebook.org.cast.over'), cls: 'primary' }]); if (!how) return; over = how === 'over'; }
+    let n = 0;
+    for (const p of people) { const at = lib.findIndex(x => x.name === p.name), copy = { ...clone(p), id: at >= 0 ? lib[at].id : p.id || C.uid() }; if (at >= 0) { if (!over) continue; lib[at] = copy; } else lib.push(copy); n++; }
+    if (lib.length > 100) throw new Error(t('scenebook.studio.cast.max'));
+    await I.saveVisual(chat, w, target);
+    if (move) { const gone = new Set(people); edit(l => { for (let i = l.length - 1; i >= 0; i--) if (gone.has(l[i]) && (over || !clash.includes(l[i]))) l.splice(i, 1); }); }
+    setPick(null); toast(t(move ? 'scenebook.org.cast.moved' : 'scenebook.org.cast.copied', { n, scope: scopeName(w) }), 'ok');
+  });
+  const scopeMenu = (anchor: Element, people: LibPerson[]) => { const others = choices.filter(([w]) => w !== scope); if (!others.length) return toast(t('scenebook.org.cast.noScope'));
+    menu(anchor, others.flatMap(([w]) => [{ label: t('scenebook.org.cast.copyTo', { scope: scopeName(w) }), ic: 'copy', onclick: () => void sendTo(people, w, false) }, { label: t('scenebook.org.cast.moveTo', { scope: scopeName(w) }), ic: 'right', onclick: () => void sendTo(people, w, true) }])); };
+  const delPicked = guard(async () => { const ids = pickedIds(); if (!ids.size) return; if (!(await confirmBox(tn('scenebook.org.cast.deleteN', ids.size), t('scenebook.delete'), true))) return; edit(l => { for (let i = l.length - 1; i >= 0; i--) if (ids.has(keyOf(l[i], i))) l.splice(i, 1); }); setPick(null); });
+  const folderMenu = (anchor: Element, f: string) => { const inF = () => m.drafts.filter(x => x.folder === f);
+    menu(anchor, [{ label: t('scenebook.org.cast.sendFolder'), ic: 'copy', onclick: () => scopeMenu(anchor, inF()) },
+      { label: t('scenebook.studio.preset.rename'), ic: 'edit', onclick: guard(async () => { const name = (await promptBox(t('scenebook.org.folderName'), f))?.trim().slice(0, 40); if (!name || name === f) return; edit(l => l.forEach(x => { if (x.folder === f) x.folder = name; })); }) },
+      { label: t('scenebook.org.unfold'), ic: 'minus', onclick: () => edit(l => l.forEach(x => { if (x.folder === f) delete x.folder; })) },
+      '-', { label: t('scenebook.org.cast.deleteFolder'), ic: 'trash', danger: true, onclick: guard(async () => { if (!(await confirmBox(tn('scenebook.org.cast.deleteN', inF().length), t('scenebook.delete'), true))) return; edit(l => { for (let i = l.length - 1; i >= 0; i--) if (l[i].folder === f) l.splice(i, 1); }); }) }]); };
+  const card = (gi: number) => { const item = m.drafts[gi], k = keyOf(item, gi);
+    return <CharCard key={`${m.ver}-${gi}`} item={item} i={gi} n={m.drafts.length} later={later} commit={commit} change={edit} picked={pick ? pick.has(k) : null} onPick={() => { const s2 = new Set(pick); if (s2.has(k)) s2.delete(k); else s2.add(k); setPick(s2); }} />; };
+  const loose = m.drafts.map((_x, i) => i).filter(i => !m.drafts[i].folder);
   const scopeHelp = `${scope === 'character' ? t('scenebook.studio.scope.helpCharacter') : scope === 'chat' ? t('scenebook.studio.scope.helpChat') : t('scenebook.studio.scope.helpAccount')} ${t('scenebook.studio.scope.order', { scope: scopeName(I.visualScope(chat)) })}${chat && !key ? ' ' + t('scenebook.studio.scope.oneOnOne') : ''}${!chat ? ' ' + t('scenebook.studio.scope.openChat') : ''}`;
   return <div className="sb-cast-page">
     <div className="sb-wf-row"><Fld label={t('scenebook.studio.scope.label')}><Sel opts={choices} value={scope} onChange={w => { castScope = w; reopen(); }} /></Fld>
       <div className="row wrap"><Btn label={t('scenebook.addPerson')} ic="plus" onClick={() => add()} /><Btn label={t('scenebook.studio.cast.fromCards')} ic="users" cls="ghost" onClick={e => fromCards(e.currentTarget)} />
         <Btn label={t('scenebook.undo')} ic="left" cls="ghost" disabled={!m.history.length} onClick={() => { const last = m.history.pop(); if (!last) return; m.drafts = last; render(); commit(); }} />
+        {m.drafts.length ? <Btn label={t('scenebook.org.pick')} ic="check" cls={pick ? 'on' : 'ghost'} onClick={() => setPick(pick ? null : new Set())} /> : null}
         {choices.length > 1 ? <IBtn ic="copy" title={t('scenebook.studio.scope.copyOther')} onClick={e => copyMenu(e.currentTarget)} /> : null}<IBtn ic="refresh" title={t('scenebook.studio.reload')} onClick={reopen} /></div></div>
     <p className="hint">{scopeHelp}</p>
     <Group title={t('scenebook.studio.world.title')}><Area obj={v} k="world" label={t('scenebook.studio.world.world')} rows={3} ph={t('scenebook.studio.world.worldPh')} onInput={later} hint={t('scenebook.studio.world.worldHint')} /><Area obj={v} k="direction" label={t('scenebook.studio.world.direction')} rows={2} ph={t('scenebook.studio.world.directionPh')} onInput={later} />
       <Fld label={t('scenebook.guide.topic.player.title')}><Sel opts={[['auto', t('scenebook.studio.player.auto')], ['always', t('scenebook.studio.player.always')], ['never', t('scenebook.studio.player.never')]]} value={v.playerMode === 'pov' ? 'never' : v.playerMode === 'visible' ? 'always' : v.playerMode} onChange={val => { v.playerMode = val; commit(); }} /></Fld></Group>
-    <div className="col sb-chars">{m.drafts.map((item, i) => <CharCard key={`${m.ver}-${i}`} item={item} i={i} n={m.drafts.length} later={later} commit={commit} change={fn => { remember(); fn(m.drafts); render(); commit(); }} />)}
-      {!m.drafts.length ? <Empty>{t('scenebook.studio.cast.empty')}</Empty> : null}</div>
+    {pick ? <div className="sb-castbar" role="toolbar"><span className="hint">{tn('scenebook.org.pickedN', pick.size)}</span>
+      <div className="row wrap"><Btn label={t('scenebook.org.pickAll')} cls="ghost" onClick={() => setPick(new Set(m.drafts.map(keyOf)))} /><Btn label={t('scenebook.org.toFolder')} ic="folder" cls="ghost" disabled={!pick.size} onClick={e => toFolder(e.currentTarget, pickedIds())} />
+        <Btn label={t('scenebook.org.cast.toScope')} ic="copy" cls="ghost" disabled={!pick.size} onClick={e => scopeMenu(e.currentTarget, sel(pickedIds()))} /><Btn label={t('scenebook.delete')} ic="trash" cls="ghost" disabled={!pick.size} onClick={delPicked} /><Btn label={t('common.cancel')} cls="ghost" onClick={() => setPick(null)} /></div></div>
+      : m.drafts.length > 1 ? <small className="hint">{t('scenebook.org.cast.dragHint')}</small> : null}
+    {folderNames.map(f => { const idx = m.drafts.map((_x, i) => i).filter(i => m.drafts[i].folder === f);
+      return <details className="sb-cfolder" key={f} open><summary><Icon name="folder" size={15} /><span>{f}</span><small>{String(idx.length)}</small><IBtn ic="more" title={t('scenebook.more')} cls="tiny" onClick={e => { e.preventDefault(); folderMenu(e.currentTarget, f); }} /></summary>
+        <SortList idx={idx} edit={edit} off={!!pick}>{idx.map(card)}</SortList></details>; })}
+    <SortList idx={loose} edit={edit} off={!!pick}>{loose.map(card)}</SortList>
+    {!m.drafts.length ? <Empty>{t('scenebook.studio.cast.empty')}</Empty> : null}
     <div className="sb-savebar"><span className={'sb-state' + (m.bad ? ' bad' : '')}>{m.state}</span>{scope !== 'account' ? <Btn label={scope === 'chat' && I.hasVisual(chat, 'character') ? t('scenebook.studio.scope.useCharacter') : t('scenebook.studio.scope.useAccount')} cls="ghost" disabled={!I.hasVisual(chat, scope)} onClick={reset} /> : null}</div>
   </div>;
 }
@@ -582,7 +624,11 @@ function QueuePage({ reopen }: { reopen: () => void }) {
 }
 
 // ════════ 틀 ════════
-const tabs = (): [TabId, string, string][] => [['gen', t('scenebook.studio.tab.gen'), 'sliders'], ['cast', t('scenebook.cast'), 'user'], ['refs', t('scenebook.studio.tab.refs'), 'image'], ['gallery', t('scenebook.studio.tab.gallery'), 'folder'], ['queue', t('scenebook.studio.tab.queue'), 'menu']];
+// 탭 순서는 꾹 눌러 끌어 바꾸고, 이 기기에 기억한다
+const TAB_KEY = 'dl.illust.tabOrder';
+const tabOrder = (): string[] => { try { const v = JSON.parse(localStorage.getItem(TAB_KEY) || '[]') as unknown; return Array.isArray(v) ? v.map(String) : []; } catch { return []; } };
+const tabs = (): [TabId, string, string][] => { const order = tabOrder(), all = baseTabs(), at = (id: string) => { const i = order.indexOf(id); return i < 0 ? 99 : i; }; return [...all].sort((a, b) => at(a[0]) - at(b[0])); };
+const baseTabs = (): [TabId, string, string][] => [['gen', t('scenebook.studio.tab.gen'), 'sliders'], ['cast', t('scenebook.cast'), 'user'], ['refs', t('scenebook.studio.tab.refs'), 'image'], ['gallery', t('scenebook.studio.tab.gallery'), 'folder'], ['queue', t('scenebook.studio.tab.queue'), 'menu']];
 type Shown = { id: TabId; n: number; refs?: Card[]; all?: Card[]; err?: string };
 /** 기능 › 삽화 화면의 안쪽 (바깥 상자 div.sb-studio 는 부르는 쪽이 만든다) */
 export function Studio() {
@@ -622,6 +668,8 @@ export function Studio() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   // 머리의 「바꾸기」: 생성 탭의 장면 쓰기 묶음을 펴서 그 자리로
+  const tabRef = useLongPressSort((from, to) => { const list = tabs().map(x => x[0]), [it] = list.splice(from, 1); list.splice(to, 0, it); try { localStorage.setItem(TAB_KEY, JSON.stringify(list)); } catch { /* 기억 못 해도 이번엔 바뀐다 */ } bump(); }, { axis: 'x' });
+  useEffect(() => { installPickers(); }, []);
   const toWriter = async () => { openGroups.add('writer'); await open('gen'); requestAnimationFrame(() => document.querySelector('.sb-studio details[data-g="writer"]')?.scrollIntoView({ block: 'start', behavior: 'smooth' })); };
   const reopen = () => { if (shown) void open(shown.id); }, busy = Illust.queue().filter(active).length;
   let page: ReactNode = null; const k = shown ? `${shown.id}-${shown.n}` : '';   // 탭을 다시 열 때마다 새로 만든다
@@ -629,7 +677,7 @@ export function Studio() {
   return <>
     <div className="sb-head" ref={head}><ConnBar key={hv} /><Workflow redraw={() => setHv(v => v + 1)} toWriter={toWriter} />
       <div className="sb-quick sb-tiles"><Btn label={t('scenebook.compose')} ic="edit" onClick={guard(() => compose())} /><Btn label={t('scenebook.readImage')} ic="image" onClick={() => imageImport(() => { setHv(v => v + 1); void open('gen'); })} /><Btn label={t('scenebook.plans')} ic="note" onClick={showPlans} /></div></div>
-    <div className="tabs sb-tabs" role="tablist" aria-label={t('scenebook.studio.tabsLabel')}>{tabs().map(([k, l, ic]) => <button key={k} type="button" className={'tab' + (k === tab ? ' on' : '')} role="tab" onClick={() => void open(k)}><Icon name={ic} size={15} />{l}{k === 'queue' && busy ? <em className="badge on">{String(busy)}</em> : null}</button>)}</div>
+    <div className="tabs sb-tabs" role="tablist" aria-label={t('scenebook.studio.tabsLabel')} title={t('scenebook.org.tabHint')} ref={tabRef}>{tabs().map(([k, l, ic]) => <button key={k} type="button" className={'tab' + (k === tab ? ' on' : '')} role="tab" onClick={() => void open(k)}><Icon name={ic} size={15} />{l}{k === 'queue' && busy ? <em className="badge on">{String(busy)}</em> : null}</button>)}</div>
     {note ? <p className="hint sb-indexing" role="status">{note}</p> : null}
     <div className="sb-page">{page}</div>
   </>;

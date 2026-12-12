@@ -62,7 +62,8 @@ export interface IllustCfg {
   budgetGuard?: boolean; transparent?: boolean; references?: Ref[]; useCoords?: boolean; useOrder?: boolean; sdSampler?: string; contextMessages?: number; planPrompt?: string; analysisPrompt?: string;
   leanPrompt?: boolean; placement?: string; analysisMode?: string; autoSize?: boolean; look?: string; history: { time: number; reason: string; settings: Bag }[]; characterVisuals: Record<string, VisualSet>;
   world?: string; direction?: string; playerMode?: string; library?: LibPerson[];
-  /** 갤러리에서만 뺀 그림 id */ galleryHide?: string[]; /** 장면 쓰기(분석) 답 길이: 0 = 자동 */ analysisTokens?: number; presets?: { name: string; config: Bag }[];
+  /** 갤러리에서만 뺀 그림 id */ galleryHide?: string[]; /** 장면 쓰기(분석) 답 길이: 0 = 자동 */ analysisTokens?: number; presets?: { name: string; config: Bag; folder?: string; fav?: boolean }[];
+  /** 고쳐 쓴 출력 규칙 ('' = 기본 규칙) */ planRulesText?: string; analysisRulesText?: string;
   /** 그림 형식: single(삽화) · cuts(웹툰 컷) · manga · comic · webtoon */ pageFormat?: string; /** 페이지 칸 수 (0 = 자동) */ panelCount?: number; speechBubbles?: boolean;
   /** 말풍선 대사를 씬북이 직접 써넣기 (기본 true) */ bubbleLettering?: boolean; /** 말풍선 글꼴 id */ bubbleFont?: string; /** 직접 입력한 말풍선 글꼴 이름 */ bubbleFontName?: string;
   /** 웹툰 컷 놓는 자리: story(문단마다) · stack(답변 아래 이어서) */ cutLayout?: string; /** 터치 화면에서 그림 위 도구: tap(한 번 누르면) · always */ imageTools?: string; [k: string]: unknown;
@@ -151,7 +152,7 @@ export const BACKENDS: Record<string, string> = { nai: 'NovelAI', get openai() {
 /** core 의 기본값에 없는 삽화 설정 (처음 읽을 때 채워 넣는다) */
 export const ILLUST_EXTRA: Bag = { automatic: null, seed: -1, scheduler: 'karras', cfgRescale: 0, useCoords: true, useOrder: true, budgetGuard: true, transparent: false, analysisMode: 'quick',
   presets: [], references: [], library: [], characterVisuals: {}, history: [], placement: 'end', displayWidth: 400, compact: false, sdSampler: 'Euler a',
-  leanPrompt: false, autoSize: true, look: '', frame: 'none', frameWide: '', frameInk: '', galleryHide: [], analysisTokens: 0,
+  leanPrompt: false, autoSize: true, look: '', frame: 'none', frameWide: '', frameInk: '', galleryHide: [], analysisTokens: 0, planRulesText: '', analysisRulesText: '',
   pageFormat: 'single', panelCount: 0, speechBubbles: false, bubbleLettering: true, bubbleFont: 'plex', bubbleFontName: '', cutLayout: 'story', imageTools: 'tap', captions: false, galleryFav: [] };
 /** 그림 한 장에 얼려 두는 생성 설정 (키 · 이야기 · 인물 서재는 넣지 않는다) */
 export const RENDER_KEYS = ['backend', 'model', 'width', 'height', 'steps', 'scale', 'seed', 'sampler', 'scheduler', 'cfgRescale', 'style', 'negative', 'quality', 'budgetGuard', 'transparent', 'references', 'useCoords', 'useOrder', 'imgModel', 'connId', 'a1111', 'sdSampler'];
@@ -553,7 +554,7 @@ export const Illust = {
     // 간결한 지시문은 긴 출력 규칙을 덧붙이지 않고 지시문 · 이어 그리기 · 페이지 규칙 · 위치만 보낸다
     if (c.leanPrompt) return `<image_generation>\n${prompt}\n${[SB.CONTINUITY_SHORT, pageRules(c, usesJsonPlan(c.planPrompt) ? 'json' : 'lean'), place === 'auto' ? AUTO_PLACE.text(sceneLimit(c), cutMode(c)) : place === 'inline' ? 'An optional "quote: exact short phrase from the reply" line under a scene places its image after that paragraph.' : '', cutMode(c) ? sceneCount(c) : ''].filter(Boolean).join('\n')}\nEnd the final answer with the completed <!--scenebook ... --> comment.\n</image_generation>`;
     const contract = `SceneBook is enabled for this reply. Required output: normal roleplay text + one complete illustration ${usesJsonPlan(c.planPrompt) ? 'JSON comment' : 'plan comment'} in the final answer. EVERY enabled reply includes at least one usable scene; an empty plan is not valid.`;
-    return `<image_generation>\nCRITICAL OUTPUT RULE:\n${contract}\n\n${prompt}\n\n${this.outputRules(c)}\n</image_generation>`;
+    return `<image_generation>\nCRITICAL OUTPUT RULE:\n${contract}\n\n${prompt}\n\n${String(c.planRulesText || '').trim() || this.outputRules(c)}\n</image_generation>`;
   },
   /** 계획 지시 뒤에 늘 덧붙이는 출력 규칙 (저장한 지시문은 바꾸지 않는다) */
   outputRules(c0?: IllustCfg) {
@@ -638,7 +639,7 @@ export const Illust = {
     }
     const data = { world: v.world || '', library: fullLib, history, TARGET: blocks, existing: existing ? existing.map(withoutTitle) : null };   // 제목은 그림의 일부가 아니라 모델에 넘기지 않는다
     const revise = existing ? `\n\n${SB.revisionRule(existing.length, scope)}` : '';   // 고쳐 쓸 때만: 장면 수 · 순서 · 손대지 않을 것
-    const out = await ask(`${this.fill(c.analysisPrompt || SB.DEFAULT_ANALYSIS_PROMPT, chat, { data, direction: JSON.stringify(direction || v.direction || ''), c })}\n\n${this.analysisRules(c)}${revise}`, this.analysisTokens(c));
+    const out = await ask(`${this.fill(c.analysisPrompt || SB.DEFAULT_ANALYSIS_PROMPT, chat, { data, direction: JSON.stringify(direction || v.direction || ''), c })}\n\n${String(c.analysisRulesText || '').trim() || this.analysisRules(c)}${revise}`, this.analysisTokens(c));
     if (!out.trim()) throw new Error(t('illust.err.analysisEmpty'));   // 생각하는 모델이 길이를 생각에 다 썼을 때가 많다
     const plan = scenesIn(out);
     if (!plan) throw new Error(`${t('illust.err.analysis')} ${t('illust.err.cutHelp')}`);   // 생각하는 모델이 길이를 생각에 쓰고 결과가 잘린 때가 많다

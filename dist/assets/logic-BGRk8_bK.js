@@ -1,1 +1,0 @@
-export{vt as cfg,Tt as translate}from"./boot-B8CJuv0o.js";

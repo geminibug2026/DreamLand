@@ -1,1 +1,0 @@
-export{Lb as go,Rb as pageNames}from"./boot-B8CJuv0o.js";

@@ -2,10 +2,15 @@
 import type { Char, Chat, IllustPerson as Person, IllustScene as Scene, IllustGenConfig as GenConfig, IllustVersion as Version, IllustItem as Slot, IllustReview as Review, Msg, Swipe } from '../lib/types';
 export type { IllustBox as Box, IllustEffect as Effect, IllustLetters as Letters, IllustPerson as Person, IllustScene as Scene, IllustRefUse as RefUse, IllustGenConfig as GenConfig, IllustReview as Review, IllustVersion as Version, IllustItem as Slot, IllustPlanRecord as PlanRecord, Msg, Swipe } from '../lib/types';
 
-export interface Preset { name: string; config: GenConfig }
+export interface Preset { name: string; config: GenConfig; /** 프리셋 폴더 이름 */ folder?: string; fav?: boolean }
+export interface PresetFolder { name: string; fav?: boolean }
+/** 저장한 지시문 (수동 분석 · 삽화 지시문 하나씩) */
+export interface SavedPrompt { id: string; kind: 'analysis' | 'plan'; name: string; prompt: string; rules: string }
+/** 지시문 세트: 수동 분석 + 삽화 지시문 (각 출력 규칙 포함) */
+export interface PromptSet { name: string; analysisPrompt: string; analysisRulesText: string; planPrompt: string; planRulesText: string }
 export interface HistoryEntry { time: number; reason: string; settings: IllustCfg }
 export interface Profile { id: string; name?: string; condition?: string; appearance?: string; outfit?: string }
-export interface LibPerson { id: string; name: string; appearance?: string; outfit?: string; negative?: string; player?: boolean; profiles?: Profile[] }
+export interface LibPerson { id: string; name: string; appearance?: string; outfit?: string; negative?: string; player?: boolean; profiles?: Profile[]; /** 인물 폴더 이름 */ folder?: string }
 export interface Visual { world?: string; direction?: string; playerMode?: string; library?: LibPerson[] }
 export interface IllustCfg extends GenConfig {
   naiKey?: string; automatic: 'off' | 'review' | 'generate'; auto: boolean; mode: string; every: number; maxScenes: number;
@@ -17,6 +22,8 @@ export interface IllustCfg extends GenConfig {
   /** 말풍선 대사를 씬북이 직접 써넣기 (기본 true) */ bubbleLettering?: boolean; /** 말풍선 글꼴 id */ bubbleFont?: string; /** 직접 입력한 말풍선 글꼴 이름 */ bubbleFontName?: string;
   /** 웹툰 컷 놓는 자리: story · stack */ cutLayout?: string; /** 터치 화면의 그림 위 도구: tap · always */ imageTools?: string;
   /** 그림에 대사 자막 (화면에만) */ captions?: boolean; /** 갤러리 즐겨찾기 (그림 id) */ galleryFav?: string[];
+  presetFolders?: PresetFolder[]; /** 마지막으로 적용한 프리셋 이름 (설정이 달라지면 반영할지 묻는다) */ appliedPreset?: string;
+  /** 고쳐 쓴 출력 규칙 ('' = 기본 규칙) */ planRulesText?: string; analysisRulesText?: string; savedPrompts?: SavedPrompt[]; promptSets?: PromptSet[];
 }
 /** 그림 손보기: img2img(그림 전체) · infill(마스크의 흰 곳만). image · mask 는 그림 크기의 PNG (base64) */
 export interface Edit { mode: 'img2img' | 'infill'; source: string; image: string; mask?: string; strength: number; noise: number }

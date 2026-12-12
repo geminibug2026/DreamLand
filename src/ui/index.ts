@@ -32,7 +32,7 @@ export { menu, type MenuItem } from './menu';
 export { Form, TipBtn, installTipify, type FieldDef, type FormDefs } from './Form';
 export { LibraryPage, type LibApi, type LibraryProps } from './LibraryPage';
 export { PageHead, TokBadge } from './bits';
-export { dragSort, useDragSort } from './dragSort';
+export { dragSort, longPressSort, useDragSort, useLongPressSort } from './dragSort';
 export { usePaged, pageList, crossPageItems, type Paged, type PagedOpts } from './Pager';
 export { Shelf, markUsed, stripShelf, SHELF_KEYS, type ShelfProps, type ShelfFields, type ShelfSort, type ShelfFolder } from './Shelf';
 export { charPicker, type CharPickerOptions } from './CharPicker';

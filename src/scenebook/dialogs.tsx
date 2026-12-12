@@ -5,9 +5,9 @@ import { Area, Btn, Chk, Empty, Fld, Sel, openModal, type Box } from './parts';
 import { guideSteps, guideTopics } from './guide';
 import { importedConfig, readNaiImage, type NaiMeta } from './png';
 import { compose } from './work';
-import type { GenConfig, Msg, PlanRecord, Slot, Swipe } from './types';
+import type { GenConfig, Msg, PlanRecord, SavedPrompt, Slot, Swipe } from './types';
 
-import { confirmBox, promptBox, toast } from '../ui';
+import { confirmBox, menu, promptBox, toast } from '../ui';
 import { chatApi } from '../chat/actions';
 import * as IL from '../lib/illust';
 import * as C from '../lib/core';
@@ -18,24 +18,55 @@ import { Illust } from './illust';
 import { t } from '../i18n';
 
 // ════════ 프롬프트 편집 · 공유 ════════
-interface PromptDraft { style: string; negative: string; quality: boolean; analysisPrompt: string; planPrompt: string }
-const Rules = ({ note, txt }: { note: string; txt: string }) => <details className="sb-fold"><summary>{t('scenebook.pr.rules')}</summary><p className="hint">{note}</p><pre className="regex-out sb-code">{txt}</pre></details>;
-function PromptPane({ d, hold, lean }: { d: PromptDraft; hold: { at: number; redo: () => void }; lean: boolean }) {
-  const [at, setAt] = useState(hold.at), [ver, setVer] = useState(0);
-  hold.at = at; hold.redo = () => setVer(v => v + 1);
+interface PromptDraft { style: string; negative: string; quality: boolean; analysisPrompt: string; planPrompt: string; analysisRules: string; planRules: string }
+type Kind = 'analysis' | 'plan';
+const KEYS: Record<Kind, ['analysisPrompt' | 'planPrompt', 'analysisRules' | 'planRules']> = { analysis: ['analysisPrompt', 'analysisRules'], plan: ['planPrompt', 'planRules'] };
+/** 저장한 지시문: 이 탭의 지시문 + 출력 규칙을 이름 붙여 두고 불러온다 (불러온 뒤 적용을 눌러야 설정에 들어간다) */
+function SavedPrompts({ kind, d, redo }: { kind: Kind; d: PromptDraft; redo: () => void }) {
+  const [ver, setVer] = useState(0), list = (Illust.cfg().savedPrompts || []).filter(x => x.kind === kind), [pk, rk] = KEYS[kind];
+  const put = (all: SavedPrompt[]) => { Illust.saveCfg({ savedPrompts: all }); setVer(v => v + 1); };
+  const save = guard(async () => {
+    const name = (await promptBox(t('scenebook.org.sp.name'), ''))?.trim().slice(0, 60); if (!name) return;
+    const all = Illust.cfg().savedPrompts || [], same = all.find(x => x.kind === kind && x.name === name);
+    if (same && !(await confirmBox(t('scenebook.studio.preset.overwriteAsk', { name }), t('scenebook.studio.preset.overwrite')))) return;
+    const rec: SavedPrompt = { id: same?.id || C.uid(), kind, name, prompt: d[pk], rules: d[rk] };
+    put(same ? all.map(x => x === same ? rec : x) : [...all, rec]); toast(t('scenebook.org.sp.saved', { name }), 'ok');
+  });
+  const del = (anchor: Element) => menu(anchor, list.map(x => ({ label: t('scenebook.studio.deleteNamed', { name: x.name }), ic: 'trash', danger: true, onclick: guard(async () => { if (!(await confirmBox(t('scenebook.studio.preset.deleteAsk', { name: x.name }), t('scenebook.delete'), true))) return; put((Illust.cfg().savedPrompts || []).filter(y => y.id !== x.id)); }) })));
+  return <section className="sb-saved" key={ver}>
+    {list.length ? <Fld label={t('scenebook.org.sp.title')}><Sel opts={[['', t('scenebook.org.sp.pick')], ...list.map((x): [string, string] => [x.id, x.name])]} value="" onChange={id => { const x = list.find(y => y.id === id); if (!x) return; d[pk] = x.prompt; d[rk] = x.rules; redo(); toast(t('scenebook.org.sp.loaded', { name: x.name })); }} /></Fld> : <span className="field-label">{t('scenebook.org.sp.title')}</span>}
+    <div className="row wrap"><Btn label={t('scenebook.org.sp.save')} ic="plus" cls="ghost" onClick={save} />{list.length ? <Btn label={t('scenebook.delete')} ic="trash" cls="ghost" onClick={e => del(e.currentTarget)} /> : null}</div>
+  </section>;
+}
+/** 출력 규칙: 고쳐 쓸 수 있다. 기본 규칙 그대로면 장면 수 · 그림 위치 · 형식에 맞춰 저절로 바뀐다 */
+function RulesBox({ d, k, note, def, redo }: { d: PromptDraft; k: 'analysisRules' | 'planRules'; note: string; def: string; redo: () => void }) {
+  const custom = d[k].trim() !== def.trim();
+  return <details className="sb-fold" open={custom}><summary>{t('scenebook.pr.rules')}{custom ? <em className="sb-badge">{t('scenebook.org.rules.custom')}</em> : null}</summary><p className="hint">{note} {t('scenebook.org.rules.hint')}</p>
+    <Area obj={d} k={k} label={t('scenebook.pr.rules')} rows={10} />
+    <div className="row"><Btn label={t('scenebook.org.rules.reset')} ic="refresh" cls="ghost" disabled={!custom} onClick={() => { d[k] = def; redo(); }} /></div></details>;
+}
+function PromptPane({ d, hold, lean, defs }: { d: PromptDraft; hold: { at: number; redo: () => void }; lean: boolean; defs: Record<Kind, string> }) {
+  const [at, setAt] = useState(hold.at), [ver, setVer] = useState(0), redo = () => setVer(v => v + 1);
+  hold.at = at; hold.redo = redo;
   const views: [string, () => ReactNode][] = [
     [t('scenebook.style'), () => <><Area obj={d} k="style" label={t('scenebook.pr.mainPrompt')} rows={5} ph="watercolor, soft lighting …" /><Area obj={d} k="negative" label={t('scenebook.uc')} rows={3} /><Chk label={t('scenebook.qualityAuto')} checked={d.quality} onChange={v => { d.quality = v; }} /><p className="hint">{t('scenebook.pr.styleHint')}</p></>],
-    [t('scenebook.manual'), () => <><Area obj={d} k="analysisPrompt" label={t('scenebook.pr.analysisLabel')} rows={16} /><p className="hint">{t('scenebook.pr.analysisVars')}</p><Rules note={t('scenebook.pr.analysisRulesNote')} txt={Illust.analysisRules()} /></>],
-    [t('scenebook.pr.injection'), () => <><p className="hint">{t('scenebook.pr.injectionHint')}</p><Area obj={d} k="planPrompt" label={t('scenebook.pr.planLabel')} rows={16} /><p className="hint">{t('scenebook.pr.planHint')}</p><Rules note={t('scenebook.pr.planRulesNote')} txt={lean ? t('scenebook.pr.leanNoRules') : Illust.outputRules()} /></>],
+    [t('scenebook.manual'), () => <><SavedPrompts kind="analysis" d={d} redo={redo} /><Area obj={d} k="analysisPrompt" label={t('scenebook.pr.analysisLabel')} rows={16} /><p className="hint">{t('scenebook.pr.analysisVars')}</p><RulesBox d={d} k="analysisRules" note={t('scenebook.pr.analysisRulesNote')} def={defs.analysis} redo={redo} /></>],
+    [t('scenebook.pr.injection'), () => <><SavedPrompts kind="plan" d={d} redo={redo} /><p className="hint">{t('scenebook.pr.injectionHint')}</p><Area obj={d} k="planPrompt" label={t('scenebook.pr.planLabel')} rows={16} /><p className="hint">{t('scenebook.pr.planHint')}</p>
+      {lean ? <p className="hint">{t('scenebook.pr.leanNoRules')}</p> : <RulesBox d={d} k="planRules" note={t('scenebook.pr.planRulesNote')} def={defs.plan} redo={redo} />}</>],
   ];
   return <>
     <div className="tabs sb-tabs">{views.map(([l], i) => <button key={i} type="button" className={'tab' + (i === at ? ' on' : '')} onClick={() => setAt(i)}>{l}</button>)}</div>
     <div className="col" key={`${at}-${ver}`}>{views[at][1]()}</div>
   </>;
 }
+/** 지시문 값 그대로 (기본 지시문 · 기본 규칙이면 '') — 지시문 세트 비교 · 저장에 쓴다 */
+export function promptValues(c = Illust.cfg()) {
+  return { analysisPrompt: c.analysisPrompt || '', analysisRulesText: c.analysisRulesText || '', planPrompt: c.planPrompt || '', planRulesText: c.planRulesText || '' };
+}
 export function promptEditor(startAt = 0, onApplied: () => void = () => { }) {
   const c = Illust.cfg(), { PLAN_PROMPT, LEAN_PROMPT, ANALYSIS_PROMPT } = IL, DEF_PLAN = c.leanPrompt ? LEAN_PROMPT : PLAN_PROMPT;
-  const d: PromptDraft = { style: c.style || '', negative: c.negative || '', quality: !!c.quality, analysisPrompt: c.analysisPrompt || ANALYSIS_PROMPT, planPrompt: c.planPrompt || DEF_PLAN };
+  const defs: Record<Kind, string> = { analysis: Illust.analysisRules(), plan: Illust.outputRules() };
+  const d: PromptDraft = { style: c.style || '', negative: c.negative || '', quality: !!c.quality, analysisPrompt: c.analysisPrompt || ANALYSIS_PROMPT, planPrompt: c.planPrompt || DEF_PLAN, analysisRules: c.analysisRulesText || defs.analysis, planRules: c.planRulesText || defs.plan };
   const hold = { at: startAt, redo: () => { } };
   const read = () => {
     for (const [k, name] of [['analysisPrompt', t('scenebook.pr.analysisName')], ['planPrompt', t('scenebook.pr.planName')]] as ['analysisPrompt' | 'planPrompt', string][]) {
@@ -43,15 +74,17 @@ export function promptEditor(startAt = 0, onApplied: () => void = () => { }) {
       if (d[k] && !d[k].includes('{{data}}')) throw new Error(t('scenebook.pr.needData', { name }));
       const unknown = [...d[k].matchAll(/\{\{(\w+)\}\}/g)].map(x => x[1]).filter(x => !['maxScenes', 'playerRule', 'modelRule', 'direction', 'data'].includes(x)); if (unknown.length) throw new Error(t('scenebook.pr.unknownVar', { name, list: unknown.join(', ') }));
     }
+    for (const k of ['analysisRules', 'planRules'] as const) if (d[k].length > 30000) throw new Error(t('scenebook.pr.tooLong', { name: t('scenebook.pr.rules') }));
     if (d.planPrompt && !d.planPrompt.includes('<!--scenebook')) throw new Error(t('scenebook.pr.needComment'));
-    return { style: d.style.trim(), negative: d.negative.trim(), quality: !!d.quality, analysisPrompt: d.analysisPrompt === ANALYSIS_PROMPT ? '' : d.analysisPrompt, planPrompt: d.planPrompt === DEF_PLAN ? '' : d.planPrompt };
+    const rules = (v: string, def: string) => v.trim() === def.trim() || !v.trim() ? '' : v;
+    return { style: d.style.trim(), negative: d.negative.trim(), quality: !!d.quality, analysisPrompt: d.analysisPrompt === ANALYSIS_PROMPT ? '' : d.analysisPrompt, planPrompt: d.planPrompt === DEF_PLAN ? '' : d.planPrompt, analysisRulesText: rules(d.analysisRules, defs.analysis), planRulesText: rules(d.planRules, defs.plan) };
   };
-  openModal({ title: t('scenebook.prompt'), wide: true, cls: 'col', actions: [
-    { label: t('common.export'), ic: 'import', cls: 'ghost', onclick: () => { try { const v = read(); C.download('scenebook-prompts.json', JSON.stringify({ kind: 'scenebook-prompts', schema: 1, style: v.style, negative: v.negative, quality: v.quality, analysisPrompt: v.analysisPrompt, injectionPrompt: v.planPrompt }, null, 2)); } catch (e) { toast(errText(e), 'err'); } return false; } },
-    { label: t('common.import'), ic: 'upload', cls: 'ghost', onclick: async () => { try { const [f] = await C.pickFiles({ accept: '.json,application/json' }); if (!f) return false; if (f.size > 100000) throw new Error(t('scenebook.pr.pickFile')); const v = JSON.parse(await f.text()) as Record<string, unknown> | null; if (v?.kind !== 'scenebook-prompts') throw new Error(t('scenebook.pr.notFile')); Object.assign(d, { style: String(v.style || ''), negative: String(v.negative || ''), quality: !!v.quality, analysisPrompt: String(v.analysisPrompt || '') || ANALYSIS_PROMPT, planPrompt: String(v.injectionPrompt || v.planPrompt || '') || DEF_PLAN }); hold.redo(); toast(t('scenebook.pr.loaded')); } catch (e) { toast(errText(e), 'err'); } return false; } },
+  openModal({ title: t('scenebook.prompt'), wide: true, cls: 'col sb-pick-scope', actions: [
+    { label: t('common.export'), ic: 'import', cls: 'ghost', onclick: () => { try { const v = read(); C.download('scenebook-prompts.json', JSON.stringify({ kind: 'scenebook-prompts', schema: 1, style: v.style, negative: v.negative, quality: v.quality, analysisPrompt: v.analysisPrompt, injectionPrompt: v.planPrompt, analysisRules: v.analysisRulesText, injectionRules: v.planRulesText }, null, 2)); } catch (e) { toast(errText(e), 'err'); } return false; } },
+    { label: t('common.import'), ic: 'upload', cls: 'ghost', onclick: async () => { try { const [f] = await C.pickFiles({ accept: '.json,application/json' }); if (!f) return false; if (f.size > 100000) throw new Error(t('scenebook.pr.pickFile')); const v = JSON.parse(await f.text()) as Record<string, unknown> | null; if (v?.kind !== 'scenebook-prompts') throw new Error(t('scenebook.pr.notFile')); Object.assign(d, { style: String(v.style || ''), negative: String(v.negative || ''), quality: !!v.quality, analysisPrompt: String(v.analysisPrompt || '') || ANALYSIS_PROMPT, planPrompt: String(v.injectionPrompt || v.planPrompt || '') || DEF_PLAN, analysisRules: String(v.analysisRules || '') || defs.analysis, planRules: String(v.injectionRules || '') || defs.plan }); hold.redo(); toast(t('scenebook.pr.loaded')); } catch (e) { toast(errText(e), 'err'); } return false; } },
     { label: t('scenebook.pr.default'), cls: 'ghost', onclick: () => { if (hold.at === 2) d.planPrompt = DEF_PLAN; else d.analysisPrompt = ANALYSIS_PROMPT; hold.redo(); toast(t('scenebook.pr.defaultLoaded')); return false; } },
     { label: t('common.apply'), cls: 'primary', onclick: () => { try { Illust.saveCfg(read()); onApplied(); toast(t('scenebook.pr.saved'), 'ok'); } catch (e) { toast(errText(e), 'err'); return false; } } }] },
-    () => <PromptPane d={d} hold={hold} lean={!!c.leanPrompt} />);
+    () => <PromptPane d={d} hold={hold} lean={!!c.leanPrompt} defs={defs} />);
 }
 
 // ════════ 사용법 ════════
@@ -106,7 +139,6 @@ function ImageImport({ box, onApplied, hold }: { box: Box; onApplied: () => void
         const name = (await promptBox(t('scenebook.img.presetName'), got?.name || ''))?.trim().slice(0, 60); if (!name) return;
         const list = Illust.cfg().presets || [], same = list.some(p => p.name === name);
         if (same && !(await confirmBox(t('scenebook.studio.preset.overwriteAsk', { name }), t('scenebook.studio.preset.overwrite')))) return;
-        if (!same && list.length >= 30) throw new Error(t('scenebook.studio.preset.max'));
         const config = pickKeys(importedConfig(Illust.genConfig(), r, { model: pick.current.model, relax: large && pick.current.relax, forScene: false }), IL.RENDER_KEYS) as GenConfig;
         Illust.saveCfg({ presets: same ? list.map(p => p.name === name ? { ...p, config } : p) : [...list, { name, config }] }); toast(t('scenebook.img.presetSaved', { name }), 'ok');
       })} />
