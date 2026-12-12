@@ -16,6 +16,10 @@ import { isOocText, looksOocReply, attributeQuote } from '../stage';
 import { parseStoryDate } from '../calendar';
 import type { Usage } from '../craft';
 import { t } from '../../i18n';
+import { replyHead, errorHead } from '../loose';
+/** 기록이 왜 실패했는지 — 「모델 응답 오류」만으로는 빈 답(검열 · 차단)인지 형식이 깨진 건지 알 길이 없다 */
+const failWhyOf = (raw: unknown) => { const head = replyHead(raw); return head ? t('memoria.engine.turn.badJson', { head }) : t('memoria.engine.turn.emptyReply'); };
+const connWhyOf = (e: unknown) => t('memoria.engine.turn.connError', { msg: errorHead(e) || t('memoria.engine.turn.noReason') });
 import { applyUndo } from './undo';
 import { cueFromQuestion } from './forgot';
 
@@ -92,7 +96,7 @@ export interface Part1 {
   waiting(): { task: string; ms: number } | null;
   /** 「그만 기다리기」 — 기다리는 호출을 모두 놓는다. 반환: 놓은 수 */
   stopWaiting(): number;
-  callJson(chat: ChatM | null | undefined, system: string, user: string, maxTokens?: number, signal?: AbortSignal, task?: CallTask, note?: { replied?: boolean; cut?: boolean; slip?: boolean; help?: string }): Promise<ReturnType<typeof parseLoose>>;
+  callJson(chat: ChatM | null | undefined, system: string, user: string, maxTokens?: number, signal?: AbortSignal, task?: CallTask, note?: { replied?: boolean; cut?: boolean; slip?: boolean; help?: string; why?: string }): Promise<ReturnType<typeof parseLoose>>;
   enqueue<T>(fn: () => T | PromiseLike<T>): Promise<T>;
   perspective(mem?: Mem | null): string;
   isSharedPerspective(v: string | undefined): boolean;
@@ -293,7 +297,7 @@ export const part1: Part1 & ThisType<MemoryApi> = {
     let err = null, unread = false;   // unread: 답은 왔는데 읽지 못한 적이 있다 (연결 오류로 다시 보낸 것과 가른다)
     for (let attempt = 0; attempt < 3; attempt++) {   // 읽지 못한 답 · API 오류(순간 혼잡 · 속도 제한) 모두 간격을 두고 세 번까지
       if (attempt) await new Promise(r => setTimeout(r, attempt * 2500));
-      let j = null; try { const read = parseLooseEx(await this.call(chat, system + (attempt ? '\n\nFORMAT WARNING: the previous reply could not be parsed. Respond with EXACTLY ONE minified JSON object — no code fences, no commentary, nothing before "{" or after "}".' + (note?.help || '') : ''), user, maxTokens, signal, task)); j = read.value; err = null; if (!j) unread = true; if (note) { note.replied = true; if (j) note.cut = read.cut; if (j && (read.mended || unread)) note.slip = true; } } catch (e: any) { if (e.name === 'AbortError' || signal?.aborted || e?.cancelled) throw e; err = e; console.warn(`[장기기억] 사서 호출 실패 (${attempt + 1}/3)`, e); }   // 그만 기다리기로 놓은 호출은 다시 보내지 않는다
+      let j = null; try { const raw = await this.call(chat, system + (attempt ? '\n\nFORMAT WARNING: the previous reply could not be parsed. Respond with EXACTLY ONE minified JSON object — no code fences, no commentary, nothing before "{" or after "}".' + (note?.help || '') : ''), user, maxTokens, signal, task), read = parseLooseEx(raw); j = read.value; err = null; if (!j) { unread = true; if (note) note.why = failWhyOf(raw); } if (note) { note.replied = true; if (j) note.cut = read.cut; if (j && (read.mended || unread)) note.slip = true; } } catch (e: any) { if (e.name === 'AbortError' || signal?.aborted || e?.cancelled) throw e; err = e; console.warn(`[장기기억] 사서 호출 실패 (${attempt + 1}/3)`, e); if (note) note.why = connWhyOf(e); }   // 그만 기다리기로 놓은 호출은 다시 보내지 않는다
       if (j) return j;
     }
     if (err) throw err;

@@ -355,13 +355,15 @@ export function setupMemoria() {
   // 컨텍스트 여유가 모자라 최근 대화 원문이 프롬프트에서 통째로 빠졌으면 알린다 — 그러면 모델이 장부만 보고 몇 턴 전 장면으로 되돌아간다.
   // 장부 예산은 사용자가 정한 그대로 둔다 (자동으로 줄이지 않는다). 열 초에 한 번까지
   let starvedAt = 0;
-  on('prompt:ready', async (d?: { messages?: { role?: string; src?: string }[]; chat?: ChatM; type?: string }) => {
+  on('prompt:ready', async (d?: { messages?: { role?: string; src?: string; content?: unknown }[]; chat?: ChatM; type?: string }) => {
     try {
       if (!M.cfg().enabled || !d?.chat?.id || !Array.isArray(d.messages) || Date.now() - starvedAt < 10000) return;
       const packed = M.last(d.chat.id)?.tokens || 0; if (!(packed > 0)) return;
       if (d.messages.some(m => m?.src === 'history' && m.role === 'assistant')) return;
       const msgs = await core.S.msgs(d.chat.id), end = (d.type === 'regen' || d.type === 'swipe') && msgs[msgs.length - 1]?.role === 'assistant' ? msgs.length - 1 : msgs.length;
       if (!msgs.slice(0, end).some(m => m && m.role === 'assistant' && !m.hidden && core.msgText(m).trim())) return;
+      // 역할로만 보지 않는다 — 대화를 한 덩어리 user 메시지로 합치거나 매크로로 싣는 프리셋은 assistant 역할이 없어도 원문이 들어 있다
+      if (recentSeen(d.messages.map(m => m?.content), msgs.slice(0, end).filter(m => m && (m.role === 'user' || m.role === 'assistant') && !m.hidden).map(m => core.msgText(m)))) return;
       starvedAt = Date.now();
       M.logActivity('error', t('memoria.feat.starvedLog', { n: packed.toLocaleString() }));
       toast(t('memoria.feat.starved'), 'err');
@@ -383,4 +385,12 @@ export function openNow(chat: ChatM) {
     try { ensureCfg(); await (Memory as unknown as { applyBundleForChat?(c: ChatM): unknown }).applyBundleForChat?.(chat); } catch (e) { console.warn('[장기기억]', e); }
     memMod.catchUpOpen(chat); memMod.catchUpOwed(); setFocus(chat.id); setTimeout(queueDecorate, 300); warmAddress(chat); warmRecall(chat);
   })();
+}
+
+/** 최근 메시지(뒤에서 넷) 가운데 하나라도 그 가운데 30자가 보낸 프롬프트에 실렸는가 — 12자 미만 · 태그는 보지 않는다 */
+export function recentSeen(contents: unknown[], recent: string[]): boolean {
+  const textOf = (c: unknown) => typeof c === 'string' ? c : Array.isArray(c) ? c.map(p => (p as { text?: string } | null)?.text || '').join('\n') : '';
+  const sent = contents.map(textOf).join('\n').replace(/\s+/g, ' ');
+  const tail = recent.filter(t => String(t || '').trim()).slice(-4).map(t => String(t).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim()).filter(t => t.length >= 12);
+  return tail.some(t => { const mid = Math.max(0, Math.floor(t.length / 2) - 15); return sent.includes(t.slice(mid, mid + 30)); });
 }

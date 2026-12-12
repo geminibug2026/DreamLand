@@ -1,1 +1,0 @@
-import{Gx as e,Rb as t,Vb as n}from"./boot-DcCD7Wqz.js";var r=e=>e instanceof Error?e.message:String(e),i=()=>{n.page===`home`?e(`chars`,null):t()};export{i as n,r as t};

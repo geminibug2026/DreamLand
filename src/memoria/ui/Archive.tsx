@@ -65,7 +65,7 @@ function RoomPick({ chats, st }: { chats: ChatM[]; st: St }) {
 /** 걸린 시간 — "45초" · "1분 20초" */
 const fmtWait = (ms: number) => { const sec = Math.round(ms / 1000); return sec < 60 ? t('memoria.archive.wait.sec', { s: sec }) : sec % 60 ? t('memoria.archive.wait.minSec', { m: Math.floor(sec / 60), s: sec % 60 }) : t('memoria.archive.wait.min', { m: Math.floor(sec / 60) }); };
 function Head({ st }: { st: St }) {
-  const M = Memory, cfg = M.cfg(), m = st.mem, failed = m?.turns.filter(t => t.failed).length || 0, unrecorded = m && st.chat && M.unrecordedCount ? M.unrecordedCount(st.chat, m, st.msgs) : 0, busy = M.busy();
+  const M = Memory, cfg = M.cfg(), m = st.mem, failed = m?.turns.filter(t => t.failed).length || 0, failWhy = failed ? m!.turns.filter(t => t.failed && t.error).sort((a, b) => (Number(a.ts) || 0) - (Number(b.ts) || 0)).pop()?.error || '' : '', unrecorded = m && st.chat && M.unrecordedCount ? M.unrecordedCount(st.chat, m, st.msgs) : 0, busy = M.busy();
   // 사서를 기다리는 동안: 지금 하는 일(기록 · 요약 · 정리 · 점검), 15초가 넘으면 걸린 시간. 2분이 넘으면 「그만 기다리기」 — 저절로 끊지는 않는다 (느린 모델은 정상으로도 몇 분 걸린다)
   const wait = cfg.enabled && st.chat ? M.waiting() : null, offer = !!wait && wait.ms >= 120000;
   const waitText = wait ? `${t('memoria.archive.state.task.' + (['record', 'summary', 'light', 'check'].includes(wait.task) ? wait.task : 'record'))}${wait.ms >= 15000 ? ` ${fmtWait(wait.ms)}` : ''}` : '';
@@ -105,6 +105,7 @@ function Head({ st }: { st: St }) {
             {offer ? <button type="button" className="btn ghost" title={t('memoria.archive.wait.stopTitle')} onClick={stopWait}>{t('memoria.archive.wait.stop')}</button> : null}
           </div>
           <span>{m ? t('memoria.archive.head.counts', { turns: m.turns.length, memories: m.memories.length, cast: m.cast.length, canon: m.canon.length, status: m.status.length, pledges: m.pledges.filter(p => p.status === 'active').length, summaries: m.chunks.length + m.arcs.length }) : t('memoria.archive.openChat')}{failed ? <em className="mm-fail">{t('memoria.archive.head.failed', { count: failed })}</em> : null}{unrecorded ? <em className="mm-fail" title={t('memoria.parts.stat.unrecordedTitle')}>{t('memoria.archive.head.unrecorded', { count: unrecorded })}</em> : null}</span>
+          {failWhy ? <span className="mm-fail-why">{t('memoria.archive.head.failWhy', { why: failWhy })}</span> : null}
         </div>
       </div>
       <div className="mm-mode-seg" role="radiogroup" aria-label={t('memoria.mode.aria')}>

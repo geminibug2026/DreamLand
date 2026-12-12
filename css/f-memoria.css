@@ -13,6 +13,7 @@
 .mm-status-line { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .mm-status b { font-weight: 700; font-size: .96em; } .mm-status b em { font-style: normal; color: var(--accent-ink); }
 .mm-status span { font-size: .8em; color: var(--dim); line-height: 1.45; } .mm-status.small { flex: none; } .mm-fail { font-style: normal; color: var(--bad-ink); font-weight: 600; margin-left: 6px; }
+.mm-status .mm-fail-why { color: var(--bad-ink); overflow-wrap: anywhere; }
 .mm-lamp { width: 9px; height: 9px; flex: none; border-radius: 0; background: var(--accent); transform: rotate(45deg); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 20%, transparent); }
 .mm-lamp.off { background: none; border: 1px solid var(--dim); box-shadow: none; } .mm-lamp.busy { animation: mm-pulse 1s ease-in-out infinite; }
 @keyframes mm-pulse { 50% { transform: rotate(45deg) scale(.55); opacity: .45; } }
