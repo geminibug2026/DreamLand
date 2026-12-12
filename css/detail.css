@@ -510,3 +510,6 @@ button.top-room:hover { text-decoration: underline dotted; text-underline-offset
 @media (max-width: 420px) { .rl-kind { padding: 8px; } .rl-kind span { font-size: .72em; } }
 .rl-act .btn.ghost { border: 1px solid var(--line-2, var(--line)); padding-left: 12px; padding-right: 12px; }
 .cf-row .btn { max-width: 100%; white-space: normal; text-align: left; height: auto; min-height: 38px; }
+/* 사람처럼: 답을 기다리는 동안 내 말의 읽음 표시 (1 → 읽음) */
+.msg-head .read-mark { font-style: normal; font-size: .7em; letter-spacing: .04em; color: var(--dim); margin-right: 4px; }
+.msg-head .read-mark.unread { color: var(--accent); font-weight: 700; }

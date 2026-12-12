@@ -1,1 +1,0 @@
-export{a as openArchive}from"./Archive-D_hrYnKo.js";

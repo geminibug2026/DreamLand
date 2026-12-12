@@ -27,6 +27,7 @@ import { readHooks, readMessage, readMsg } from '../tts/Dock';
 import { pickReply, streamReply } from '../reach/route';
 import { applyHtmlLabelsSync, translateMvuData, warmRenderedHtml } from '../translate/mvuTr';
 import { varsOf } from './msgVars';
+import { clearHeld, onSent } from './human';
 
 // ── 방 · 이름 ──
 export const charsOf = (chat: Room): Cast[] => chat.charIds.map(id => S.get('chars', id)).filter((c): c is Cast => !!c);
@@ -565,6 +566,7 @@ async function sendNow(inp: HTMLTextAreaElement) {
   groupAutoRun = 0; clearTimeout(groupAutoTimer);
   // 수동 순서인 그룹 방: 내가 보낸 뒤 아무도 저절로 답하지 않는다 — 입력창의 "다음에 말할 사람"으로 고른다
   if (chat.groupOrder === 'manual' && charsOf(chat).length > 1 && (raw || msgs[msgs.length - 1]?.role === 'user')) return;
+  if (typed && mo('human') && await onSent(chat, msgs)) return;   // 사람처럼: 읽고 나서 · 읽씹했다가 나중에 (src/chat/human.ts)
   void generate('normal', { room: { chat, msgs }, ...(typed ? {} : { forward: true }) });
 }
 // ── 그룹 자동 진행: 답이 끝나면 잠시 뒤 다음 사람이 이어서 말한다 (입력 중이거나 연속 횟수를 채우면 멈춘다) ──
@@ -860,6 +862,7 @@ export async function generate(type: GenType = 'normal', opt: GenOpt = {}): Prom
   const chat = opt.room?.chat || cur.chat, msgs = (opt.room?.msgs || (chat === cur.chat ? cur.msgs : null)) as Msg[];
   if (!chat || !msgs) return;
   const r0 = runs.get(chat.id); if (r0?.busy || r0?.prep) return;   // 이 방이 이미 답을 받는 중 (다른 방은 상관없다)
+  if (chat.held && !opt.held) { if (opt.proactive || opt.chime) return; clearHeld(chat); }   // 기다리는 답이 있다: 먼저 오는 연락은 끼어들지 않고, 내가 직접 받기를 누르면 기다림을 거둔다
   const shown = () => cur.chat === chat;
   if (shown()) clearChoices();
   const E = engine;
@@ -897,7 +900,7 @@ export async function generate(type: GenType = 'normal', opt: GenOpt = {}): Prom
   }
   chat.loreState ||= {}; chat.vars ||= {};
   const pchat: Room = inScene ? Object.assign(Object.create(chat) as Room, { mode: 'rp' as const, sceneLive: true }) : chat, keepPresence = chat.presence;
-  Live.pending = opt.live || null;
+  Live.pending = opt.live || opt.held || null;
   if (pres) chat.presence = { status: pres.status, activity: pres.activity };   // 엔진이 읽는 자리에 지금의 실제 상태(일정 포함)를 잠깐 올려 둔다
   let built;
   try { built = E.buildPrompt({ chat: pchat, char: speaker, chars, persona, preset, msgs, type, commit: true, proactive: !!opt.proactive, forward: !!opt.forward }); } catch (e) { console.error(e); return toast(t('chat.gen.buildFail', { err: errMsg(e) }), 'err'); }

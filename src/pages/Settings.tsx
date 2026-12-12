@@ -10,6 +10,7 @@ import { go } from '../lib/router';
 import { errMsg } from '../editors/refresh';
 import { S } from '../lib/core';
 import { searchCfg } from '../lib/websearch';
+import { MODE_DEFAULTS } from '../lib/live';
 import * as theme from '../lib/theme';
 import * as engine from '../lib/engine';
 import * as core from '../lib/core';
@@ -44,6 +45,7 @@ function SettingsPage() {
   const { Vault, Secrets, DB, download, pickFiles } = core, st = S.settings, F = adv.AF();
   (st as { termLog?: string }).termLog ||= 'full';
   const sc = searchCfg();
+  if (st.modes.human) { const M = st.modes as Record<string, unknown>; for (const k of ['humanLeave', 'humanWait', 'humanRead', 'humanNight']) M[k] ??= MODE_DEFAULTS[k]; }   // 사람처럼: 세부 칸이 기본값을 보이게
   if (F.reasoning && F.reasoning.show === undefined) F.reasoning.show = true;   // 생각 과정: 기본은 보임
   const refresh = useBump(), timer = useRef(0);
   useEffect(() => () => clearTimeout(timer.current), []);
@@ -68,6 +70,10 @@ function SettingsPage() {
       { k: 'modes.auto', label: t('settings.chat.auto'), type: 'check' }, { k: 'modes.autoMinutes', label: t('settings.chat.autoMinutes'), type: 'num', min: 1, half: true },
       { k: 'autoScroll', label: t('settings.chat.autoScroll'), type: 'check' }]} onChange={apply} />
       <p className="hint">{t('settings.chat.lookBefore')}<a href="#" onClick={e => { e.preventDefault(); go('themes'); }}>{t('settings.chat.lookLink')}</a>{t('settings.chat.lookAfter')}</p></div>
+    <div className="card"><Form obj={st} defs={[{ section: t('chat.human.section') }, { k: 'modes.human', label: t('chat.human.on'), type: 'check', hint: t('chat.human.onHint') },
+      !!st.modes.human && { k: 'modes.humanLeave', label: t('chat.human.leave'), type: 'num', min: 0, max: 90, ph: '25', half: true }, !!st.modes.human && { k: 'modes.humanWait', label: t('chat.human.wait'), ph: '3-30', half: true },
+      !!st.modes.human && { el: <small className="hint">{t('chat.human.leaveHint')}</small> },
+      !!st.modes.human && { k: 'modes.humanRead', label: t('chat.human.read2'), type: 'check' }, !!st.modes.human && { k: 'modes.humanNight', label: t('chat.human.night'), type: 'check' }]} onChange={() => { apply(); refresh(); }} /></div>
     <div className="card"><Form obj={st} defs={[{ section: t('websearch.section') },
       { k: 'search.mode', label: t('websearch.mode'), type: 'select', half: true, opts: [['off', t('websearch.mode.off')], ['auto', t('websearch.mode.auto')]] },
       { k: 'search.provider', label: t('websearch.provider'), type: 'select', half: true, opts: [['ddg', 'DuckDuckGo'], ['wiki', t('websearch.provider.wiki')], ['searxng', 'SearXNG']] },

@@ -5,6 +5,7 @@ import { flushSync } from 'react-dom';
 import { Btn, Icon } from '../kit';
 import { orderHooks } from '../chat/order';
 import { bump, cur, runs, ui, useCh } from '../chat/store';
+import { resume } from '../chat/human';
 import { onChatScroll, releaseView, running, armAuto, assetOwners, catchUp, charsOf, drawDrawer, drawMain, drawSide, fillLate, modeOf, pinBottom, startGrow, truncation } from '../chat/actions';
 import { Side, sideRef } from '../chat/Side';
 import { Dossier, Top } from '../chat/Top';
@@ -126,7 +127,8 @@ function ChatPage({ arg }: { arg?: unknown }) {
       if (!had.assets || !had.mem || !had.illust) fillLate(had, owners);
       emit('chat:open', chat); if (S.chats.some(c => c.temp && c.id !== chat.id)) void sweepTemp(chat.id).then(() => drawSide());   // 다른 방을 열면 임시 채팅은 지운다
       const awayFor = Date.now() - (chat.seenAt || chat.updatedAt || Date.now()); if (chat.unread) { chat.unread = 0; void S.save('chats', chat, true); drawSide(); }
-      if (!(await catchUp(chat, awayFor))) armAuto();
+      if (resume(chat)) armAuto();   // 기다리던 답이 있으면 그것이 먼저다 (사람처럼: src/chat/human.ts)
+      else if (!(await catchUp(chat, awayFor))) armAuto();
       // 예전 꼴로 저장된 긴 방: 한가할 때 미리 조각으로 옮겨 둔다 (처음 보낼 때 목록 전체를 다시 쓰느라 멈추지 않게). 답변 중이면 미룬다
       if (S.splitDue(chat.id)) { const go2 = () => { if (!live || cur.chat !== chat || cur.msgs !== list) return; if (running()) { setTimeout(go2, 3000); return; } void S.putMsgs(chat.id, list).catch(e => console.warn('[메시지 저장]', e)); }; setTimeout(go2, 2500); }
     })();

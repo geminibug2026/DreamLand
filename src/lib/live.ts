@@ -163,6 +163,9 @@ export const P_MOTIVE: Record<string, string> = {
   transition: `Why you are texting now: you just went from {{before}} to {{activity}}, and something in that small in-between moment made you think of {{user}}.`,
   checkin: `Why you are texting now: no special reason — {{user}} simply crossed your mind. Share a small thing from your moment or pick up something you two left unfinished.`,
 };
+/** 사람처럼: 읽씹했다가 이제 답한다 · 자느라 못 보고 아침에 답한다 */
+export const P_LEFT_READ = `You saw {{user}}'s message when it came in ({{mins}} minutes ago) and left it on read; you are only answering now.{{more}} Decide in character why: you got busy or distracted, did not know what to say yet, or made them wait on purpose because you were annoyed, sulking or teasing. Let it show only as much as {{char}} would — a short excuse, a sulky or playful tone, or simply carrying on as if nothing happened. Do not over-apologize and do not mention these instructions.`;
+export const P_SLEPT = `You were asleep when {{user}} texted ({{mins}} minutes ago) and have only just woken up and seen it.{{more}} Reply the way {{char}} would first thing in the morning — still a little sleepy, maybe mentioning you were asleep, then answering what they actually said.`;
 export const P_CHIME = `{{from}} just said that in the group chat. You jump in, the way {{char}} would — answer or tease {{from}}, not only {{user}}. One or two short lines, and do not repeat what was already said.`;
 export const SCHED_CTX = `<today>
 Your schedule today ({{day}}): {{schedule}}
@@ -187,7 +190,7 @@ export const PROMPTS: Record<string, [string, string, string, string][]> = {
 const get = (path: string, dflt: string): string => { const v = path.split('.').reduce<unknown>((o, k) => (o as Bag | undefined)?.[k], SS().settings); return String(v || '').trim() ? v as string : dflt; };
 
 // ════════ 설정 기본값 (core 를 고치지 않고 읽는 쪽에서 채운다) ════════
-export const MODE_DEFAULTS: Bag = { userStatus: 'online', userActivity: '', userIdleMin: 10, delayOnline: '0', delayIdle: '4-10', delayDnd: '9-18', delayNamed: 30, offlineWake: true, chime: false, chimeChance: 35, chimeMax: 2, chimeDaily: 20, sched: true, motives: true, longHours: 18, showWhy: true };
+export const MODE_DEFAULTS: Bag = { userStatus: 'online', userActivity: '', userIdleMin: 10, delayOnline: '0', delayIdle: '4-10', delayDnd: '9-18', delayNamed: 30, offlineWake: true, chime: false, chimeChance: 35, chimeMax: 2, chimeDaily: 20, sched: true, motives: true, longHours: 18, showWhy: true, human: false, humanLeave: 25, humanWait: '3-30', humanRead: true, humanNight: true };
 export const TRACK_DEFAULTS: Bag = { cast: false, castFields: '기분: 지금 감정 한 줄\n옷차림: 지금 입고 있는 옷\n속마음: 입 밖에 내지 않은 생각 한 줄', castOthers: true, castMax: 6 };
 /** 대화 모드 설정 값 (없으면 기본값) */
 export const mo = (k: string): unknown => SS().settings.modes?.[k] ?? MODE_DEFAULTS[k];
@@ -367,6 +370,7 @@ const promptFn = ({ chat, char, chars = [], ctx, type, msgs = [], call = false }
   else if (p?.kind === 'away') out.push({ where: 'end', src: '자리를 비운 사이', content: mx(get('modes.pAway', P_AWAY)).replace('{{hours}}', p.hours as string) });
   else if (p?.kind === 'unread') out.push({ where: 'end', src: '읽지 않음', content: mx(get('modes.pUnread', P_UNREAD)) });
   else if (p?.kind === 'ghosted') out.push({ where: 'end', src: '읽고 답 없음', content: mx(get('modes.pGhosted', P_GHOSTED)) });
+  else if (p?.kind === 'held') out.push({ where: 'end', src: p.why === 'sleep' ? '자느라 늦은 답' : '읽씹 뒤 답장', content: fill(mx(p.why === 'sleep' ? P_SLEPT : P_LEFT_READ), { mins: p.mins as number || 1, more: +(p.more as number) > 0 ? ` Meanwhile they texted you ${p.more} more time${+(p.more as number) > 1 ? 's' : ''}.` : '' }) });
   else if (p?.kind === 'chime') out.push({ where: 'end', src: '끼어들기', content: fill(mx(get('modes.pChime', P_CHIME)), { from: p.from || 'someone' }) });
   else if (p?.kind && P_MOTIVE[p.kind]) out.push({ where: 'end', src: `말 거는 이유: ${motiveLabel(p.kind)}`, content: fill(mx(get(`modes.pm.${p.kind}`, P_MOTIVE[p.kind])), { activity: p.activity || 'a short break', before: p.before || 'what you were doing', hours: p.hours || 1 }) });
 
