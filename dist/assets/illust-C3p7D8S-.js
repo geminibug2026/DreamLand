@@ -1,0 +1,1 @@
+export{C_ as Illust,I_ as assetsArrived}from"./boot-COP6jEdp.js";

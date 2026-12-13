@@ -348,5 +348,19 @@ export async function run() {
     root.unmount();
     host.remove();
   }
+  const archive = empty('tests');
+  archive.speakerRev = 1;
+  archive.cast = [{ name: '해원' }, { name: '윤서' }];
+  const scene = make('scene', 'assistant', '해원이 말했다. “여기서 기다릴게.”\n\n윤서는 고개를 끄덕였다.\n해원이 말했다. “곧 돌아올게.” 윤서의 눈이 커졌다.');
+  archive.turns = [{ msgId: scene.id, beats: [{ by: '윤서', q: '곧 돌아올게.' }] }];
+  archive.memories = [false, true].map(manual => ({ turn: 0, by: '윤서', quote: '여기서 기다릴게.', manual }));
+  check(!engine.repairNarratedSpeakers(archive, []) && archive.speakerRev === 1, '원문이 열릴 때까지 대기');
+  check(engine.repairNarratedSpeakers(archive, [scene]) === 2, '기억과 장면 대사 모두 정정');
+  check(archive.turns[0].beats[0].by === '해원' && archive.memories[0].by === '해원', '다음 문단과 소유격 제외');
+  check(archive.memories[1].by === '윤서' && !engine.repairNarratedSpeakers(archive, [scene]), '수동 편집 보존과 중복 실행 방지');
+  archive.speakerRev = 1;
+  archive.memories[0].by = '윤서';
+  normal.repairNarratedSpeakers(archive, [scene]);
+  check(archive.memories[0].by === '해원', '일반 대화 화자 정정');
   return results;
 }

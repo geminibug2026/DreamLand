@@ -25,7 +25,7 @@ import { cueFromQuestion } from './forgot';
 
 /** 원본 인물 편집 창의 칸 이름 — 값이 이걸로 시작하면 다른 칸의 줄이 잘못 들어온 것이다 */
 const EDIT_LABEL_RE = /^\s*(?:역할|나이|직업|외모|말투|바탕|별칭|특성|관계|달라진 점|남긴 말)\s*[:：]/;
-import { cutReply, dropTies, hostNoteOf, liftTies, moveTies } from './ties';
+import { cutReply, dropTies, hostOf, hostNoteOf, liftTies, moveTies } from './ties';
 import { regroupTypes } from '../ties';
 import { on as onEvent } from '../../lib/core';
 
@@ -411,7 +411,9 @@ export const part1: Part1 & ThisType<MemoryApi> = {
     const restamped = this.repairStatusStamps(mem, msgs);
     if (restamped) { this.logActivity('update', t('memoria.engine.log.restamped', { n: restamped })); changed = true; }
     // 대화마다 한 번: 소설 모드에서 잘못 붙은 "누가 한 말" 다시 가리기 · 인물 카드에 밀려 적힌 칸 걷어 내기
+    const oldSpeakerRev = mem.speakerRev;
     const respoken = this.repairNarratedSpeakers(mem, msgs);
+    if (mem.speakerRev !== oldSpeakerRev) changed = true;
     if (respoken) { this.logActivity('update', t('memoria.engine.log.respoken', { n: respoken })); changed = true; }
     if ((mem.castRev || 0) < 2) { const cleaned = this.cleanCastFields(mem); mem.castRev = 2; changed = true; if (cleaned) this.logActivity('update', t('memoria.engine.log.castCleaned', { n: cleaned })); }
     // 서고 v2.31.7: 원본(실리태번 확장)의 인물 편집 창에서 빈 칸이 다음 줄을 삼켜 생긴 값("별칭: 특성: 능청스러움, 단호함 …") — 가져온 서고에 남아 있으면 걷는다 (직접 고친 카드에만 생기는 것이라 그런 카드도 본다)
@@ -444,29 +446,44 @@ export const part1: Part1 & ThisType<MemoryApi> = {
     return changed;
   },
   reconcileWithChat(mem, msgs) { return this.reconcile(mem, msgs); },
-  /**
-   * 소설 모드에서 인용한 말에 붙은 "누가 한 말"을 다시 가린다 (대화마다 한 번).
-   * 전에는 글에 말한 사람이 적히지 않은 대사를 전부 메시지를 쓴 카드 주인의 말로 적었다 — 상대가 한 말까지 카드 주인의 말로 실렸다.
-   * 그 답변(묶어 기록했으면 함께 든 메시지까지)을 다시 읽어 글에 적힌 화자가 있으면 그 사람으로 고치고, 없으면 이름을 뗀다 (틀린 이름보다 없는 편이 낫다). 반환: 고친 수
-   */
+  /** 기억과 장면에 남은 인용의 화자를 원문으로 한 번 다시 가린다. 직접 편집했거나 불확실하면 보존한다. */
   repairNarratedSpeakers(mem, msgs) {
-    if ((mem.speakerRev || 0) >= 1 || this.perspective(mem) !== NARRATOR) return 0;
-    if (mem.turns.length && !(msgs || []).length) return 0;   // 대화를 아직 못 읽었다 — 다음에 한다
-    const byId = new Map((msgs || []).map(m => [m.id, m])), people = mem.cast.filter(c => !c.disabled).map(c => ({ name: c.name, forms: c.aka || [] }));
+    if ((mem.speakerRev || 0) >= 2 || !msgs?.length || !mem.turns.length) return 0;
+    const chat = S.get('chats', mem.id), narrated = this.perspective(mem) === NARRATOR;
+    const host = hostOf(this, chat, mem).many, solo = !!chat && chat.charIds.length <= 1 && !host && !narrated;
+    const people = mem.cast.filter(c => !c.disabled).map(c => ({ name: c.name, forms: c.aka || [] }));
+    const at = new Map(msgs.map((m, i) => [m.id, i]));
+    const name = (m: Msg) => this.canonName(mem, m.name || (m.role === 'user' ? S.persona(chat)?.name : S.get('chars', m.charId)?.name) || '');
     let fixed = 0;
+    const fix = (row: { by?: string; to?: string }, quote: string, turn: Mem['turns'][number], id?: string) => {
+      const ids = new Set([id, turn.msgId, ...(turn.parts || []).map(([key]) => key).reverse()]);
+      for (const key of ids) {
+        const i = key && at.get(key);
+        if (typeof i !== 'number') continue;
+        const m = msgs[i];
+        if (m.role === 'system' || this.isSideMessage(m)) continue;
+        const user = m.role === 'user';
+        const other = user ? msgs[i + 1] : this.findPrecedingUserMessage(msgs, i);
+        if (!user && other) ids.add(other.id);
+        const author = narrated || (host && !user) ? '' : name(m);
+        const partner = solo && other && other.role === (user ? 'assistant' : 'user') ? name(other) : '';
+        const r = attributeQuote(visibleProse(msgText(m)), quote, { author, people, partner });
+        if (!r.found) continue;
+        if (!r.by) return;
+        const by = this.canonName(mem, r.by), target = r.to && this.canonName(mem, r.to);
+        const to = target && ekey(target) !== ekey(by) ? target : '';
+        if (!by || (by === row.by && to === (row.to || ''))) return;
+        row.by = by;
+        if (to) row.to = to; else delete row.to;
+        fixed++;
+        return;
+      }
+    };
     for (const m of mem.memories) {
-      if (!m.by || !m.quote || m.manual || m.turn == null) continue;
-      const turn = mem.turns[m.turn], ids = [m.msgId, turn?.msgId, ...(Array.isArray(turn?.parts) ? turn!.parts!.map(p => p[0]) : [])].filter((x): x is string => !!x);
-      let r: { by: string; to: string; found: boolean } | null = null;
-      for (const id of new Set(ids)) { const src = byId.get(id); if (!src) continue; try { r = attributeQuote(visibleProse(msgText(src)), m.quote, { author: '', people, partner: '' }); } catch { r = null; } if (r?.found) break; }
-      if (!r?.found) continue;
-      const by = r.by ? this.canonName(mem, r.by) : '', to = by && r.to && ekey(r.to) !== ekey(by) ? this.canonName(mem, r.to) : '';
-      if (by === m.by && (to || '') === (m.to || '')) continue;
-      if (by) m.by = by; else delete m.by;
-      if (to) m.to = to; else delete m.to;
-      fixed++;
+      if (!m.manual && m.by && m.quote && m.turn != null && mem.turns[m.turn]) fix(m, m.quote, mem.turns[m.turn], m.msgId);
     }
-    mem.speakerRev = 1;
+    for (const turn of mem.turns) for (const beat of turn.beats || []) if (beat?.by && beat.q) fix(beat, beat.q, turn);
+    mem.speakerRev = 2;
     return fixed;
   },
   /**

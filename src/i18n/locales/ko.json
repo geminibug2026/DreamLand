@@ -7093,7 +7093,7 @@
   "memoria.engine.ledger.why.drift": "달라진 줄이 많아짐",
   "memoria.engine.ledger.why.age": "정해 둔 턴 수가 지남",
   "memoria.engine.log.restamped": "상태창이 아닌 줄(문자 · 소품 표식)에서 읽혀 있던 시간 · 장소를 {n}턴에서 지웠어요",
-  "memoria.engine.log.respoken": "소설 모드에서 말한 사람이 잘못 붙어 있던 인용 {n}개를 다시 가렸어요",
+  "memoria.engine.log.respoken": "말한 사람이 잘못 붙어 있던 인용 {n}개를 다시 가렸어요",
   "memoria.engine.log.castCleaned": "인물 카드 {n}장에서 다른 칸의 내용이 섞여 든 이름 · 나이 · 달라진 점과 겹친 특성을 걷어 냈어요",
   "memoria.engine.log.castSwallowed": "인물 카드 {n}장에서 편집할 때 다른 칸의 글이 잘못 들어간 값을 걷어 냈어요",
   "memoria.engine.log.forgotUnpinned": "「잊은 것 찾기」가 고정해 둔 기억 {n}개의 고정을 풀고, 물음의 낱말을 단서로 달았어요",

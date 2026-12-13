@@ -7093,7 +7093,7 @@
   "memoria.engine.ledger.why.drift": "变动的行过多",
   "memoria.engine.ledger.why.age": "已超过设定的轮数",
   "memoria.engine.log.restamped": "已清除 {n} 个回合中从非状态栏行（短信、道具标记）读出的时间和地点",
-  "memoria.engine.log.respoken": "重新判定了小说模式下说话人标错的 {n} 条引用",
+  "memoria.engine.log.respoken": "重新判定了说话人标错的 {n} 条引用",
   "memoria.engine.log.castCleaned": "整理了 {n} 张人物卡：清除了从其他栏混入的别名、年龄和变化，并合并了重复的特质",
   "memoria.engine.log.castSwallowed": "清除了 {n} 张人物卡上编辑时从其他栏误入的内容",
   "memoria.engine.log.forgotUnpinned": "解除了「查找遗忘」固定的 {n} 条记忆，改为把问题里的词加为线索",

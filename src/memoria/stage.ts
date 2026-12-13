@@ -93,10 +93,10 @@ export function dialogueBits(text: unknown): string[] { return dialogueSpans(tex
 
 /** 대사 바로 뒤의 서술에서 말한 사람을 찾는다 — '"…" 아리아가 말했다' · '"…" said Mina' · '"…" Mina said' */
 function speakerAfter(after: string, people: AddressPerson[]): string {
-    const a = after.replace(/^[\s,.]+/, '').slice(0, 40), la = lowc(a);
+    const a = after.replace(/^[ \t,.]+/, '').slice(0, 40).split(/\r?\n/)[0], la = lowc(a);
     for (const p of people) for (const f of [p.name, ...p.forms]) {
         const lf = lowc(f); if (lf.length < 2) continue;
-        if (la.startsWith(lf) && /^(?:이|가|은|는|도|의|께서|,|\s+(?:said|asked|says|asks|replied|whispered|shouted)\b)/.test(a.slice(f.length))) return p.name;
+        if (la.startsWith(lf) && /^(?:이|가|은|는|도|께서|,|\s+(?:said|asked|says|asks|replied|whispered|shouted)\b)/.test(a.slice(f.length))) return p.name;
         if (new RegExp(`^(?:said|asked|says|asks|replied|whispered|shouted)\\s+${lf.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\p{L}\\p{N}])`, 'iu').test(a)) return p.name;
     }
     return '';
