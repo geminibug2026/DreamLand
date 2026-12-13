@@ -513,3 +513,4 @@ button.top-room:hover { text-decoration: underline dotted; text-underline-offset
 /* 사람처럼: 답을 기다리는 동안 내 말의 읽음 표시 (1 → 읽음) */
 .msg-head .read-mark { font-style: normal; font-size: .7em; letter-spacing: .04em; color: var(--dim); margin-right: 4px; }
 .msg-head .read-mark.unread { color: var(--accent); font-weight: 700; }
+.find-item span { overflow-wrap: anywhere; } .find-item mark { background: color-mix(in srgb, var(--accent-ink) 22%, transparent); color: inherit; border-radius: 3px; }

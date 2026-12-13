@@ -1,6 +1,7 @@
 // 대화 메뉴 · 그룹 만들기 · 상태 메뉴 · 이 대화에서 찾기 · 이 방의 시각
 import { editSchedule } from '../schedule/Editor';
-import { useReducer, useState } from 'react';
+import { usePaged } from '../ui/Pager';
+import { useMemo, useReducer, useState } from 'react';
 import { charPicker, confirmBox, menu, openModal, promptBox, toast, type MenuItem, type ModalHandle } from '../ui';
 import { cur, runs, ui } from './store';
 import { charsOf, drawMain, drawSide, jumpTo, modeOf, presenceOf, renameRoom, talkProseOf, titleOf } from './actions';
@@ -88,11 +89,48 @@ export function groupDialog() {
 
 function Find({ close }: { close: () => void }) {
   const [q, setQ] = useState('');
-  const term = q.trim().toLowerCase();
-  const hits = term ? cur.msgs.map((x, i) => ({ x, i, t: msgText(x) })).filter(o => o.t.toLowerCase().includes(term)).slice(-80).reverse() : null;
-  return <div className="col"><input className="inp" placeholder={t('chat.find.placeholder')} value={q} onChange={e => setQ(e.target.value)} />
-    <div className="find-list">{hits && (hits.length ? hits.map(o => { const at = o.t.toLowerCase().indexOf(term); return <button className="find-item" key={o.x.id} onClick={() => { close(); jumpTo(o.x); }}>
-      <b>{`${String(o.i + 1).padStart(3, '0')} · ${o.x.role === 'user' ? S.persona(cur.chat).name : (o.x.name || t('chat.find.narrator'))}`}</b><span>{(at > 30 ? '…' : '') + o.t.slice(Math.max(0, at - 30), at + 90).replace(/\s+/g, ' ')}</span></button>; }) : <p className="dim">{t('chat.find.none')}</p>)}</div></div>;
+  const [speaker, setSpeaker] = useState('');
+  const [oldest, setOldest] = useState(false);
+  const term = q.trim();
+  const msgs = cur.msgs;
+  const rows = useMemo(() => {
+    const me = S.persona(cur.chat).name;
+    return msgs.map((x, i) => ({
+      x, i, name: x.role === 'user' ? me : x.role === 'system' ? t('chat.find.narrator') : x.name || t('chat.find.narrator'),
+    }));
+  }, [msgs, msgs.length]);
+  const speakers = useMemo(() => Array.from(new Set(rows.map(r => r.name))), [rows]);
+  const hits = useMemo(() => {
+    if (!term && !speaker) return [];
+    const pattern = term ? new RegExp(term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'iu') : null;
+    const found = rows.flatMap(r => {
+      if (speaker && r.name !== speaker) return [];
+      const body = msgText(r.x);
+      const match = pattern?.exec(body);
+      if (pattern && !match) return [];
+      const at = match?.index ?? 0;
+      return [{ ...r, body, at, end: at + (match?.[0].length ?? 0) }];
+    });
+    return oldest ? found : found.reverse();
+  }, [rows, term, speaker, oldest]);
+  const pg = usePaged(hits, { id: 'chatFind', resetKey: hits });
+  return <div className="col">
+    <input className="inp" autoFocus placeholder={t('chat.find.placeholder')} value={q} onChange={e => setQ(e.target.value)} />
+    <div className="row">
+      <select className="inp" style={{ minWidth: 0, flex: 1 }} aria-label={t('chat.find.all')} value={speaker} onChange={e => setSpeaker(e.target.value)}>
+        <option value="">{t('chat.find.all')}</option>
+        {speakers.map(name => <option key={name}>{name}</option>)}
+      </select>
+      <button className="btn" onClick={() => setOldest(v => !v)}>{t(oldest ? 'chat.find.oldest' : 'chat.find.newest')}</button>
+    </div>
+    {(term || speaker) && <small className="dim" role="status">{hits.length ? t('chat.find.count', { count: hits.length }) : t('chat.find.none')}</small>}
+    <div className="find-list" ref={pg.listRef}>{pg.rows.map(({ x, i, name, body, at, end }) =>
+      <button className="find-item" key={x.id} onClick={() => { close(); jumpTo(x); }}>
+        <b>{String(i + 1).padStart(3, '0')} · {name}</b>
+        <span>{at > 30 && '…'}{body.slice(Math.max(0, at - 30), at)}{term && <mark>{body.slice(at, end)}</mark>}{body.slice(end, end + 90)}{body.length > end + 90 && '…'}</span>
+      </button>)}</div>
+    {pg.pager}
+  </div>;
 }
 export function findInChat() { const m: ModalHandle = openModal({ title: t('chat.menu.find'), body: <Find close={() => m.close()} /> }); }
 
