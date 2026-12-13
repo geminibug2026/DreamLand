@@ -1,5 +1,5 @@
 // 비주얼 노벨 화면: 배경 위에 캐릭터를 세우고, 대사를 한 문단씩 넘겨 가며 읽는다. 끝까지 읽으면 그 자리에서 답을 쓴다
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { Chat, Msg } from '../lib/types';
 import type { ChatX } from '../addons/types';
@@ -10,7 +10,7 @@ import { cur } from '../chat/store';
 import { chatApi, generate, running, shownText, stopAll } from '../chat/actions';
 import { Sprites, charIdOf, currentOf } from '../expressions/store';
 
-interface Page { key: string; msgId: string; who: 'c' | 'u' | 'n'; charId: string; name: string; text: string; last: boolean }
+interface Page { key: string; who: 'c' | 'u' | 'n'; charId: string; name: string; text: string }
 /** 지난 대화는 이만큼만 되돌아볼 수 있다 */
 const LOOKBACK = 40;
 
@@ -29,47 +29,72 @@ export function fmt(text: string): ReactNode[] {
     /^["“「]/.test(p) ? <span key={i} className="vn-q">{marks(p, `q${i}-`)}</span> : marks(p, `t${i}-`)).flat();
 }
 
-function build(chat: Chat, msgs: Msg[]): Page[] {
+// 대화 배열과 스와이프는 제자리에서 바뀐다. 최근 본문과 번역은 길이가 같아도 구별한다.
+function recent(msgs: Msg[]) {
+  const rows = [];
+  for (let i = msgs.length - 1; i >= 0 && rows.length < LOOKBACK; i--) {
+    const m = msgs[i];
+    if (m.hidden || (m as { call?: unknown }).call) continue;
+    const swipe = m.swipes[m.sw];
+    rows.push({ m, sw: m.sw, text: swipe?.text, tr: swipe?.tr, showTr: swipe?.showTr });
+  }
+  return rows.reverse();
+}
+type Recent = ReturnType<typeof recent>;
+function unchanged(a: Recent, b: Recent) {
+  return a.length === b.length && a.every((r, i) => {
+    const s = b[i];
+    return r.m === s.m && r.sw === s.sw && r.text === s.text && r.tr === s.tr && r.showTr === s.showTr;
+  });
+}
+
+function build(chat: Chat, rows: Recent) {
+  let mark = '', start = -1;
   const out: Page[] = [], me = S.persona(chat).name || t('vn.me');
-  const list = msgs.filter(m => !m.hidden && !(m as { call?: unknown }).call).slice(-LOOKBACK);
-  for (const m of list) {
+  for (const { m } of rows) {
     const who = m.role === 'user' ? 'u' : m.role === 'assistant' ? 'c' : 'n';
     const charId = who === 'c' ? charIdOf(m, chat as ChatX) : '';
     const name = who === 'u' ? me : who === 'c' ? S.get('chars', charId)?.name || m.name || '' : '';
     const parts = pagesOf(shownText(m));
-    parts.forEach((text, i) => out.push({ key: `${m.id}:${m.sw}:${i}`, msgId: m.id, who, charId, name, text, last: i === parts.length - 1 }));
+    if (parts.length && who !== 'u') { mark = `${m.id}:${m.sw}`; start = out.length; }
+    parts.forEach((text, i) => out.push({ key: `${m.id}:${m.sw}:${i}`, who, charId, name, text }));
   }
-  return out;
+  return { pages: out, mark, start: start < 0 ? out.length - 1 : start };
 }
 
 function Screen({ chatId, onClose }: { chatId: string; onClose: () => void }) {
-  const [, bump] = useState(0), [pos, setPos] = useState(-1), [bare, setBare] = useState(false), [draft, setDraft] = useState('');
-  const seen = useRef(''), box = useRef<HTMLDivElement>(null), input = useRef<HTMLTextAreaElement>(null);
+  const [, bump] = useState(0), [bare, setBare] = useState(false), [draft, setDraft] = useState('');
+  const box = useRef<HTMLDivElement>(null), input = useRef<HTMLTextAreaElement>(null);
   const chat = cur.chat?.id === chatId ? cur.chat : null, msgs = chat ? cur.msgs : [], busy = running();
-  // 대화는 바깥에서 바뀐다 (답변이 흘러오는 중에도) — 조금씩 다시 본다
+  const [rows, setRows] = useState(() => recent(msgs));
   useEffect(() => {
-    let sig = '', n = 0;
+    let n = 0;
     const tm = window.setInterval(() => {
       if (cur.chat?.id !== chatId) return closeVn();
-      const ms = cur.msgs, l = ms[ms.length - 1], now = `${ms.length}|${l?.id}|${l?.sw}|${(l?.swipes[l.sw]?.text || '').length}|${running() ? 1 : 0}`;
-      if (now !== sig || ++n >= 12) { sig = now; n = 0; bump(x => x + 1); }   // 달라졌을 때만 다시 그린다 (그 밖의 변화는 2초마다)
+      const next = recent(cur.msgs);
+      if (!unchanged(rows, next)) setRows(next);
+      else if (busy !== running() || ++n >= 12) { n = 0; bump(x => x + 1); }
     }, 160);
     return () => clearInterval(tm);
-  }, [chatId, onClose]);
+  }, [chatId, rows, busy]);
   useEffect(() => { if (chat) void Sprites.load(chat.charIds).then(() => bump(n => n + 1)).catch(() => { }); }, [chat]);
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  const pages = useMemo(() => chat ? build(chat, msgs) : [], [chat, msgs, msgs.length, msgs[msgs.length - 1]?.sw, shownTail(msgs)]);
+  const { pages, mark, start } = useMemo(() => chat ? build(chat, rows) : { pages: [], mark: '', start: -1 }, [chat, rows]);
 
-  // 새 답변이 오면 그 첫 문단으로 간다. 처음 열 때는 마지막 답변의 첫 문단부터
-  const lastMsg = [...msgs].reverse().find(m => !m.hidden && m.role !== 'user' && pages.some(p => p.msgId === m.id));
-  const mark = lastMsg ? `${lastMsg.id}:${lastMsg.sw}` : '';
-  useEffect(() => {
-    if (mark === seen.current) return; seen.current = mark;
-    const i = lastMsg ? pages.findIndex(p => p.msgId === lastMsg.id) : pages.length - 1;
-    setPos(i < 0 ? pages.length - 1 : i);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [mark]);
+  const [pos, setPos] = useState(() => Math.max(0, start));
+  const seen = useRef({ mark, key: pages[pos]?.key, pages });
   const at = Math.min(Math.max(pos, 0), Math.max(pages.length - 1, 0)), page = pages[at], atEnd = at >= pages.length - 1;
+  // 새 답변은 첫 문단으로 이동한다. 앞쪽 문단 수가 바뀌면 읽던 문단을 키로 다시 찾는다.
+  useLayoutEffect(() => {
+    const prev = seen.current;
+    let next = at;
+    if (prev.mark !== mark) next = Math.max(0, start);
+    else if (prev.pages !== pages && prev.key && prev.key !== page?.key) {
+      const index = pages.findIndex(p => p.key === prev.key);
+      if (index >= 0) next = index;
+    }
+    seen.current = { pages, mark, key: pages[next]?.key || '' };
+    if (next !== pos) setPos(next);
+  }, [pages, page, at, pos, mark, start]);
   const waiting = busy && atEnd;   // 다음 문단이 아직 오는 중
   const canWrite = atEnd && !busy;
   useEffect(() => { box.current?.scrollTo(0, 0); }, [page?.key]);
@@ -128,9 +153,6 @@ function Screen({ chatId, onClose }: { chatId: string; onClose: () => void }) {
     </div>
   </div>;
 }
-/** 마지막 메시지의 글이 바뀌었는지 알아보는 값 (흘러오는 답변) */
-const shownTail = (msgs: Msg[]) => { const m = msgs[msgs.length - 1]; return m ? (m.swipes[m.sw]?.text || '').length + ':' + (m.swipes[m.sw]?.tr || '').length + ':' + (m.swipes[m.sw]?.showTr ? 1 : 0) : ''; };
-
 let root: Root | null = null, host: HTMLElement | null = null, openId = '';
 export const vnOpenFor = () => openId;
 export function closeVn() { root?.unmount(); host?.remove(); root = null; host = null; openId = ''; document.documentElement.classList.remove('vn-on'); }

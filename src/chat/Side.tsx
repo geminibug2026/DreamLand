@@ -3,6 +3,7 @@ import { memo, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Avatar, Icon, IconBtn } from '../kit';
 import { cur, runs, ui, useCh } from './store';
 import { ago, charsOf, daysOf, drawSide, groupKey, modeOf, renameRoom, roomName, setSide, titleOf } from './actions';
+import { roomFamilies } from './branches';
 import { usePaged } from '../ui/Pager';
 import { chatMenu, groupDialog } from './menus';
 import type { Room } from './types';
@@ -35,7 +36,7 @@ const empty = (term: string) => <p className="dim pad">{term ? t('chat.side.noRe
 
 /** 최근순: 방 하나가 한 줄. 실리태번 캐릭터 목록처럼 쪽으로 나누고 쪽 이동은 목록 위에 둔다 */
 function Flat({ term }: { term: string }) {
-  const sorted = S.chats.filter(matcher(term)).sort(pin), max = Math.max(1, ...sorted.map(c => c.count || 0));
+  const sorted = S.chats.filter(matcher(term)).sort(pin), max = sorted.reduce((n, c) => Math.max(n, c.count || 0), 1);
   const pg = usePaged(sorted, { id: 'sideRecent', resetKey: term, focusIndex: term ? -1 : sorted.findIndex(c => c.id === cur.chat?.id) });
   return <div className="chat-list" ref={pg.listRef}>{pg.pager}{pg.rows.map(c => room(c, max, 0, true))}{sorted.length ? null : empty(term)}</div>;
 }
@@ -45,32 +46,26 @@ function ByChar({ term }: { term: string }) {
   const [, redraw] = useState(0), fold = cur.fold, hit = matcher(term);
   const groups = new Map<string, Room[]>(); for (const c of S.chats) { if (!hit(c)) continue; const k = groupKey(c), g = groups.get(k); if (g) g.push(c); else groups.set(k, [c]); }
   const newest = (rooms: Room[]) => rooms.reduce((n, c) => Math.max(n, c.updatedAt), 0);
-  const sorted = [...groups.entries()].sort((a, b) => newest(b[1]) - newest(a[1]));
+  const sorted = Array.from(groups, ([key, rooms]) => [key, rooms, newest(rooms)] as const).sort((a, b) => b[2] - a[2]);
   const pg = usePaged(sorted, { id: 'sideChars', resetKey: term, focusIndex: term ? -1 : sorted.findIndex(([, rs]) => rs.some(c => c.id === cur.chat?.id)) });
-  return <div className="chat-list" ref={pg.listRef}>{pg.pager}{pg.rows.map(([k, rooms]) => {
-    const chars = charsOf(rooms[0]), total = rooms.reduce((n, c) => n + (c.count || 0), 0), max = Math.max(1, ...rooms.map(c => c.count || 0));
+  return <div className="chat-list" ref={pg.listRef}>{pg.pager}{pg.rows.map(([k, rooms, latest]) => {
+    const chars = charsOf(rooms[0]), total = rooms.reduce((n, c) => n + (c.count || 0), 0), max = rooms.reduce((n, c) => Math.max(n, c.count || 0), 1);
     const here = rooms.some(c => c.id === cur.chat?.id), open = term ? true : fold.has(k) ? false : fold.has('+' + k) ? true : (here || sorted.length === 1);
-    // 분기한 방은 원래 방 바로 아래에 들여 쓴다
-    const ids = new Set(rooms.map(c => c.id)), kids = new Map<string, Room[]>();
-    for (const c of rooms) if (c.parent && ids.has(c.parent.id)) { const l = kids.get(c.parent.id); if (l) l.push(c); else kids.set(c.parent.id, [c]); }
-    // 분기가 분기를 낳아도 들여 쓰지 않는다 — 뿌리 방 아래 한 줄기에 차례로 매달고, 다른 분기에서 갈라진 것은 어디서 왔는지 적는다 (목록이 좁아지지 않게).
-    // 분기가 많으면 접어 둔다: 넷 이상이고 그 안에 지금 방이 없으면 처음엔 접혀 있다
-    const below = (c: Room): Room[] => (kids.get(c.id) || []).sort((a, b) => a.createdAt - b.createdAt).flatMap(x => [x, ...below(x)]);
-    const walk = (c: Room): ReactNode[] => {
-      const all = below(c); if (!all.length) return [room(c, max, 0)];
+    // 분기의 깊이와 무관하게 뿌리 아래 한 단계만 들여 쓴다.
+    const walk = ({ root: c, below: all }: { root: Room; below: Room[] }): ReactNode[] => {
+      if (!all.length) return [room(c, max, 0)];
       const fk = 'br:' + c.id, hereIn = all.some(x => x.id === cur.chat?.id), folded = term ? false : fold.has(fk) ? true : fold.has('+' + fk) ? false : (all.length >= 4 && !hereIn);
       const toggle = () => { if (folded) { fold.delete(fk); fold.add('+' + fk); } else { fold.delete('+' + fk); fold.add(fk); } redraw(x => x + 1); };
       return [room(c, max, 0, false, { kids: all.length, folded, toggle }), ...(folded ? [] : all.map((x, i) => room(x, max, 1, false, { last: i === all.length - 1, via: x.parent && x.parent.id !== c.id ? roomName(S.get('chats', x.parent.id) || x) : '' })))];
     };
-    const roots = rooms.filter(c => !c.parent || !ids.has(c.parent.id)).sort(pin);
     return <section key={k} className={['cgroup', open && 'open', here && 'here'].filter(Boolean).join(' ')}>
       <div className="cgroup-head">
         <button className="cgroup-main" onClick={() => { if (open) { fold.delete('+' + k); fold.add(k); } else { fold.delete(k); fold.add('+' + k); } redraw(x => x + 1); }}>
           <div className="av-stack">{chars.slice(0, 2).map(ch => <Avatar key={ch.id} o={ch} cls="sm" />)}{chars.length > 2 ? <i className="av-more">{`+${chars.length - 2}`}</i> : null}</div>
-          <div className="cgroup-text"><b>{titleOf(rooms[0])}</b><small>{t('chat.side.groupSummary', { rooms: rooms.length, msgs: total.toLocaleString(), ago: ago(newest(rooms)) })}</small></div>
+          <div className="cgroup-text"><b>{titleOf(rooms[0])}</b><small>{t('chat.side.groupSummary', { rooms: rooms.length, msgs: total.toLocaleString(), ago: ago(latest) })}</small></div>
           <Icon name={open ? 'down' : 'right'} size={15} /></button>
         <IconBtn ic="plus" title={t('chat.side.newRoom')} onClick={e => startMenu(e.currentTarget, rooms[0].charIds)} /></div>
-      {open ? <div className="cgroup-rooms">{roots.flatMap(c => walk(c))}</div> : null}
+      {open ? <div className="cgroup-rooms">{roomFamilies(rooms, pin).flatMap(walk)}</div> : null}
     </section>;
   })}{sorted.length ? null : empty(term)}</div>;
 }
@@ -81,12 +76,13 @@ function ByFolder({ term }: { term: string }) {
   const groups = new Map<string, Room[]>(); for (const c of S.chats) { if (!hit(c)) continue; const k = (c.folder || '').trim(), g = groups.get(k); if (g) g.push(c); else groups.set(k, [c]); }
   const names = [...groups.keys()].sort((a, b) => (a ? 0 : 1) - (b ? 0 : 1) || a.localeCompare(b));   // 폴더 없는 방은 맨 아래
   return <div className="chat-list">{names.map(name => {
-    const rooms = groups.get(name)!.sort(pin), max = Math.max(1, ...rooms.map(c => c.count || 0)), k = 'folder:' + name;
+    const rooms = groups.get(name)!, k = 'folder:' + name;
     const here = rooms.some(c => c.id === cur.chat?.id), open = term ? true : fold.has(k) ? false : fold.has('+' + k) ? true : (here || names.length <= 2);
+    const max = open ? rooms.reduce((n, c) => Math.max(n, c.count || 0), 1) : 1;
     return <section key={k} className={['cgroup', open && 'open', here && 'here'].filter(Boolean).join(' ')}>
       <div className="cgroup-head"><button className="cgroup-main" onClick={() => { if (open) { fold.delete('+' + k); fold.add(k); } else { fold.delete(k); fold.add('+' + k); } redraw(x => x + 1); }}>
         <Icon name="folder" size={18} /><div className="cgroup-text"><b>{name || t('chat.side.noFolder')}</b><small>{t('chat.side.rooms', { count: rooms.length })}</small></div><Icon name={open ? 'down' : 'right'} size={15} /></button></div>
-      {open ? <div className="cgroup-rooms">{rooms.map(c => room(c, max, 0, true))}</div> : null}
+      {open ? <div className="cgroup-rooms">{rooms.sort(pin).map(c => room(c, max, 0, true))}</div> : null}
     </section>;
   })}{names.length ? null : empty(term)}</div>;
 }
