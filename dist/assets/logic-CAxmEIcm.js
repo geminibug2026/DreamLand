@@ -1,1 +1,0 @@
-export{vt as cfg,Tt as translate}from"./boot-m3lhtJCi.js";

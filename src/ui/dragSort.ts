@@ -78,15 +78,16 @@ export function longPressSort(listEl: HTMLElement, onMove: (from: number, to: nu
     }, delay);
   };
   const move = (e: PointerEvent) => {
-    if (pending && Math.hypot(e.clientX - sx, e.clientY - sy) > 8) cancel();   // 먼저 움직였으면 스크롤
+    if (pending && Math.hypot(e.clientX - sx, e.clientY - sy) > 6) cancel();   // 먼저 움직였으면 스크롤
     if (drag && e.pointerId === drag.id) { e.preventDefault(); place(pos(e)); }
   };
   const up = (e: PointerEvent) => { if (drag && e.pointerId === drag.id) finish(e.type === 'pointerup'); else cancel(); };
   const touch = (e: TouchEvent) => { if (drag && e.cancelable) e.preventDefault(); };   // 들고 있는 동안은 화면이 밀리지 않게
   const ctx = (e: Event) => { if (pending || drag) e.preventDefault(); };
   listEl.addEventListener('pointerdown', down); window.addEventListener('pointermove', move, { passive: false }); window.addEventListener('pointerup', up); window.addEventListener('pointercancel', up);
-  listEl.addEventListener('touchmove', touch, { passive: false }); listEl.addEventListener('contextmenu', ctx);
-  return () => { cancel(); listEl.removeEventListener('pointerdown', down); window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); window.removeEventListener('pointercancel', up); listEl.removeEventListener('touchmove', touch); listEl.removeEventListener('contextmenu', ctx); };
+  const scrolled = () => { if (pending) cancel(); };   // 기다리는 동안 화면이 조금이라도 밀렸으면(스크롤 시작) 끌기로 들어가지 않는다
+  listEl.addEventListener('touchmove', touch, { passive: false }); listEl.addEventListener('contextmenu', ctx); window.addEventListener('scroll', scrolled, { capture: true, passive: true });
+  return () => { cancel(); listEl.removeEventListener('pointerdown', down); window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); window.removeEventListener('pointercancel', up); listEl.removeEventListener('touchmove', touch); listEl.removeEventListener('contextmenu', ctx); window.removeEventListener('scroll', scrolled, { capture: true }); };
 }
 
 /** ref 로 넘기면 꾹 눌러 끌기가 붙는다 */

@@ -1,0 +1,1 @@
+export{n as openInsights}from"./insights-B7auxWI4.js";

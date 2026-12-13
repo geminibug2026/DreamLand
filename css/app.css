@@ -178,7 +178,8 @@ button.chip:hover { color: var(--text); background: var(--surface2); }
 /* 페이지 공통 */
 .pagebox { max-width: 900px; margin: 0 auto; padding: 28px 30px 90px; display: flex; flex-direction: column; gap: 18px; }
 /* 기능 화면: 미리 그리는 탭은 보이지 않게 실제 폭으로 잠깐 둔다 (그 뒤 숨김) */
-.st-page { position: relative; } .st-warm { position: absolute; inset: 0; overflow: hidden; padding-inline: inherit; visibility: hidden; pointer-events: none; contain: layout style paint; }
+.st-page { position: relative; } .st-warm, .st-warm * { pointer-events: none !important; }
+.st-warm { position: absolute; inset: 0 0 auto 0; height: 0; overflow: hidden; overflow: clip; padding-inline: inherit; visibility: hidden; pointer-events: none; contain: layout style paint; }
 .st-pane { display: flex; flex-direction: column; gap: 18px; min-width: 0; contain: style; }
 .st-pane[hidden] { display: none !important; }
 /* 숨겨 둔 홈 · 기능 화면: 지우지 않고(display: none) 그린 모양을 그대로 둔 채 감춘다 — 다시 올 때 수천 칸을 처음부터 다시 재지 않게.
