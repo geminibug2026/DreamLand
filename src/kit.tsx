@@ -23,13 +23,25 @@ export function Moon({ size = 22, date }: { size?: number; date?: Date }) {
   return <svg viewBox="0 0 24 24" width={size} height={size} className="ic moon"><title>{name}</title><circle cx="12" cy="12" r="10" fill="currentColor" opacity=".22" /><path d={lit} fill="currentColor" /></svg>;
 }
 
-const fitBox = new Map<string, string>();
-// 숨긴 화면(미리 그려 둔 탭 · 감춘 홈) 안에서는 getBBox 가 0 이라 재 둔 값이 안 남아, 다시 그릴 때마다 배치를 새로 계산하게 했다 — 화면 밖 작은 자리에서 한 번 잰다
-let offHost: HTMLDivElement | null = null;
+// 문양마다 실제로 그려진 범위(보는 창). 한 번 잰 값은 브라우저에 남겨 다음부터는 재지 않는다
+const FIT_K = 'dl-emblem-fit';
+const fitBox = new Map<string, string>((() => { try { return Object.entries(JSON.parse(localStorage.getItem(FIT_K) || '{}') as Record<string, string>); } catch { return []; } })());
+// 재는 일(getBBox)은 그 자리에서 문서 전체의 배치를 다시 계산하게 한다 — 화면을 그리는 도중(탭 · 화면 전환)에 재면 그만큼 멈칫했다.
+// 모르는 문양은 화면이 그려진 뒤 한꺼번에, 화면 밖 작은 자리에서 잰다
+let offHost: HTMLDivElement | null = null, fitQ: { key: string; svg: SVGSVGElement }[] = [], fitT = 0;
 function offBox(svg: SVGSVGElement): { x: number; y: number; width: number; height: number } {
   if (!offHost) { offHost = document.createElement('div'); offHost.setAttribute('aria-hidden', 'true'); offHost.style.cssText = 'position:fixed;left:-9999px;top:0;width:64px;height:64px;overflow:hidden;pointer-events:none;contain:strict'; document.body.appendChild(offHost); }
-  const c = svg.cloneNode(true) as SVGSVGElement; offHost.appendChild(c);
+  const c = svg.cloneNode(true) as SVGSVGElement; c.removeAttribute('viewBox'); offHost.appendChild(c);
   try { const b = c.getBBox(); return { x: b.x, y: b.y, width: b.width, height: b.height }; } catch { return { x: 0, y: 0, width: 0, height: 0 }; } finally { c.remove(); }
+}
+function flushFit() {
+  fitT = 0; const q = fitQ; fitQ = []; let added = false;
+  for (const { key, svg } of q) {
+    let vb = fitBox.get(key);
+    if (!vb) { const b = offBox(svg); if (!b.width || !b.height) continue; const side = Math.max(b.width, b.height) * 1.2; vb = `${b.x + b.width / 2 - side / 2} ${b.y + b.height / 2 - side / 2} ${side} ${side}`; fitBox.set(key, vb); added = true; }
+    if (svg.isConnected && svg.getAttribute('viewBox') !== vb) svg.setAttribute('viewBox', vb);
+  }
+  if (added) try { localStorage.setItem(FIT_K, JSON.stringify(Object.fromEntries(fitBox))); } catch { /* 무시 */ }
 }
 /** 그림이 없는 캐릭터의 초상 칸에 들어가는 문양 */
 export function Emblem({ o, mini = false, center = false }: { o?: Pick<Char, 'tags' | 'name'> | null; mini?: boolean; center?: boolean }) {
@@ -41,7 +53,7 @@ export function Emblem({ o, mini = false, center = false }: { o?: Pick<Char, 'ta
   const fit = (el: HTMLSpanElement | null) => {
     const svg = center ? el?.querySelector('svg') : null; if (!svg) return;
     const known = fitBox.get(key); if (known) { if (svg.getAttribute('viewBox') !== known) svg.setAttribute('viewBox', known); return; }
-    try { let b: { x: number; y: number; width: number; height: number } = (svg as SVGSVGElement).getBBox(); if (!b.width || !b.height) b = offBox(svg as SVGSVGElement); if (!b.width || !b.height) return; const side = Math.max(b.width, b.height) * 1.2, vb = `${b.x + b.width / 2 - side / 2} ${b.y + b.height / 2 - side / 2} ${side} ${side}`; fitBox.set(key, vb); svg.setAttribute('viewBox', vb); } catch { /* 아직 그려지지 않은 그림 */ }
+    fitQ.push({ key, svg: svg as SVGSVGElement }); if (!fitT) fitT = requestAnimationFrame(() => setTimeout(flushFit, 0));
   };
   return <span ref={fit} style={{ display: 'contents' }} dangerouslySetInnerHTML={{ __html: E.svg(kind, mini ? 'mini' : '') }} />;
 }

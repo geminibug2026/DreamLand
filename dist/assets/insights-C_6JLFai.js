@@ -1,0 +1,1 @@
+export{n as openInsights}from"./insights-C5Nomce1.js";

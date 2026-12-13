@@ -33,10 +33,13 @@ const KEEP_PAGES = new Set(['home', 'studio']);
 const kept = new Map<string, { box: HTMLElement; root: Root; scrollTop: number }>();
 let cur: Root | null = null, opening = 0, activeKept = '';
 const drop = () => { cur?.unmount(); cur = null; };
+// 떠나는 화면의 스크롤 자리는 스크롤할 때마다 적어 둔다 — 떠나는 순간 읽으면(scrollTop) 그 자리에서 배치를 다시 계산하게 해 화면 전환이 멈칫했다
+let lastTop = 0, topHooked: HTMLElement | null = null;
+const hookTop = (root: HTMLElement | null) => { if (!root || topHooked === root) return; topHooked = root; root.addEventListener('scroll', () => { lastTop = root.scrollTop; }, { passive: true }); };
 const hideKept = (root: HTMLElement | null) => {
   if (!activeKept) return;
   const k = kept.get(activeKept);
-  if (k) { if (root) k.scrollTop = root.scrollTop; k.box.hidden = true; k.box.inert = true; k.box.setAttribute('aria-hidden', 'true'); }
+  if (k) { if (root) k.scrollTop = topHooked === root ? lastTop : root.scrollTop; k.box.hidden = true; k.box.inert = true; k.box.setAttribute('aria-hidden', 'true'); }
   activeKept = '';
 };
 const dropKept = (name?: string) => {
@@ -50,7 +53,7 @@ const dropKept = (name?: string) => {
   kept.clear(); activeKept = '';
 };
 function mount(root: HTMLElement, arg: unknown, Component: ComponentType<{ arg?: unknown }>, name = '') {
-  opening++;
+  opening++; hookTop(root);
   if (name && KEEP_PAGES.has(name)) {
     const same = activeKept === name;
     drop();
@@ -60,7 +63,7 @@ function mount(root: HTMLElement, arg: unknown, Component: ComponentType<{ arg?:
     if (hit && hit.box.parentElement === root) {
       hit.box.hidden = false; hit.box.inert = false; hit.box.removeAttribute('aria-hidden');
       activeKept = name;
-      root.scrollTop = hit.scrollTop;
+      if (hit.scrollTop || lastTop) root.scrollTop = hit.scrollTop; lastTop = hit.scrollTop;   // 이미 맨 위면 건드리지 않는다 (쓰기만 해도 배치를 다시 계산한다)
       return;
     }
     if (hit) dropKept(name);
@@ -68,7 +71,7 @@ function mount(root: HTMLElement, arg: unknown, Component: ComponentType<{ arg?:
     const r = createRoot(box);
     flushSync(() => r.render(<Boundary label="화면" fallback={(err, retry) => <PageCrash err={err} retry={retry} />}><Component arg={arg} /></Boundary>));
     kept.set(name, { box, root: r, scrollTop: 0 }); activeKept = name;
-    root.scrollTop = 0;
+    if (lastTop) root.scrollTop = 0; lastTop = 0;
     return;
   }
   drop(); hideKept(root);
