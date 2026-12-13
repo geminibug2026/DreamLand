@@ -14,6 +14,7 @@ import { chunkTurnsOf, clockTotal } from '../engine/base';
 import { dayOnFile } from '../engine/part2';
 import * as core from '../../lib/core';
 import { t } from '../../i18n';
+import { ChapterReader } from './ChapterReader';
 import { useReaderFlow } from './ReaderView';
 import type { FlowNode } from '../story';
 
@@ -42,7 +43,7 @@ export function Story({ st }: { st: StOpen }) {
     pulseRef.current?.querySelector('.is-picked')?.classList.remove('is-picked'); g.classList.add('is-picked'); const n = no.get(tr.msgId) ?? -1;
     setNote(<>{n >= 0 ? <JumpBtn n={n} /> : <b>{`t${i + 1}`}</b>} {[tr.when, tr.where].filter(Boolean).join(' · ')}<span>{tr.failed && !tr.digest ? t('memoria.story.recordFailed') + (tr.error ? ' — ' + tr.error : '') : tr.digest || t('memoria.story.noRecord')}</span></>);
   };
-  const pulse = T > 1 ? <div className="mm-st-pulse-wrap" ref={pulseRef} title={t('memoria.story.pulseTitle')} dangerouslySetInnerHTML={{ __html: pulseSvg(storeOf(st, no).turns || [], { spans, marks: mem.milestones.map(m => (m.turn ?? -1) + 1) }) }} onClick={pickBar} /> : null;
+  const pulse = T > 1 ? <div className="mm-st-pulse-wrap" ref={pulseRef} title={t('memoria.story.pulseTitle')} dangerouslySetInnerHTML={{ __html: pulseSvg(mem.turns.map((t, i) => ({ turnIndex: i + 1, importance: t.weight, summary: t.digest, failed: t.failed })), { spans, marks: mem.milestones.map(m => (m.turn ?? -1) + 1) }) }} onClick={pickBar} /> : null;
 
   // ── 보기 고르기 · 지금 요약 · 전체 다시 만들기
   const say = (s: string) => { v.prog = s; if (v.progEl) v.progEl.textContent = s; };
@@ -68,13 +69,16 @@ export function Story({ st }: { st: StOpen }) {
   const setTab = (id: string) => { v.tab = id; drawView(); };
 
   // ── 고른 보기
-  const editSum = async (s: Summary) => { const txt = await promptBox(t('memoria.story.editSummary'), s.text, { area: true }); if (!txt || !txt.trim()) return; s.text = cutLines(txt, 4000); delete s.av; delete s.avec; delete s.unverified; await M.save(mem); st.draw(); };   // 본문이 바뀌었으니 임베딩은 다음 회상 때 다시 계산
+  const editSum = async (s: Summary) => { const txt = await promptBox(t('memoria.story.editSummary'), s.text, { area: true }); if (!txt || !txt.trim()) return; s.text = cutLines(txt, 4000); delete s.av; delete s.avm; delete s.avec; delete s.unverified; await M.save(mem); st.draw(); };   // 본문이 바뀌었으니 임베딩은 다음 회상 때 다시 계산
   const delSum = async (s: Summary) => { if (!(await confirmBox(t('memoria.story.deleteSummary'), t('common.delete'), true))) return; mem.chunks = mem.chunks.filter(x => x.id !== s.id); mem.arcs = mem.arcs.filter(x => x.id !== s.id); if (!s.carried) mem.chunked = Math.min(mem.chunked || 0, s.from || 0); await M.save(mem); st.draw(); };
   const regen = (s: Summary, b: HTMLButtonElement) => busyBtn(b, async () => {
     if (!mem.turns.slice(s.from, s.to + 1).some(x => x.digest)) return toast(t('memoria.story.regenNoDigest'), 'err');
+    const original = s.text;
     let txt = '', loose: string[] = []; try { const r = M.chunkRecord ? await M.chunkRecord(chat, mem, s.from, s.to, undefined, true) : { text: await M.chunkText(chat, mem, s.from, s.to, undefined, true), unverified: [] }; txt = r.text; loose = r.unverified; } catch (e) { console.error(e); }
     if (!txt) return toast(t('memoria.story.regenFail'), 'err');
-    s.text = txt; delete s.av; delete s.avec; if (loose.length) s.unverified = loose; else delete s.unverified;   // 검수(숫자 · 빠진 전환점)에서 걸린 곳이 남았으면 ⚠ 로 알린다 await M.save(mem); st.draw(); toast(t('memoria.story.regenDone'), 'ok');
+    if (!mem.chunks.includes(s) || s.text !== original) return toast(t('memoria.story.read.changed'));
+    s.text = txt; delete s.av; delete s.avm; delete s.avec; if (loose.length) s.unverified = loose; else delete s.unverified;   // 검수(숫자 · 빠진 전환점)에서 걸린 곳이 남았으면 ⚠ 로 알린다
+    await M.save(mem); st.draw(); toast(t('memoria.story.regenDone'), 'ok');
   });
   const copyMd = async (rows: TimelineRow[]) => { try { await navigator.clipboard.writeText(timelineMarkdown(rows)); toast(t('memoria.story.mdCopied'), 'ok'); } catch { toast(t('memoria.story.copyFail'), 'err'); } };
   const shownRows = () => filterTimelineRows(buildTimelineRows(storeOf(st, no)), v);
@@ -86,7 +90,9 @@ export function Story({ st }: { st: StOpen }) {
   const html = (cls: string | undefined, s: string, key: string) => <div key={key} className={cls} dangerouslySetInnerHTML={{ __html: s }} />;
   const rows = v.tab === 'line' || v.tab === 'table' ? buildTimelineRows(storeOf(st, no)) : [];
   let kids: ReactNode, flow = '', flowNodes: FlowNode[] = [];
-  if (v.tab === 'flow') {
+  if (v.tab === 'read') {
+    kids = <ChapterReader st={st} no={no} />;
+  } else if (v.tab === 'flow') {
     const all = [...mem.arcs.map(s => ({ ...s, level: 'arc' })), ...mem.chunks.map(s => ({ ...s, level: 'chunk' }))].sort((a, b) => (a.carried ? -1 : 0) - (b.carried ? -1 : 0) || a.from - b.from);
     const marksIn = (s: Summary) => (s.carried ? [] : mem.milestones.filter(m => (m.turn as number) >= s.from && (m.turn as number) <= s.to));
     if (all.length) { flowNodes = all.map((s, i) => ({ id: s.id, level: s.level, fromTurn: s.from + 1, toTurn: s.to + 1, text: s.text, carried: s.carried, carriedFrom: s.carriedFrom, marks: marksIn(s), open: i >= all.length - 2, unverified: s.carried ? undefined : s.unverified })); flow = flowHtml(flowNodes); }
@@ -106,11 +112,12 @@ export function Story({ st }: { st: StOpen }) {
   const [slots, setSlots] = useState<Slot[]>([]);
   useLayoutEffect(() => {
     const list: Slot[] = [];
+    const byId = new Map(flow ? [...mem.arcs, ...mem.chunks].map(x => [x.id, x]) : []);
     if (flow) viewRef.current?.querySelectorAll<HTMLElement>('.mm-st-card').forEach(card => {
-      const s = mem.chunks.find(x => x.id === card.dataset.id) || mem.arcs.find(x => x.id === card.dataset.id), el = card.querySelector('[data-slot="acts"]'); if (!s || !el) return;
+      const s = byId.get(card.dataset.id || ''), el = card.querySelector('[data-slot="acts"]'); if (!s || !el) return;
       el.addEventListener('click', e => e.preventDefault()); list.push({ el, s, chunk: card.dataset.level === 'chunk' });
     });
-    setSlots(list);
+    setSlots(old => list.length || old.length ? list : old);
   }, [flow]);   // eslint-disable-line react-hooks/exhaustive-deps
   const onView = (e: MouseEvent<HTMLDivElement>) => {
     const t = e.target as HTMLElement, box = viewRef.current; if (!t.closest || !box || t.closest('.mm-st-jump')) return;
@@ -142,8 +149,8 @@ export function Story({ st }: { st: StOpen }) {
   </Sec>;
 
   // ── 턴별 기록
-  const turns = mem.turns.map((tr, i) => ({ tr, i })).reverse().slice(0, 120);
-  const editTurn = async (tr: Turn, i: number) => { const d = await editBox(t('memoria.story.editTurn', { n: i + 1 }), { digest: tr.digest || '', days: +(tr.days || 0).toFixed(3) }, [{ k: 'digest', label: t('memoria.story.f.digest'), type: 'area', rows: 4 }, { k: 'days', label: t('memoria.story.f.days'), type: 'num', step: 0.25, min: 0 }]); if (!d) return; tr.digest = cut(d.digest, MANUAL_MAX); tr.days = Math.max(0, +d.days || 0); if (tr.digest) { tr.failed = false; tr.error = ''; } mem.clockDays = mem.turns.reduce((a, x) => a + (x.days || 0), 0); await M.save(mem); st.draw(); };
+  const turns = v.digests ? mem.turns.slice(-120).reverse().map((tr, i) => ({ tr, i: T - i - 1 })) : [];
+  const editTurn = async (tr: Turn, i: number) => { const d = await editBox(t('memoria.story.editTurn', { n: i + 1 }), { digest: tr.digest || '', days: +(tr.days || 0).toFixed(3) }, [{ k: 'digest', label: t('memoria.story.f.digest'), type: 'area', rows: 4 }, { k: 'days', label: t('memoria.story.f.days'), type: 'num', step: 0.25, min: 0 }]); if (!d) return; tr.digest = cut(d.digest, MANUAL_MAX); tr.days = Math.max(0, +d.days || 0); if (tr.digest) { tr.failed = false; tr.error = ''; } mem.clockDays = clockTotal(mem.turns); await M.save(mem); st.draw(); };
   const recommit = (tr: Turn) => (e: MouseEvent<HTMLButtonElement>) => busyBtn(e.currentTarget, async () => { const m = st.msgs.find(x => x.id === tr.msgId); if (m) await M.commit(chat, st.msgs, m, { force: true }); st.draw(); });
   // 접혀 있는 동안에는 줄을 그리지 않는다 (보이지 않는 120줄과 단추를 탭을 열 때마다 만들던 것) — 펼치면 그린다
   const digestSec = <section className="mm-sec"><details className="mm-details" open={!!v.digests} onToggle={e => { const o = e.currentTarget.open; if (!!v.digests !== o) { v.digests = o; drawView(); } }}><summary>{t('memoria.story.digestsTitle')}</summary><p className="hint">{t('memoria.story.digestsHint')}</p>
@@ -154,7 +161,7 @@ export function Story({ st }: { st: StOpen }) {
 
   return <div className="mm-view" data-chat={chat.id} onClick={onJump(st)}>
     <section className="mm-sec mm-st"><div dangerouslySetInnerHTML={{ __html: hero }} />{pulse}<div className="mm-st-pulse-note">{note}</div>
-      <div className="mm-st-bar"><div className="mm-st-views" role="tablist">{([['flow', t('memoria.story.v.flow')], ['line', t('memoria.story.v.line')], ['bonds', t('memoria.story.v.bonds')], ['table', t('memoria.story.v.table')]] as const).map(([id, label]) => <button key={id} type="button" role="tab" data-view={id} className={v.tab === id ? 'on' : undefined} onClick={() => setTab(id)}>{label}</button>)}</div>
+      <div className="mm-st-bar"><div className="mm-st-views" role="tablist">{([['flow', t('memoria.story.v.flow')], ['read', t('memoria.story.v.read')], ['line', t('memoria.story.v.line')], ['bonds', t('memoria.story.v.bonds')], ['table', t('memoria.story.v.table')]] as const).map(([id, label]) => <button key={id} type="button" role="tab" aria-selected={v.tab === id} data-view={id} className={v.tab === id ? 'on' : undefined} onClick={() => setTab(id)}>{label}</button>)}</div>
         <button className="btn ghost mm-st-tool" type="button" title={t('memoria.story.sumNowTitle', { n: left })} aria-label={t('memoria.story.sumNow')} onClick={e => void summarize(e)}><Icon name="sparkle" size={16} /></button>
         <button className="btn ghost mm-st-tool" type="button" title={t('memoria.story.rebuildTitle')} aria-label={t('memoria.story.rebuildAll')} onClick={() => void rebuild()}><Icon name="refresh" size={16} /><span>{v.busy ? t('memoria.story.stop') : ''}</span></button></div>
       <span className="mm-progress" ref={el => { if (el) { v.progEl = el; el.textContent = v.prog || ''; } }} />

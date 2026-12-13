@@ -1,3 +1,4 @@
+import { normalizeRecordLabels } from '../chapter';
 // memory.js 1–372 줄(작은 도구 · 태그 처리 · 내장 검색 · 모듈 상태)을 그대로 옮긴 것. 본문은 고치지 않고 타입만 붙인다
 import { uid, msgText, on, emit } from '../../lib/core';
 import { tokens } from '../../lib/engine';
@@ -145,7 +146,7 @@ export const LASTING_SLOT_RX = /pass|code|password|pin\b|address|phone|number|ac
 export const STANDARD_SLOTS = new Set(['location', 'whereabouts', 'outfit', 'condition', 'injury', 'mood', 'holding', 'activity', 'goal', 'expression',
   'present', 'date', 'time', 'time_of_day', 'weather', 'relationship', 'appearance']);
 export const VOLATILE = new Set(['mood', 'outfit', 'holding', 'activity', 'expression', 'condition']);
-export const PAST_QUERY_RE = /(처음|예전|옛날|그때|그 때|지난번|언제였|언제 였|기억나|기억 나|기억해|기억하|첫날|첫 만남|만났을 때|했었|였었|하던 때|remember when|back then|first met|first time|used to|at first|way back|as a child|昔|最初|あの時|あのとき|あの頃|あのころ|あの日|前回|幼い頃|小さい頃|覚えて|曾经|当年|当初|那时|那时候|那次|那天|上次|第一次|还记得|记得吗|小时候|从小)/i;
+export const PAST_QUERY_RE = /(처음|예전|옛날|그때|그 때|지난번|언제였|언제 였|기억나|기억 나|기억해|기억하|첫날|첫 만남|만났을 때|했었|였었|하던 때|remember when|back then|first met|first time|\bused to\b|at first|way back|as a child|昔|最初|あの時|あのとき|あの頃|あのころ|あの日|前回|幼い頃|小さい頃|覚えて|曾经|当年|当初|那时|那时候|那次|那天|上次|第一次|还记得|记得吗|小时候|从小)/i;
 /** 지금 형편을 묻는 말 — 최근 기억에 조금 더 무게를 둔다 (지난 일을 묻는 말이 먼저다) */
 export const NOW_QUERY_RE = /(지금|현재|요즘|오늘|방금|아직도|어디야|어디 있|뭐 ?하고 있|뭐 ?해\?|right now|currently|at the moment|these days|nowadays|today|现在|目前|最近|いま|今は|今どこ|如今|眼下|此刻|刚才|在哪儿|在哪里|在干嘛|在做什么|現在|さっき|どこにいる|何してる)/i;
 /** 자세한 사실을 묻는 말 — 이름 · 수 · 한 말 같은 낱말 일치와 원문 인용에 무게를 둔다 */
@@ -367,7 +368,7 @@ export function visibleProse(s: unknown): string {
 export const prose: (m: Msg) => string = m => { const raw = msgText(m); return visibleProse(raw) || raw.trim(); };
 /** 요약 출력에서 WHEN / PLOT / SHIFTS / OPEN 기록만 남긴다 (기록 뒤에 선을 긋고 이야기를 이어 쓰거나 다른 지시의 태그 블록을 덧붙이는 경우를 걸러 낸다) */
 export function sanitizeRecord(raw: unknown): string {
-  const cleaned = transformTags(cleanRecord(raw).replace(/<!--[\s\S]*?-->/g, ' '), 'record').replace(/\r/g, ''), lines = cleaned.split('\n'), start = lines.findIndex(l => REC_LABEL.test(l));
+  const cleaned = transformTags(cleanRecord(raw).replace(/<!--[\s\S]*?-->/g, ' '), 'record').replace(/\r/g, ''), lines = normalizeRecordLabels(cleaned).split('\n'), start = lines.findIndex(l => REC_LABEL.test(l));
   if (start < 0) return cleaned.trim();   // 구조가 없는 답이면 태그만 걷어 내고 둔다
   const kept = []; let lastLine = '';
   for (let i = start; i < lines.length; i++) {

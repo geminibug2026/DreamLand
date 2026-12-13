@@ -244,7 +244,7 @@
 
 /* 보기 고르기 */
 .mm-st-bar { display: flex; gap: 6px; align-items: stretch; }
-.mm-st-views { flex: 1; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); border: 1px solid var(--text); background: var(--surface); min-width: 0; }
+.mm-st-views { flex: 1; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); border: 1px solid var(--text); background: var(--surface); min-width: 0; }
 .mm-st-views button { padding: 8px 0; color: var(--dim); font-weight: 600; font-size: .92em; white-space: nowrap; border-right: 1px solid var(--ink-line); transition: background .2s, color .2s; } .mm-st-views button:last-child { border-right: 0; }
 .mm-st-views button:hover { color: var(--text); } .mm-st-views button.on { background: var(--text); color: var(--bg); }
 .mm-st-tool { min-height: 0; min-width: 40px; padding: 0 10px; border-radius: var(--r-xs); font-size: .84em; } .mm-st-tool span:empty { display: none; }
@@ -740,3 +740,36 @@ button.mm-outcome { cursor: pointer; background: none; font-family: inherit; lin
 .mm-psg-peek b { display: block; margin-bottom: 2px; font-size: .92em; font-weight: 700; color: var(--text); font-variant-numeric: tabular-nums; }
 .mm-psg-note { padding: 9px 12px; border: 1px dashed var(--ink-line, var(--line)); border-radius: 0; font-size: .88em; line-height: 1.5; font-variant-numeric: tabular-nums; } .mm-psg-note.warn { border-style: solid; border-color: var(--bad); }
 .mm-psg-foot { display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap; padding-top: 4px; }
+
+/* 이야기 · 읽기 */
+.mm-st-bar { flex-wrap: wrap; }
+.mm-st-bar .mm-st-views { flex-basis: min(100%, 270px); }
+.mm-st-views button { min-height: 40px; white-space: normal; }
+:lang(en) .mm-st-views { grid-template-columns: repeat(2, 1fr) 1.4fr 2fr 1fr; flex-basis: min(100%, 440px); }
+.mm-st-view[data-view="read"] { grid-template-columns: minmax(0, 1fr); }
+.mm-book { min-width: 0; --book-ink: color-mix(in srgb, var(--accent-ink) 78%, var(--text)); }
+.mm-book-nav { display: grid; grid-template-columns: 44px minmax(0, 1fr) 44px; gap: 8px; margin-bottom: 12px; }
+.mm-book-nav button { border: 1px solid var(--ink-line, var(--line)); font: 26px/1 var(--font); min-height: 44px; }
+.mm-book-nav button:disabled { opacity: .35; cursor: default; }
+.mm-book-nav button:not(:disabled):hover { color: var(--book-ink); background: var(--soft); }
+.mm-book-nav .inp { min-width: 0; width: 100%; font-variant-numeric: tabular-nums; text-overflow: ellipsis; }
+.mm-book-sheet { border: 1px solid var(--ink-line, var(--line)); padding: clamp(16px, 6%, 52px); overflow-wrap: anywhere; background: linear-gradient(160deg, color-mix(in srgb, var(--accent) 7%, var(--surface)), var(--surface) 46%); }
+.mm-book-sheet > header { position: relative; border-bottom: 1px solid var(--ink-line, var(--line)); padding: 0 28% 20px 0; margin-bottom: 1.35em; min-height: 90px; }
+.mm-book-sheet > header svg { position: absolute; right: 0; bottom: 18px; width: 27%; max-width: 175px; color: var(--book-ink); }
+.mm-book-sheet > header small, .mm-book-sheet h4 { color: var(--book-ink); font-size: .84em; font-weight: 700; letter-spacing: .04em; }
+.mm-book-sheet h3 { font: 700 clamp(1.35em, 4vw, 1.9em)/1.44 "Noto Serif KR", serif; margin: 7px 0 4px; }
+.mm-book-sheet > header span, .mm-book-sheet figcaption { font-size: .9em; color: var(--dim); }
+.mm-book-prose { font: 400 1.08em/2 "Noto Serif KR", "Noto Serif CJK KR", serif; max-width: 68ch; margin-inline: auto; }
+.mm-book-prose p + p { margin-top: .85em; }
+.mm-book-sheet figure { margin: 1.5em 0; padding: 1.25em; text-align: center; background: color-mix(in srgb, var(--accent) 6%, var(--surface)); }
+.mm-book-sheet blockquote { font: 600 1.14em/1.8 "Noto Serif KR", serif; margin: 0; color: var(--book-ink); }
+.mm-book-sheet figcaption { margin-top: 6px; }
+.mm-book-sheet .mm-st-jump { margin-left: 8px; min-height: 30px; }
+.mm-book-sheet section { border-top: 1px dashed var(--ink-line, var(--line)); margin-top: 1.25em; padding-top: 1em; line-height: 1.8; }
+.mm-book-sheet h4 { margin: 0 0 5px; }
+.mm-book-sheet footer { color: var(--book-ink); text-align: center; margin-top: 1.7em; }
+@media (max-width: 540px) {
+  .mm-st-bar .mm-st-views { flex-basis: 100%; }
+  .mm-st-bar .mm-st-tool { flex: 1; min-height: 38px; }
+  :lang(en) .mm-st-views button { font-size: .8em; }
+}

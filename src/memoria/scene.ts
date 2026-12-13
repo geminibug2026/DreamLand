@@ -8,6 +8,7 @@
  * - 연속성 검사: 모델이 낸 경고의 근거가 실제 본문에 있는지 가린다
  */
 
+import { normalizeRecordLabels } from './chapter';
 import type { CheckIssue } from './types';
 import { t } from '../i18n';
 
@@ -252,12 +253,12 @@ export function isPauseMessage(text: unknown): boolean {
  * 요약 레코드 → 화면용 구조
  * ------------------------------------------------------------ */
 
-const splitClauses = (s: string) => String(s || '').split(/\s+·\s+|\s*;\s+/).map(x => x.trim()).filter(Boolean);
+const splitClauses = (s: string) => String(s || '').split(/\s+·\s+|\s*;\s+|\s*；\s*/).map(x => x.trim()).filter(Boolean);
 
 /** WHEN/PLOT/SHIFTS/OPEN 레코드를 푼다. 구조가 없는 옛 요약은 문장 단위 beats로. */
 export function parseRecord(text: string | null | undefined): RecordView {
     const out: RecordView = { when: '', beats: [], shifts: [], open: [], structured: false };
-    const src = String(text ?? '').trim();
+    const src = normalizeRecordLabels(text).trim();
     if (!src) return out;
     let section = '';
     for (const rawLine of src.split('\n')) {
@@ -283,7 +284,7 @@ export function parseRecord(text: string | null | undefined): RecordView {
     }
     if (!out.structured) {
         const sentences = src.replace(/\s+/g, ' ').match(/[^.!?。！？]+[.!?。！？]+["”’」』]?|[^.!?。！？]+$/g) || [src];
-        out.beats = sentences.map(s => s.trim()).filter(Boolean).slice(0, 12);
+        out.beats = sentences.map(s => s.trim()).filter(Boolean);
     }
     return out;
 }

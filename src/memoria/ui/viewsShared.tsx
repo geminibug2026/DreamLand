@@ -54,7 +54,7 @@ export function storeOf(st: StOpen, no = noMap(st)): TimelineStore {
 }
 /** 이야기 탭의 상태 (탭을 옮겨도 남는다) */
 export interface StoryState {
-  tab: string; by: string; query: string; minStars: number; sort: string; desc: boolean; open: string; bond: string; focus: string;
+  page?: string; tab: string; by: string; query: string; minStars: number; sort: string; desc: boolean; open: string; bond: string; focus: string;
   busy: { stop: boolean } | null; prog: string; progEl?: HTMLElement | null; digests?: boolean;
   /** 다시 그려질 때 검색칸에 있던 커서 자리 */
   caret?: [number | null, number | null] | null;

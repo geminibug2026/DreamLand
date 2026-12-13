@@ -1,1 +1,0 @@
-import{t as e}from"./ui-qoF-PL5a.js";var t={name:`atlas`,Component:e};export{t as page};

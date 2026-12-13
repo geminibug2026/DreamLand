@@ -1,5 +1,6 @@
 // 회상의 낱말 축 · 채팅 말 단서 · 이름 경계 — 모델을 부르지 않는 도구들 (기억 · 서약 · 인물 카드의 모양 그대로 받는다)
-import type { Bond, CastCard, Mem, MemItem, Pledge, Summary } from '../types';
+import type { chapterBonds } from '../chapter';
+import type { CastCard, Mem, MemItem, Pledge, Summary } from '../types';
 import { conceptTags, wordsOf, jaStems, enStems, looseStem, verbStems, wordStem, toSimp, cjkStop, enStop, isStopWord, evalKoCue, groundedIn, setSimpMode, hanCanon, phoneticKey, koCommon } from '../craft';
 import { DIM, cleanStr, getStringHash, indexText, low, mainScript, normLockKind, overlap, tokenizeForEmbedding, vec, clearWordCaches } from './base';
 
@@ -705,30 +706,25 @@ export function keepRootsAndRecent<S extends Pick<Summary, 'saga' | 'carried'> &
 }
 /** 이 구간(from~to, 0부터)에 새로 정해진 부르는 말 — 두 글자 이상의 진짜 호칭만 ("반말 · 존댓말 · casual"은 말씨다) */
 const CALL_SKIP = new Set(['너', '당신', '자네', '그대', '니', '네', 'you', '이름', '반말', '존댓말', 'name', 'casual', 'formal', 'あなた', 'きみ', '君', 'お前', 'あんた', '敬語', 'タメ口', '你', '您', '名字', '全名', '本名', '尊称', '昵称']);
-export function newCallsIn(bonds: Bond[] | null | undefined, from: number, to: number): { from: string; to: string; term: string }[] {
-  return (bonds || []).filter(b => !b.disabled).flatMap(b => {
-    const e = (b.log || []).filter(x => (x.turn ?? -1) >= from && (x.turn ?? -1) <= to && x.calls).pop();
-    const before = (b.log || []).filter(x => (x.turn ?? 0) < from && x.calls).pop();
-    if (!e || e.calls === before?.calls) return [];
+export function newCallsIn(changes: ReturnType<typeof chapterBonds>) {
+  return changes.filter(e => e.calls).slice(0, 4).flatMap(e => {
     const term = String(e.calls).replace(/\([^)]*\)|（[^）]*）/g, ' ').split(/[/,，·;]|\s또는\s|\sor\s/)
       .map(x => x.replace(/["'“”‘’]/g, '').trim()).find(x => [...x].length >= 2 && !CALL_SKIP.has(low(x)));
-    return term ? [{ from: b.from, to: b.to, term }] : [];
-  }).slice(0, 4);
+    return term ? [{ from: e.from, to: e.to, term }] : [];
+  });
 }
 /**
  * 묶음 요약에 함께 넘기는 "이 구간에서 이미 무겁게 적어 둔 것" — 무거운 기억 · 처음 나온 인물 · 새로 정해진 부르는 말.
  * 턴 한 줄 요약에는 이런 것이 자주 빠져, 요약을 거듭할수록 "누가 누구를 뭐라 부르는지", "그 약속"이 사라졌다. 턴 요약에 이미 거의 그대로 있는 것은 뺀다
  */
-export function keyFactsBlock(mem: Mem, from: number, to: number, digests: string): string {
+export function keyFactsBlock(mem: Mem, from: number, to: number, digests: string, changes: ReturnType<typeof chapterBonds>): string {
   const inSpan = (t?: number | null) => (t ?? -1) >= from && (t ?? -1) <= to;
   const lines = [
-    ...mem.memories.filter(m => !m.disabled && !m.retired && inSpan(m.turn) && (m.importance ?? 0) >= 0.75 && !(m.tags || []).includes('episode_raw') && overlap(m.summary, digests) < 0.6)
+    ...mem.memories.filter(m => !m.disabled && !m.retired && !m.misbelief && !m.when && (m.visibility || 'public') === 'public' && m.kind !== 'secret' && inSpan(m.turn) && (m.importance ?? 0) >= 0.75 && !(m.tags || []).includes('episode_raw') && overlap(m.summary, digests) < 0.6)
       .sort((a, b) => (b.importance ?? 0) - (a.importance ?? 0)).slice(0, 6).map(m => `- ${cleanStr(m.summary, 200)}`),
-    ...(mem.cast || []).filter(c => !c.disabled && inSpan(c.first)).slice(0, 4).map(c => `- ${c.name} first appears${c.role ? ` (${cleanStr(c.role, 60)})` : ''}`),
-    ...(mem.bonds || []).filter(b => !b.disabled).flatMap(b => {
-      const e = (b.log || []).filter(x => inSpan(x.turn) && x.calls).pop(), before = (b.log || []).filter(x => (x.turn ?? 0) < from && x.calls).pop();
-      return e && e.calls !== before?.calls ? [`- ${b.from} now calls ${b.to} ${e.calls}`] : [];
-    }).slice(0, 4),
+    ...(mem.cast || []).filter(c => !c.disabled && inSpan(c.first)).slice(0, 4).map(c => `- ${c.name} first appears`),
+    ...changes.filter(c => c.calls).slice(0, 4).map(c => `- ${c.from} now calls ${c.to} ${c.calls}`),
+    ...changes.filter(c => c.stage).slice(-4).map(c => `- ${c.from} toward ${c.to}: ${cleanStr(c.was, 70)} → ${cleanStr(c.stage, 70)} (one direction only)`),
   ];
   return lines.length ? `Key facts already filed from these turns — each must survive in the record (PLOT or SHIFTS), in the record's own words:\n${lines.join('\n')}\n` : '';
 }

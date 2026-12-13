@@ -1,0 +1,11 @@
+<!doctype html>
+<!-- npm exec -- vite  실행 후 /dist/scripts/memoria-test.html 열기 -->
+<html lang="ko"><meta charset="utf-8"><link rel="icon" href="data:,"><title>DreamLand · 장기기억 테스트</title>
+<pre id="result">검사 중…</pre>
+<div id="toasts" role="status" aria-live="polite"></div>
+<script type="module">
+import { run } from './memoria-test.mjs';
+const result = document.querySelector('#result');
+run().then(items => { result.textContent = items.length + '개 통과\n' + items.join('\n'); })
+  .catch(error => { result.textContent = error.stack; throw error; });
+</script></html>
