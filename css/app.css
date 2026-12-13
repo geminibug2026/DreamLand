@@ -179,9 +179,12 @@ button.chip:hover { color: var(--text); background: var(--surface2); }
 .pagebox { max-width: 900px; margin: 0 auto; padding: 28px 30px 90px; display: flex; flex-direction: column; gap: 18px; }
 /* 기능 화면: 미리 그리는 탭은 보이지 않게 실제 폭으로 잠깐 둔다 (그 뒤 숨김) */
 .st-page { position: relative; } .st-warm, .st-warm * { pointer-events: none !important; }
-.st-warm { position: absolute; inset: 0 0 auto 0; height: 0; overflow: hidden; overflow: clip; padding-inline: inherit; visibility: hidden; pointer-events: none; contain: layout style paint; }
+.st-warm { contain: layout style paint; }
 .st-pane { display: flex; flex-direction: column; gap: 18px; min-width: 0; contain: style; }
-.st-pane[hidden] { display: none !important; }
+.st-page { row-gap: 0; } .st-page > * + *, .st-page > .st-pane { margin-top: 18px; }
+/* 숨긴 탭: display: none 대신 같은 자리(flex · 문서 흐름)에 높이 0 으로 둔다 — 다시 열 때 그 탭 전체를 처음부터 다시 재지 않게 (그린 모양을 남김) */
+.st-pane[hidden], .st-pane.st-warm { display: flex !important; position: static; height: 0; margin-top: 0 !important; overflow: hidden; overflow: clip; visibility: hidden; pointer-events: none; padding-inline: 0; }
+.st-pane[hidden] { content-visibility: hidden; contain-intrinsic-size: none; }
 /* 숨겨 둔 홈 · 기능 화면: 지우지 않고(display: none) 그린 모양을 그대로 둔 채 감춘다 — 다시 올 때 수천 칸을 처음부터 다시 재지 않게.
    보일 때도 같은 틀(block)이어야 모양이 버려지지 않는다. 숨길 때는 높이 0 · 그리지 않음 · 넘침도 잘림이라 자리도 스크롤도 차지하지 않는다 */
 .page-keep { display: block; }
