@@ -1,0 +1,1 @@
+export{vt as cfg,Tt as translate}from"./boot-ityQ7B3R.js";

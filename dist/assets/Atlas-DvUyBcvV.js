@@ -1,1 +1,0 @@
-import{t as e}from"./ui-DwgqM3_M.js";var t={name:`atlas`,Component:e};export{t as page};
