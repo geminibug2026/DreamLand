@@ -84,7 +84,7 @@ button.hud-cell { text-align: left; cursor: pointer; } button.hud-cell:hover { b
 .hud.past .hud-line { background: repeating-linear-gradient(135deg, transparent 0 6px, var(--surface2) 6px 7px); } .hud.past .hud-when { background: var(--ink); color: var(--bg); } .hud.past button.hud-cell { cursor: default; }
 
 /* ════ 상태창: 인물 카드 (다이어리 여백에 붙인 쪽지) ════ */
-.hud-cast { display: flex; gap: 12px; padding: 12px 14px 14px; overflow-x: auto; border-top: 1px solid var(--ink-line); background: var(--surface2); scrollbar-width: thin; }
+.hud-cast { display: flex; gap: 12px; padding: 12px 14px 14px; overflow-x: auto; overflow-y: hidden; border-top: 1px solid var(--ink-line); background: var(--surface2); scrollbar-width: thin; }
 .pcard { flex: 0 0 232px; display: flex; flex-direction: column; gap: 9px; padding: 11px 12px 12px; border: 1px solid var(--ink); background: var(--handles), radial-gradient(var(--line) 1px, transparent 1.3px) 0 0 / 11px 11px, var(--surface); min-width: 0; }
 .pcard-head { display: flex; align-items: center; gap: 9px; min-width: 0; } .pcard-head b { flex: 1; min-width: 0; font: 800 .98em var(--display); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .pcard-head small { font: 500 .66em var(--display); color: var(--dim); white-space: nowrap; } .pcard-head .avatar { flex: none; }
 .pcard-body { display: flex; flex-direction: column; gap: 2px; }

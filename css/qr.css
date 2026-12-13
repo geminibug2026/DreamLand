@@ -20,7 +20,7 @@
   background: var(--surface); border: 1px solid var(--ink-line, var(--line)); border-radius: var(--r-sm); box-shadow: var(--shadow); animation: pop .16s var(--ease); overflow: hidden; }
 .qr-tray-handle { display: none; }
 .qr-tray-head { display: flex; align-items: stretch; border-bottom: 1px solid var(--line); }
-.qr-tabs { flex: 1; min-width: 0; display: flex; overflow-x: auto; scrollbar-width: none; }
+.qr-tabs { flex: 1; min-width: 0; display: flex; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
 .qr-tab { flex: none; display: inline-flex; align-items: center; gap: 6px; padding: 10px 14px; background: none; border: 0; border-bottom: 2px solid transparent; color: var(--dim); font: inherit; font-size: .88em; cursor: pointer; white-space: nowrap; }
 .qr-tab small { color: var(--faint); font-size: .85em; font-variant-numeric: tabular-nums; }
 .qr-tab.on { color: var(--text); border-bottom-color: var(--accent); font-weight: 600; }

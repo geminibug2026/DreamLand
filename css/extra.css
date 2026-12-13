@@ -41,7 +41,7 @@
 @media (max-width: 820px) { .clock-dlg { min-width: 0; } .clock-opts { grid-template-columns: 1fr; } }
 
 /* 캐릭터 폴더 */
-.folder-row { display: flex; align-items: flex-end; gap: 4px; overflow-x: auto; scrollbar-width: none; border-bottom: 1px solid var(--ink); margin-bottom: 20px; padding-top: 2px; }
+.folder-row { display: flex; align-items: flex-end; gap: 4px; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; border-bottom: 1px solid var(--ink); margin-bottom: 20px; padding-top: 2px; }
 .folder-tab { flex: none; display: flex; align-items: center; gap: 7px; padding: 7px 17px 6px 12px; border: 1px solid var(--ink-line); border-bottom: 0; font: 600 .84em var(--display); color: var(--dim); background: var(--surface);
   clip-path: polygon(0 0, calc(100% - 10px) 0, 100% 10px, 100% 100%, 0 100%); transition: background .2s, color .2s; }
 .folder-tab span { max-width: 150px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -416,7 +416,7 @@
 /* 시트의 탭 · 지도 · 일지 · 세션 */
 .gm-tabs { display: flex; border-bottom: 1px solid var(--ink); margin-bottom: 2px; }
 .gm-tabs button { flex: 1; padding: 7px 4px; border: 0; background: none; color: var(--dim); font: 600 .86em var(--display); cursor: pointer; } .gm-tabs button.on { background: var(--ink); color: var(--bg); }
-.gm-map { display: flex; flex-direction: column; gap: 8px; overflow-x: auto; } .gm-map svg { display: block; margin: 0 auto; max-width: none; }
+.gm-map { display: flex; flex-direction: column; gap: 8px; overflow-x: auto; overflow-y: hidden; } .gm-map svg { display: block; margin: 0 auto; max-width: none; }
 .gm-map line { stroke: var(--ink); stroke-width: 1.2; } .gm-map line.is-faint { stroke-dasharray: 4 4; opacity: .6; }
 .gm-map rect { fill: var(--surface); stroke: var(--ink); stroke-width: 1; } .gm-map text { font: 600 11px var(--display); fill: var(--text); pointer-events: none; }
 .gm-map g.is-new rect { stroke-dasharray: 4 3; } .gm-map g.is-new text { fill: var(--dim); }

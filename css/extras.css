@@ -15,7 +15,7 @@
 .xt-pick-head { display: flex; align-items: center; gap: 8px; padding: 8px 8px 6px 12px; }
 .xt-pick-q { flex: 1; min-width: 0; height: 28px; padding: 0 2px; border: 0; border-bottom: 1px solid var(--line-2); background: none; color: inherit; font: inherit; font-size: 13px; outline: 0; transition: border-color .15s; }
 .xt-pick-q:focus { border-bottom-color: var(--line-1); } .xt-pick-q::placeholder { color: var(--dim); }
-.xt-pick-tabs { display: flex; gap: 14px; padding: 2px 12px 0; border-bottom: 1px solid var(--line-3); overflow-x: auto; scrollbar-width: none; min-height: 29px; align-items: center; }
+.xt-pick-tabs { display: flex; gap: 14px; padding: 2px 12px 0; border-bottom: 1px solid var(--line-3); overflow-x: auto; overflow-y: hidden; scrollbar-width: none; min-height: 29px; align-items: center; }
 .xt-ptab { flex: none; padding: 6px 0 7px; border: 0; background: none; color: var(--dim); font: 500 12px/1 var(--font); letter-spacing: .04em; cursor: pointer; border-bottom: 1px solid transparent; margin-bottom: -1px; transition: color .15s, border-color .15s; }
 .xt-ptab:hover { color: var(--text); } .xt-ptab.on { color: var(--text); border-bottom-color: var(--fx-ink); }
 .xt-grid { flex: 1; min-height: 120px; overflow-y: auto; display: grid; grid-template-columns: repeat(4, 1fr); gap: 2px; padding: 8px; align-content: start; }
@@ -152,7 +152,7 @@
 
 @media (max-width: 820px) {
   .xt-mgr, .xt-bg { grid-template-columns: 1fr; gap: 14px; }
-  .xt-mgr-list, .xt-bg-side { grid-auto-flow: column; grid-auto-columns: max-content; overflow-x: auto; align-items: center; gap: 4px; padding-bottom: 4px; scrollbar-width: none; }
+  .xt-mgr-list, .xt-bg-side { grid-auto-flow: column; grid-auto-columns: max-content; overflow-x: auto; overflow-y: hidden; align-items: center; gap: 4px; padding-bottom: 4px; scrollbar-width: none; }
   .xt-mgr-list .fx-head, .xt-bg-side .fx-head, .xt-bg-side .hint { display: none; } .xt-mgr-list .btn { margin-top: 0; }
   .xt-mgr-item, .xt-bg-nav { border-left: 0; border-bottom: 1px solid var(--line-3); height: 44px; } .xt-mgr-item.on, .xt-bg-nav.on { border-bottom-color: var(--fx-ink); }
   .xt-bg-auto { margin: 0 0 0 8px; padding: 0 0 0 12px; border-top: 0; border-left: 1px solid var(--line-3); white-space: nowrap; }

@@ -59,7 +59,7 @@
 .g2-seg button.on { background: var(--fx-ink); color: var(--fx-paper); }
 /* 서가: 책등이 선반(눈금자) 위에 서 있다 */
 .g2-shelf { display: grid; gap: 0; }
-.g2-spines { display: flex; align-items: flex-end; gap: 3px; min-height: 112px; padding: 0 4px; overflow-x: auto; }
+.g2-spines { display: flex; align-items: flex-end; gap: 3px; min-height: 112px; padding: 0 4px; overflow-x: auto; overflow-y: hidden; }
 .g2-spine { position: relative; flex: none; width: var(--w, 28px); height: var(--h, 90px); padding: 8px 0; border: 1px solid var(--line-1); border-bottom: 0; border-radius: 2px 2px 0 0; background: var(--fx-paper); color: var(--fx-ink); font: 500 11.5px var(--fx-serif); }
 .g2-spine span { display: block; height: 100%; writing-mode: vertical-rl; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin: 0 auto; }
 .g2-spine i { position: absolute; left: 3px; right: 3px; height: 5px; border-block: 1px solid var(--line-2); } .g2-spine i.is-0 { top: 5px; } .g2-spine i.is-1 { bottom: 6px; } .g2-spine i.is-2 { bottom: 12px; border-top: 0; }

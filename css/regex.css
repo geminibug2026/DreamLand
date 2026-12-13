@@ -125,7 +125,7 @@ textarea.rx-mono { font-size: .9em; line-height: 1.55; resize: vertical; }
   .rx-tools .search-wrap { flex: 1 1 100%; } .rx-tools .chip, .rx-chips .chip { min-height: 38px; padding: 6px 13px; }
   .rx-row { min-height: 62px; gap: 8px; } .rx-tag { display: none; } .rx-row .grip { width: 34px; height: 44px; } .rx-pick { width: 34px; }
   .rx-bulk { bottom: 0; margin: 0 -16px; border-width: 1px 0 0; padding: 10px 16px calc(10px + var(--safe-b)); background: var(--surface); }
-  .rx-bulk-acts { flex: 1 1 100%; flex-wrap: nowrap; overflow-x: auto; margin-left: 0; scrollbar-width: none; } .rx-bulk .btn { min-height: 44px; }
+  .rx-bulk-acts { flex: 1 1 100%; flex-wrap: nowrap; overflow-x: auto; overflow-y: hidden; margin-left: 0; scrollbar-width: none; } .rx-bulk .btn { min-height: 44px; }
   .modal-wrap.rx-sheet { place-items: stretch; }
   .modal-wrap.rx-sheet .modal, .modal-wrap.rx-sheet .modal.wide { width: 100%; height: 100dvh; max-height: 100dvh; border-radius: 0; border: 0; }
   .rx-ed { display: block; }
