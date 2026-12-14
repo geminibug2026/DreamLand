@@ -1,1 +1,0 @@
-export{t as openDiary}from"./Book-CRp-n0Rs.js";

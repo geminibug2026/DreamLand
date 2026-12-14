@@ -174,6 +174,23 @@ export const confirmList = (title: string, lines: string[], okLabel = t('common.
   let ok = false;
   openModal({ title, body: <ul className="mm-points">{lines.map((l, i) => <li key={i}>{l}</li>)}</ul>, onClose: () => res(ok), actions: [{ label: t('common.cancel') }, { label: okLabel, cls: danger ? 'danger' : 'primary', onclick: () => { ok = true; } }] });
 });
+/** 긴 작업 동안 화면이 꺼지지 않게 붙잡고, 끝났을 때 다른 탭에 가 있으면 알림을 띄운다 (권한 실패 · 잠금 해제 실패는 작업과 상관없다). 돌려받은 함수를 끝날 때 부른다 */
+let noticeAsked = false;
+export function watchWork(): (body?: string) => void {
+  let closed = false, waiting = false, lock: { released?: boolean; release(): Promise<void> } | null = null;
+  const N = (globalThis as { Notification?: typeof Notification }).Notification;
+  try { if (!noticeAsked && N?.permission === 'default' && !localStorage.getItem('dl-mm-notice-asked')) { noticeAsked = true; localStorage.setItem('dl-mm-notice-asked', '1'); Promise.resolve(N.requestPermission()).catch(() => { }); } } catch { /* 저장소 · 알림 권한이 막힌 브라우저 */ }
+  const acquire = async () => {
+    if (closed || waiting || document.hidden || (lock && !lock.released)) return; waiting = true;
+    try { lock = await (navigator as unknown as { wakeLock?: { request(k: string): Promise<typeof lock> } }).wakeLock?.request('screen') ?? null; if (closed || document.hidden) await lock?.release(); } catch { /* 절전 모드 등 */ } finally { waiting = false; }
+  };
+  document.addEventListener('visibilitychange', acquire); void acquire();
+  return body => {
+    if (closed) return; closed = true; document.removeEventListener('visibilitychange', acquire);
+    try { if (lock && !lock.released) Promise.resolve(lock.release()).catch(() => { }); } catch { /* */ }
+    try { if (body && document.hidden && N?.permission === 'granted') new N(t('memoria.notice.title'), { body }); } catch { /* */ }
+  };
+}
 export interface Progress { signal: AbortSignal; stopped(): boolean; set(done: number, total: number, label?: string): void; say(t: string): void; close(): void }
 export function progressBox(title: string): Progress {
   const ac = new AbortController(); let stopped = false, fin = false, text: HTMLElement | null = null, bar: HTMLElement | null = null;

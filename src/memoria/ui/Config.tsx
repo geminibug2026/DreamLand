@@ -5,7 +5,9 @@ import type { ChatM, Mem } from '../types';
 import { BundleBar, Grid, Ico, M, Note, Num, SX, SearchBox, Sel, Shelves, Tb, Tog, Txt, applySearch, bundleDefaults, bundleOwner, get, openRepeatFinder, openSideSorter, put, reinject, searchInput, useNative } from './ConfigParts';
 import { Sec, busyBtn, chatTitle, confirmList, ensureCfg, persistMsgs, review, saveCfg, useBump, type St, type StOpen } from './parts';
 import { S } from '../../lib/core';
-import { confirmBox, toast } from '../../ui';
+import { confirmBox, openModal, toast } from '../../ui';
+import { fitPlan, fitChanges, median, FIT_KEYS } from '../fit';
+import { msgsOf } from './parts';
 import { tokens } from '../../lib/engine';
 import { t, fmtNum } from '../../i18n';
 import * as memMod from '../../lib/memory';
@@ -102,6 +104,27 @@ function PromptEdit({ st, k, label, rows }: { st: St; k: string; label: string; 
 const shown = new Set<St>();   // 설정 탭을 그린 적 있는 화면들 — 대화를 열어 세트가 바뀌면 다시 그린다
 let wired = false;
 /** 대화를 열면 그 대화(→ 캐릭터)에 붙인 세트로 설정을 갈아 끼운다. 갈아 끼우는 일 자체는 엔진(Memory.applyBundleForChat)이 맡는다. 시작할 때 한 번 부른다 */
+/** 「환경에 맞추기」 — 최근 메시지 40개의 내 말 · 답 길이(중앙값)와 프리셋 컨텍스트로 기억 예산 · 원문 메시지 수를 고르고, 바뀌는 값만 골라 적용한다 */
+async function openFit(st: St, chat: ChatM | null | undefined, re: () => void) {
+  if (!chat) return toast(t('memoria.fit.noChat'));
+  const msgs = await msgsOf(chat), Mm = M(), user: number[] = [], reply: number[] = [];
+  for (let i = msgs.length - 1; i >= 0 && user.length + reply.length < 40; i--) { const m = msgs[i]; if (!m || (m.role !== 'user' && m.role !== 'assistant') || Mm.isSideMessage?.(m)) continue; const text = String(m.content || '').trim(); if (text) (m.role === 'user' ? user : reply).push(tokens(text)); }
+  const P = S.presetFor(chat as never).params, limits = { maxContext: Number(P.contextSize) || 128000, maxResponse: Number(P.maxTokens) || 0 };
+  const cfg = ensureCfg() as unknown as Record<string, unknown>, lens = { userTokens: median(user), replyTokens: median(reply) };
+  const plan = reply.length >= 3 ? fitPlan({ ...limits, ...lens, current: cfg }) : null, changes = plan ? fitChanges(cfg, plan.values) : [], on = new Set(changes.map(c => c.key)), n = (v: number) => fmtNum(v || 0);
+  const undo = cfg.fitUndo as Record<string, number> | undefined;
+  const note = !plan ? t(reply.length < 3 ? 'memoria.fit.fewReplies' : 'memoria.fit.noContext') : t('memoria.fit.level.' + plan.level, { keep: plan.values.keepTurns, budget: n(plan.values.tokenBudget) });
+  const apply = (vals: Record<string, number>, keep: boolean) => { const c = ensureCfg() as unknown as Record<string, unknown>; if (keep) c.fitUndo = Object.fromEntries(FIT_KEYS.map(k => [k, Number(c[k])])); else delete c.fitUndo; Object.assign(c, vals); saveCfg(); re(); st.draw(); };
+  const actions: { label: string; cls?: string; onclick?: () => void }[] = [{ label: t('common.cancel') }];
+  if (undo) actions.push({ label: t('memoria.fit.undo'), onclick: () => { apply(undo, false); toast(t('memoria.fit.undone'), 'ok'); } });
+  if (changes.length) actions.push({ label: t('memoria.fit.apply'), cls: 'primary', onclick: () => { const v = Object.fromEntries(changes.filter(c => on.has(c.key)).map(c => [c.key, c.to])); if (Object.keys(v).length) { apply(v, true); toast(t('memoria.fit.applied'), 'ok'); } } });
+  openModal({ title: t('memoria.fit.title'), actions, body: <div className="col">
+    <p className="hint">{t('memoria.fit.desc')}</p>
+    <p className="dim">{[[t('memoria.fit.ctx'), limits.maxContext], [t('memoria.fit.resp'), limits.maxResponse], [t('memoria.fit.user'), lens.userTokens], [t('memoria.fit.reply'), lens.replyTokens]].filter(([, v]) => +v > 0).map(([k, v]) => `${k} ${n(+v)}`).join(' · ')}</p>
+    <p>{note}</p>
+    {changes.length ? <div className="col">{changes.map(c => <label key={c.key} className="check mm-inline"><input type="checkbox" defaultChecked onChange={e => { if (e.currentTarget.checked) on.add(c.key); else on.delete(c.key); }} /><i /><span>{t('memoria.fit.key.' + c.key)} · <s>{n(c.from)}</s> → <b>{n(c.to)}</b></span></label>)}</div> : plan ? <p className="dim">{t('memoria.fit.same')}</p> : null}
+  </div> });
+}
 export function installConfigEvents() {
   if (wired) return; wired = true;
   core.on('chat:open', async (chat?: ChatM | null) => {
@@ -235,6 +258,7 @@ export function Config({ st }: { st: St }) {
 
       <Sec title={t('memoria.config.budget.title')} desc={t('memoria.config.budget.desc')}>
         {budgetPresets}
+        <div className="row"><Btn label={t('memoria.fit.btn')} ic="sliders" cls="ghost" onClick={() => openFit(st, chat, re)} /></div>
         <Grid>
           {budgetInput}
           <Num k="rpBatch" label={t('memoria.config.inject.rpBatch.label')} title={t('memoria.config.inject.rpBatch.title')} min={1} max={50} step={1} />

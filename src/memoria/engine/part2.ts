@@ -31,7 +31,7 @@ export interface RawExtraction {
   bonds?: unknown; milestones?: unknown; items?: unknown; outdated?: unknown; moved?: unknown; learned?: unknown; beats?: unknown; place?: unknown; misbeliefs?: unknown; misreadings?: unknown; cue_fill?: unknown; cueFill?: unknown; cuefill?: unknown;
 }
 /** 정제한 사서의 답 (sanitizeExtraction) */
-export interface ExtMemory { n?: number; /** 채팅 말 단서 (요약 언어 ≠ 채팅 언어) · 이 교환 안에서 매듭지어진 일 */ cues?: string[]; closed?: boolean; /** 사람에게 늘 따라붙는 조건 · 정하거나 바꾸는 상태의 갈래 · 이어 가는 옛 기억 꼬리표([m1]) */ lasting?: boolean; aspect?: string | null; follows?: string[]; kind: string; summary: string; excerpt: string | null; importance: number; entities: string[]; tags: string[]; hints?: string[]; visibility: string; owner: string | null; knowers?: string[]; /** 짐작만 하는 사람 */ guessers?: string[]; /** 온전히 기억하지 못하는 사람 */ dim?: MemDim[]; /** 인용한 말을 한 사람 · 들은 사람 (사서가 적은 것 — 규칙으로 다시 가린다) */ by?: string | null; to?: string | null;
+export interface ExtMemory { n?: number; /** 무거운 사건이 그 사람에게 남긴 의미 한 줄 (원문 근거가 있을 때만) */ meaning?: string; forWhom?: string; basis?: string | null; /** 채팅 말 단서 (요약 언어 ≠ 채팅 언어) · 이 교환 안에서 매듭지어진 일 */ cues?: string[]; closed?: boolean; /** 사람에게 늘 따라붙는 조건 · 정하거나 바꾸는 상태의 갈래 · 이어 가는 옛 기억 꼬리표([m1]) */ lasting?: boolean; aspect?: string | null; follows?: string[]; kind: string; summary: string; excerpt: string | null; importance: number; entities: string[]; tags: string[]; hints?: string[]; visibility: string; owner: string | null; knowers?: string[]; /** 짐작만 하는 사람 */ guessers?: string[]; /** 온전히 기억하지 못하는 사람 */ dim?: MemDim[]; /** 인용한 말을 한 사람 · 들은 사람 (사서가 적은 것 — 규칙으로 다시 가린다) */ by?: string | null; to?: string | null;
   /** 그때의 일 — past(회상) · dream(꿈) · told(전해 들은 이야기). 없으면 지금 일 */ when?: MemWhen | null;
   /** 본문에 모른다고 나온 사람 · 일부러 숨기는 상대 (기록할 때의 근거로만) */ unaware?: string[]; keepFrom?: string[];
   /** 근거 글귀 — 원문에 그대로 있어야 한다 (없으면 확인하지 못한 기록) */ said?: string }
@@ -54,7 +54,7 @@ export interface CastInput {
 }
 export type ExtCast = {
   name: string; provisional: boolean; aka: string[]; role: string | null; age: string | null; occupation: string | null; appearance: string | null; voice: string | null;
-  core: string | null; line: string | null; growth: string | null; traits: string[]; relationships: Relation[];
+  core: string | null; line: string | null; growth: string | null; traits: string[]; relationships: Relation[]; reversal?: string; supports?: string; proof?: string;
 };
 export interface BondInput { from: string; to: string; stage: string; basis?: string; calls?: string; unsaid?: string; /** 회상 · 전해 들은 이야기로 처음 드러난 사이 — 처음 관계로만 받는다 */ backstory?: boolean }
 export interface MilestoneInput { title: string; summary?: string; participants?: string[]; grade?: string }
@@ -135,6 +135,37 @@ export interface LoreRow { keys?: unknown; keys2?: unknown; /** 둘째 열쇠 �
  * 로어북 참고 줄 — 앞에서부터 몇 개를 잘라 보내지 않고, 이번 글에 열쇠가 나온 항목 · 상시 항목을 골라 싣는다.
  * 수백 개짜리 로어북에서 앞 스무 개만 가던 탓에 지금 장면의 인물 · 장소 항목이 빠지곤 했다. fill: {{user}} · {{char}} 를 실제 이름으로
  */
+/** 아직 근거를 기다리는 인물 반전 주장 (before 번째 턴 앞의 것만 — 지워진 턴의 주장은 함께 사라진다) */
+/** 중요 사건(0.8 이상)에 그 사람에게 무엇이 바뀌었는지 한 줄 — 원문 근거가 확인될 때만 남긴다 */
+export function eventMeaning(m: ExtMemory): { meaning?: string } {
+  if (m.kind !== 'event' || !(m.importance >= 0.8) || !m.meaning || !m.forWhom || !m.basis) return {};
+  if (!m.entities?.includes(m.forWhom) || !m.meaning.includes(m.forWhom) || m.meaning === m.summary) return {};
+  return { meaning: m.meaning };
+}
+const TWIST_RE = /(?:전부|모두|지금까지|처음부터).{0,16}(?:연기였|거짓이었|속여 왔)|all (?:just )?an act|pretending all along/i;
+export interface Claim { id?: string; name?: string; text?: string; confirms?: string }
+export function pendingClaims(mem: Mem, before: number): Claim[] {
+  const turns = mem.turns.slice(0, Math.max(0, before)).filter(t => !t.failed && Array.isArray(t.claims)), all = turns.flatMap(t => t.claims as Claim[]);
+  const settled = new Set(all.map(x => x.confirms).filter(Boolean));
+  return all.filter(x => !x.confirms && x.id && !settled.has(x.id));
+}
+/** 사서가 적은 인물 카드 한 장을 반전 주장 규칙에 맞춰 거른다 — 근거가 새로 보이면 변화로, 아니면 주장으로만 남긴다 */
+export function checkProfile<C extends { name: string; core: string | null; growth: string | null; traits: string[]; reversal?: string; supports?: string; proof?: string }>(turn: Turn, c: C, text: string, pending: Claim[]): C {
+  const prior = pending.find(x => x.id === c.supports && ekey(x.name || '') === ekey(c.name));
+  if (prior && (c.proof?.length || 0) >= 4 && text.includes(c.proof!) && !String(prior.text || '').includes(c.proof!)) {
+    ((turn.claims as Claim[] | undefined) ?? (turn.claims = [] as Claim[]) as Claim[]).push({ confirms: prior.id });
+    return { ...c, core: null, growth: prior.text || null };
+  }
+  const hold = { ...c, core: null, traits: [], growth: null };
+  if (prior) return hold;
+  // 사서가 반전을 짚지 않았으면, 원문에 그 인물 이름과 반전 고백이 한 문장에 함께 있을 때만 보류한다 — "다 연기였어" 같은 농담 한마디로 카드가 멈추지 않게
+  const names = [c.name, ...(((c as { aka?: string[] }).aka) || [])].map(n => String(n || '').trim()).filter(Boolean);
+  const told = String(text || '').split(/(?<=[.!?。！？…])\s+|\n+/).some(line => names.some(n => line.includes(n)) && TWIST_RE.test(line));
+  const twist = c.reversal || (told && [c.core, c.growth, ...(c.traits || [])].find(x => x && TWIST_RE.test(x)));
+  if (!twist) return c;
+  ((turn.claims as Claim[] | undefined) ?? (turn.claims = [] as Claim[]) as Claim[]).push({ id: uid(), name: c.name, text: cleanStr(twist, 160) });
+  return hold;
+}
 export function pickLoreLines(rows: LoreRow[] | null | undefined, { lean = false, full = false, hay = '', fill = (t: unknown) => String(t ?? '') }: { lean?: boolean; full?: boolean; hay?: string; fill?: (t: unknown) => string } = {}): string[] {
   const entries = (rows || []).filter(e => e?.content && e.enabled !== false); if (!entries.length) return [];
   const room = WI_ROOM[full ? 'full' : lean ? 'lean' : 'mid'], rawText = String(hay || ''), text = rawText.toLowerCase();
@@ -313,6 +344,7 @@ export const part2: Part2 & ThisType<MemoryApi> = {
       const summary = clipStr(m?.summary, 400); if (!summary) continue;
       out.memories.push({
         n: Number(m?.n), kind: normKind(m?.kind), summary, excerpt: this.validExcerpt(m?.quote ?? m?.excerpt, userText, assistantText), importance: num01(m?.importance, 0.5),
+        meaning: cleanStr(m?.meaning, 100), forWhom: cleanStr(m?.forWhom, 60), basis: this.validExcerpt(m?.basis, userText, assistantText),
         entities: arr(m?.entities).map(e => cleanStr(e, 60)).filter(Boolean).slice(0, 6), tags: arr(m?.tags).map(toSnake).filter(Boolean).slice(0, 6), hints: arr(m?.recall).map(h => cleanStr(h, 40)).filter(Boolean).slice(0, 12),
         lasting: m?.lasting === true || m?.lasting === 'true', aspect: aspectOf(m?.aspect), follows: arr(m?.follows).map(x => String(x).replace(/[[\]\s]/g, '').toLowerCase()).filter(Boolean).slice(0, 3),
         visibility: normVisibility(m?.visibility), owner: na(cleanStr(m?.owner, 60)) || null,
@@ -372,6 +404,7 @@ export const part2: Part2 & ThisType<MemoryApi> = {
         growth: naLike(c?.growth) && !startsWithFieldLabel(c.growth) ? cleanStr(c.growth, 200) : null,      // 이야기 속에서 생긴, 원인이 분명하고 오래갈 변화
         traits: mergeTraits([], arr(c?.traits).map(t => cleanStr(t, 40)).filter(Boolean), 8),
         relationships: arr(c?.relationships).map(r => ({ target: cleanStr(r?.target, 60), relation: cleanStr(r?.relation, 80) })).filter(r => r.target && r.relation).slice(0, 8),
+        reversal: naLike(c?.reversal) ? cleanStr(c.reversal, 160) : '', supports: cleanStr(c?.supports || '', 60), proof: cleanStr(c?.proof || '', 160),
       });
     }
     // 관계선: 한 사람이 다른 한 사람을 지금 어떻게 대하는가 (방향이 있다 — A→B 와 B→A 는 다른 줄)
@@ -627,7 +660,11 @@ export const part2: Part2 & ThisType<MemoryApi> = {
     const guardOpts = { ties: tieOn, checks: !!(pledgeLines.length || shelfLines.length || privLines.length), beats: (Number(cfg.sceneCards) || 0) > 0, extras: [...(cfg.milestones ? ['milestones'] : []), ...(cfg.items ? ['items'] : []), ...(cfg.misbeliefTracking === true ? ['misbeliefs'] : []), ...(cueFillLines.length ? ['cue_fill'] : [])], cueFill: cueFillLines.length > 0, full: fullHelp };
     const note: { replied?: boolean; cut?: boolean; slip?: boolean; help?: string; why?: string } = { help: fullHelp || helpMode === 'off' ? '' : formatHelp(guardOpts) };   // note.replied: 모델이 답은 했는가
     const batchGuide = numbered ? `\n\nFor this batch keep the four required fields above, using a short overall digest and total elapsed time. Immediately after "clock" add "digests": [{"n":1,"digest":"what happened in this exchange","weight":0.5,"time_passed":"0"}], one entry per exchange from 1 to ${units.length}. Include the source exchange number "n" on each memory. Use the final scene for status, cast, bonds and pledges. Keep different scenes and their witnesses separate.` : '';
-    const sysText = `${this.promptText('archivist')}${this.archivistTrackingDirective()}${dueDirective}${pledgeDirective}${shelfDirective}${cueFillDirective}${extraDirective}${canonDirective}${formatGuard(guardOpts)}${batchGuide}${this.langLine()}`;
+    // 갑작스러운 인물 반전("전부 연기였다")은 그 답의 주장으로만 둔다 — 뒤에 새 장면이 따로 보여 줄 때까지 바탕 · 특성을 고치지 않는다
+    const eventRule = '\nFor an event of importance 0.8 or higher only, optionally add "meaning" (one short line naming the person and what changed for them), "forWhom" (one of its entities), and "basis" (exact passage showing that consequence). Omit if inferred, speculative or more private than the event itself.';
+    const claimsOpen = pendingClaims(mem, at < 0 ? mem.turns.length : at).slice(-8);
+    const profileRule = tracking ? `\nFor cast, put any abrupt contradiction of the original profile in "reversal" as an attributed claim only. Do not rewrite traits or facts from it. Ordinary earned changes remain growth. Only if NEW on-page actions independently establish a listed claim, give "supports" (its id) and "proof" (exact new passage). Repeated assertions do not count. Unverified claims: ${JSON.stringify(claimsOpen)}` : '';
+    const sysText = `${this.promptText('archivist')}${eventRule}${profileRule}${this.archivistTrackingDirective()}${dueDirective}${pledgeDirective}${shelfDirective}${cueFillDirective}${extraDirective}${canonDirective}${formatGuard(guardOpts)}${batchGuide}${this.langLine()}`;
     // 같은 답을 다시 만났을 때(스와이프로 앞선 답으로 돌아옴) — 그 답을 읽은 사서의 답을 그대로 다시 쓴다. 모델을 부르지 않는다.
     // 열쇠는 이 답의 자리와 사서가 읽은 글(이번 교환 · 지시문 · 사서 모델)뿐이다. 꼬리표([p1] · [m1] · [k1])는 그때 가리킨 기록으로 되살린다 — 이번에 고른 순서가 달라도 엇갈리지 않게
     const recKey = `${ai.id}:${hash(`${recConn?.model || ''}\u0000${sysText}\u0000${exchange.length ? exchange.join('\n') : `${userLabel}\u0001${userText}\u0001${charLabel}\u0001${assistantText}`}${cutSet.size ? CUT_MARK : ''}`)}`;
@@ -851,7 +888,7 @@ export const part2: Part2 & ThisType<MemoryApi> = {
       const origin = filed[source] || turn, unit = split && units[source];
       const sourceTurn = source < 0 ? at : at - filed.length + 1 + source;
       const visibility = m.visibility || 'public';
-      mem.memories.push({ id: uid(), turn: sourceTurn, msgId: origin.msgId, kind: m.kind, summary: m.summary, quote: m.excerpt || '', importance: m.importance, entities: [...new Set((m.entities || []).map(e => this.canonName(mem, e)).filter(Boolean))], tags: m.tags || [], hints: m.hints || [], cueRev: 1, ...(m.lasting ? { lasting: true } : {}), ...(m.aspect ? { aspect: m.aspect } : {}),
+      mem.memories.push({ id: uid(), turn: sourceTurn, msgId: origin.msgId, kind: m.kind, summary: m.summary, quote: m.excerpt || '', importance: m.importance, entities: [...new Set((m.entities || []).map(e => this.canonName(mem, e)).filter(Boolean))], tags: m.tags || [], hints: m.hints || [], cueRev: 1, ...eventMeaning(m), ...(m.lasting ? { lasting: true } : {}), ...(m.aspect ? { aspect: m.aspect } : {}),
         // 사서가 "이 기억을 잇는다"고 짚은 옛 기억들 — 낱말이 안 겹쳐도 함께 떠올리는 데 쓴다
         ...((ids => ids.length ? { links: [...new Set(ids)] } : {})((m.follows || []).map(tag => shelfTagMap.get(tag)?.id).filter((x): x is string => !!x))),
         ...(m.cues?.length ? { cues: m.cues } : {}),
@@ -977,7 +1014,8 @@ export const part2: Part2 & ThisType<MemoryApi> = {
     if (answered && tieOn) turn[TIE_MARK] = true; if (split ? cutSet.has(ai) : cutSet.size) turn.cut = true;
     if (tracking) {
       const namesSig = () => mem.cast.map(c => `${c.id}:${c.name}:${(c.aka || []).join(',')}`).join('|'), namesBefore = namesSig();
-      for (const c of ext.characters || []) this.upsertCast(mem, c, at, ai.id);
+      delete turn.claims; const claimsNow = pendingClaims(mem, at);
+      for (const c of ext.characters || []) this.upsertCast(mem, checkProfile(turn, c, assistantText, claimsNow), at, ai.id);
       // 이름이 밝혀지거나 별칭이 붙었으면 (사서는 카드를 맨 뒤에 적는다) 이번 턴에 옛 이름으로 적힌 상태 · 기억 · 관계선도 바로 접는다 — 다음 정리 전까지 둘로 갈려 있지 않게
       if (namesSig() !== namesBefore) { try { this.foldAliases(mem); } catch (e) { console.warn('[장기기억] 이름 접기 실패', e); } }
       // 사이마다 말씨 — 사서가 고른 한 줄이 아니라, 이 기록이 덮은 답 하나하나의 대사에서 직접 센다 (내 말은 세지 않는다)

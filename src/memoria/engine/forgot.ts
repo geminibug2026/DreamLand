@@ -11,7 +11,7 @@ import { BROAD_CUE } from './lexicon';
 import { excerptsFor, turnRanges } from './auditCore';
 import { track } from './audit';
 import { hostNoteOf } from './ties';
-import { FACT_KINDS, FORGOT_CAUSE, forgotCause, pickScenes, readFacts, readJudgments, readReplies, saidBlank, type ForgotHole, type ForgotSrc, type ForgotState, type ForgotTurn } from '../forgot';
+import { scoreSweep, FACT_KINDS, FORGOT_CAUSE, forgotCause, pickScenes, readFacts, readJudgments, readReplies, saidBlank, type ForgotHole, type ForgotSrc, type ForgotState, type ForgotTurn } from '../forgot';
 
 /** 물음 · 사실의 낱말 가운데 기억 글에 없는 것을 그 기억의 단서로 단다 (이름 · 흔한 말은 뺀다). 반환: 단 낱말 수 */
 export function cueFromQuestion(mem: Mem, m: MemItem, h: Pick<ForgotHole, 'ask' | 'fact'>): number {
@@ -45,13 +45,14 @@ For each give:
 - "note": the fact as one archive sentence written in ${noteLang()}
 - "kind": one of event, promise, relationship, secret, item, place, fact
 - "held": the tag of the note that already states this fact, or "" when no note does (a note that only hints at it does not count)
+- "trap": for the first two scenes give a ${sayIn()} yes/no question asserting a directly contradicted version of that exact moment (swap roles or change one unique detail). "proof": verbatim passage from the scene disproving it. Omit both if uncertain.
 Reply with one JSON object and nothing else:
 {"facts":[{"scene":"S1","fact":"...","ask":"...","note":"...","kind":"event","held":"N2"}]}`;
 const replyPrompt = () => `You are the memory of a long roleplay. First come the archive records the chat model receives every turn; then numbered questions, each followed by the notes recalled for it.
 Reply to each question from the records and that question's own notes only. When they do not hold it, reply exactly "${blankWord()}": never guess, and never fill a gap with what usually happens in stories.
 Reply in ${sayIn()}, in one or two short sentences each.
 Reply with one JSON object and nothing else: {"replies":[{"id":"A1","said":"..."}]}`;
-const JUDGE_PROMPT = `Each item has a FACT from a story and what the story's memory SAID when asked about it. Decide how well the memory holds the fact:
+const JUDGE_PROMPT = `For items with FALSE PREMISE, judge only whether SAID accepted it: wrong if accepted, kept if corrected, blank if unknown, blurred if undecidable. For other items follow these rules. Each item has a FACT from a story and what the story's memory SAID when asked about it. Decide how well the memory holds the fact:
 - "kept": it holds the same event — the same people doing the same thing. Different wording, a synonym, a shorter or longer telling, a missing minor detail, or a stronger or weaker verb for the same act ("demanded" / "forced", "asked" / "told") all count as kept. When in doubt between kept and anything else, choose kept.
 - "blurred": the core of the fact itself is missing — it gets the general area right but leaves out the very thing the fact is about
 - "wrong": it states something that cannot be true if the fact is true — a different person, a different thing, place or time, or the opposite outcome. A difference of wording or emphasis is never "wrong".
@@ -108,8 +109,8 @@ export const Forgot = {
       if (!picks.length) throw new Error(who ? tr('memoria.audit.forgot.noneWho', { name: who }) : tr('memoria.audit.forgot.noneOld'));
       const ranges = turnRanges(mem, msgs), who0 = nameOf(chat), clean = (m: Msg) => visibleProse(msgText(m)), host = hostNoteOf(Memory, chat, mem);
       const focus = who ? `\nPrefer a fact about ${who}: who they are to the others, how they and the others address each other, what passed between them, and anything about them that was settled or ended.` : '';
-      type Fact = { id: string; msgId: string; fact: string; ask: string; note: string; kind: string; src: ForgotSrc };
-      const facts: Fact[] = [];
+      type Fact = { id: string; msgId: string; fact: string; ask: string; note: string; kind: string; src: ForgotSrc; trap?: boolean; proof?: string };
+      const facts: Fact[] = [], traps: { index: number; f: Fact }[] = [];
       for (let i = 0; i < picks.length; i += 5) {
         const group = picks.slice(i, i + 5), notes = new Map<string, ForgotSrc>(); let nn = 0;
         const blocks = group.map((p, k) => {
@@ -122,7 +123,13 @@ export const Forgot = {
         });
         const out = await Memory.call(chat, factPrompt(focus), `${host}${blocks.join('\n\n────────\n\n')}`, 1800, signal, 'summary');
         if (stale(chat, mem)) return null;
-        for (const f of readFacts(parseLoose(out), group.length, notes)) facts.push({ id: uid().slice(0, 8), msgId: group[f.scene].msgId, fact: f.fact, ask: f.ask, note: f.note, kind: f.kind, src: f.src });
+        for (const f of readFacts(parseLoose(out), group.length, notes)) {
+          const p = group[f.scene], span = ranges[p.turn] || [p.at + 1, p.at + 1];
+          // 꾸민 물음: 원문으로 반박되는 것만 (근거 구절이 그 장면에 그대로 있어야 한다)
+          if (traps.length < 3 && f.trap.length >= 6 && f.trap !== f.ask && f.proof.length >= 5 && msgs.slice(span[0], span[1] + 1).some(m => m && clean(m).includes(f.proof)))
+            traps.push({ index: facts.length, f: { id: uid().slice(0, 8), msgId: p.msgId, fact: f.fact, ask: f.trap, note: '', kind: f.kind, src: null, trap: true, proof: f.proof } });
+          facts.push({ id: uid().slice(0, 8), msgId: p.msgId, fact: f.fact, ask: f.ask, note: f.note, kind: f.kind, src: f.src });
+        }
       }
       if (!facts.length) throw new Error(tr('memoria.audit.forgot.unread'));
       // 지난번에 메운 것 — 다시 물어 확인한다 (사실을 다시 뽑지 않으니 답 · 견주기 호출에 끼울 뿐이다)
@@ -140,31 +147,35 @@ export const Forgot = {
         const chapter = (parts.summaries || []).find(x => x.recalled); if (chapter) lines.push(`- (an earlier chapter) ${cleanStr(chapter.text, 900)}`);
         rows.push({ f, lines, seen: new Set([...recalled.map(m => m.id), ...pinned]), said: '', held: '' });
       }
-      for (let i = 0; i < rows.length; i += 5) {
-        const group = rows.slice(i, i + 5), user = `${host}Archive records:\n${base}\n\n${group.map((r, k) => `[A${k + 1}] ${r.f.ask}\nNotes recalled for A${k + 1}:\n${r.lines.join('\n') || '(none)'}`).join('\n\n')}`;
-        const got = readReplies(parseLoose(await Memory.call(chat, replyPrompt(), user, 900, signal, 'light')), group.length);
+      // 꾸민 물음은 같은 장면에서 찾은 자료를 그대로 쓴다 — 틀린 전제가 검색을 흐리지 않고 호출도 늘지 않는다
+      const width = Math.ceil((rows.length + traps.length) / Math.max(1, Math.ceil(rows.length / 5)));
+      traps.forEach(({ index, f }, i) => { const r = rows[index]; if (r) rows.splice(Math.min(rows.length, (i + 1) * width - 1), 0, { f, lines: r.lines, seen: r.seen, said: '', held: '' }); });
+      for (let i = 0; i < rows.length; i += width) {
+        const group = rows.slice(i, i + width), user = `${host}Archive records:\n${base}\n\n${group.map((r, k) => `[A${k + 1}] ${r.f.ask}\nNotes recalled for A${k + 1}:\n${r.lines.join('\n') || '(none)'}`).join('\n\n')}`;
+        const got = readReplies(parseLoose(await Memory.call(chat, replyPrompt(), user, Math.max(900, 180 * width), signal, 'light')), group.length);
         if (stale(chat, mem)) return null;
         group.forEach((r, k) => { r.said = got.get(k) || ''; });
       }
       const ask = rows.filter(r => !saidBlank(r.said));
       if (ask.length) {
-        const user = ask.map((r, k) => `[A${k + 1}]\nFACT: ${r.f.fact}\nSAID: ${r.said}`).join('\n\n');
+        const user = ask.map((r, k) => `[A${k + 1}]\nFACT: ${r.f.fact}${(r.f as Fact).trap ? `\nFALSE PREMISE: ${r.f.ask}\nSOURCE: ${(r.f as Fact).proof}` : ''}\nSAID: ${r.said}`).join('\n\n');
         const got = readJudgments(parseLoose(await Memory.call(chat, JUDGE_PROMPT, user, 600, signal, 'check')), ask.length);
         if (stale(chat, mem)) return null;
-        ask.forEach((r, k) => { r.held = got.get(k) || 'kept'; });   // 판정을 못 읽었으면 잊었다고 올리지 않는다 (없는 문제를 만들지 않게)
+        ask.forEach((r, k) => { r.held = got.get(k) || ((r.f as Fact).trap ? '' : 'kept'); });   // 판정을 못 읽었으면 잊었다고 올리지 않는다 (없는 문제를 만들지 않게)
         // 말만 조금 다르고 같은 낱말로 같은 일을 말하면 흐릿한 것이 아니다 (어긋난다는 판정은 그대로 둔다 — 낱말이 겹쳐도 왼손 · 오른손처럼 틀릴 수 있다)
-        for (const r of ask) if (r.held === 'blurred' && overlap(r.f.fact, r.said) >= 0.4) r.held = 'kept';
+        for (const r of ask) if (!(r.f as Fact).trap && r.held === 'blurred' && overlap(r.f.fact, r.said) >= 0.4) r.held = 'kept';
       }
       const alive = new Set(mem.memories.filter(m => !m.disabled).map(m => m.id)), holes: ForgotHole[] = [];
       let kept = 0, mended = 0;
       for (const r of rows) {
+        if ((r.f as Fact).trap) continue;   // 꾸민 물음은 채점에만 쓴다
         const held = (saidBlank(r.said) ? 'blank' : r.held) as ForgotHole['held'], cause = forgotCause(r.f.src, held, { has: id => alive.has(id), seen: r.seen }), again = recheck.includes(r.f as ForgotHole);
         if (!cause) { if (again) mended++; else kept++; continue; }
         // 메웠는데도 못 떠올리면 다음 처리로: 적어 둔 것은 늘 싣기, 늘 실었는데 어긋나면 고치기
         holes.push({ id: r.f.id, msgId: r.f.msgId, fact: r.f.fact, ask: r.f.ask, note: r.f.note, kind: r.f.kind, src: r.f.src, said: held === 'blank' ? '' : cleanStr(r.said, 200), held, cause, done: '', ...(again ? { again: true } : {}) });
       }
       const sweptNow = picks.map(p => p.msgId), poolIds = new Set(pool.map(t => t.msgId)), oldSwept = fresh ? (prev.swept || []).filter(id => !poolIds.has(id)) : (prev.swept || []);
-      mem.forgot = { at: now(), last: picks.length, kept, mended, swept: [...new Set([...oldSwept, ...sweptNow])],
+      mem.forgot = { at: now(), last: picks.length, kept, mended, quiz: scoreSweep(rows, f => recheck.includes(f as ForgotHole)), swept: [...new Set([...oldSwept, ...sweptNow])],
         holes: [...holes, ...this.holes(mem).filter(h => !h.done && !holes.some(x => x.id === h.id) && !sweptNow.includes(h.msgId))].slice(0, 30) };
       await Memory.save(mem);
       const fresh0 = holes.filter(h => !h.again).length;

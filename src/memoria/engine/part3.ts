@@ -175,6 +175,22 @@ type Line = Msg | HistoryMsg;
 export function recallEnd(lines: Line[], type?: string) {
   return lines.length - ((type === 'regen' || type === 'swipe') && lines.at(-1)?.role === 'assistant' ? 1 : 0);
 }
+/** 이 대화에 /inject 로 걸어 둔 지시 가운데 검색에 쓰라고 한 것(scan)만 모은다 */
+const SCENE_DIVIDER = /^(?:-{3,}|\*{3,})[ \t]*(?:\r?\n|$)/;
+/** 답의 첫머리가 새 장면을 여는가 (구분선 · "다음 날" · "몇 시간 뒤") — 약속 · 계획 · 상상 속 말은 빼고 */
+export function sceneOpening(raw: unknown): boolean {
+  const head = String(raw ?? '').slice(0, 180).trimStart();
+  if (SCENE_DIVIDER.test(head)) return true;
+  const line = head.split(/\r?\n/, 1)[0].replace(/^#{1,5}\s+|^\*{1,2}(?!\*)/, '').trim();
+  if (/[?？]|(?:약속|계획|일정|예정|상상|꿈속|만나자|하자|기로 했|would|plan to|will meet)/i.test(line.slice(0, 50))) return false;
+  return /^(?:(?:다음\s*날|이튿날|그날\s*밤|(?:몇|한|두|세|\d+)\s*시간\s*(?:뒤|후))(?:[,.，…。\s]|$)|(?:the next (?:morning|day)|(?:a few|several|\d+) hours later)(?:[.,…\s]|$)|(?:翌日|翌朝|数時間後|第二天|次日|几小时后)(?:[、，。…\sのはに]|$))/i.test(line);
+}
+export function scanDirection(chatId: string): string {
+  const inj = (S.get('chats', chatId) as { stInjects?: Record<string, { value?: unknown; scan?: boolean }> } | undefined)?.stInjects; if (!inj) return '';
+  const lines = new Set<string>();
+  for (const p of Object.values(inj)) { if (p?.scan !== true || typeof p.value !== 'string') continue; const t = visibleProse(p.value).replace(/\s+/g, ' ').trim(); if (t) lines.add(t.slice(0, 400)); }
+  return [...lines].join('\n').slice(0, 900);
+}
 export function cooldownEnd({ msgs, type }: RecallOpts) {
   if (!msgs) return Infinity;
   return type === 'continue' && msgs.at(-1)?.role === 'assistant' ? msgs.length - 1 : recallEnd(msgs, type);
@@ -337,7 +353,7 @@ export const part3: Part3 & ThisType<MemoryApi> = {
    * 문제가 있을 때만 무엇이 틀렸는지 짚어 한 번 다시 쓰게 하고, 덜 틀린 쪽을 남긴다. 문제없으면 호출은 늘지 않는다
    */
   async chunkRecord(chat, mem, from, to, signal, strict = false, { threads = false } = {}) {
-    const parts = mem.turns.slice(from, to + 1).map((t, i) => t.digest && `[${this.digestTag(t, from + i)}] ${t.digest}`).filter(Boolean);
+    const parts = mem.turns.slice(from, to + 1).map((t, i) => t.digest && !t.failed && `[${this.digestTag(t, from + i)}] ${t.digest}`).filter(Boolean);
     if (!parts.length) return { text: '', unverified: [] };
     const cfg = this.cfg(), byWait = (a: Mem['pledges'][number], b: Mem['pledges'][number]) => ((a.checkedTurn ?? -1) - (b.checkedTurn ?? -1)) || ((a.turn || 0) - (b.turn || 0));
     // 점검 차례: 가장 오래 살펴보지 않은 떡밥부터 (checkedTurn). 오래된 비밀 · 정보 격차도 몇 개 함께 올린다 — 이쪽은 닫지 않고 "해소된 듯" 의견만 붙인다
@@ -465,11 +481,18 @@ export const part3: Part3 & ThisType<MemoryApi> = {
       for (let i = Math.max(0, startIdx); i < Math.min(msgs.length, boundIdx); i++) if (this.recordable(msgs[i]) && !recIds!.has(msgs[i].id)) return false;
       return true;
     };
+    const byMsg = Array.isArray(msgs) ? new Map(msgs.map(m => [m.id, m])) : null, headOf = (k: number) => { const m = byMsg?.get(mem.turns[k]?.msgId); return m ? msgText(m).slice(0, 180).trimStart() : ''; };
+    const opening = (k: number) => { const t = mem.turns[k]; if (!t?.digest || t.failed) return false; const h = headOf(k); if (SCENE_DIVIDER.test(h) && SCENE_DIVIDER.test(headOf(k - 1)) && SCENE_DIVIDER.test(headOf(k - 2))) return false; return sceneOpening(h); };   // 매 답 맨 위에 같은 줄을 긋는 서식은 장면 전환이 아니다
+    // 빠졌던 턴이 다시 기록된 묶음 요약은 걷어 낸다 — 빈 구간이 되어 아래에서 장면 단위로 다시 만든다 (연대기에 접힌 것은 그대로)
+    { const ok = new Set(mem.turns.filter(t => t.digest && !t.failed).map(t => t.msgId)), stale = mem.chunks.filter(c => !c.carried && Array.isArray(c.missing) && (c.missing as string[]).some(id => ok.has(id)));
+      if (stale.length) { mem.chunks = mem.chunks.filter(c => !stale.includes(c)); for (const c of stale) this.logActivity('summary', tr('memoria.engine.log.reopened', { from: c.from + 1, to: c.to + 1 })); } }
     const jobs: { from: number; to: number; closed: boolean }[] = [];
     for (const sp of this.uncoveredTurnSpans(mem)) {
       const flush = sp.closed ? gapComplete(sp.from, sp.to) : flushAll;
       for (let k = sp.from; k <= sp.to;) {
         const w = windowIn(k, sp.to); if (!flush && w.sum < n) break;
+        // 창 안에서 새 장면이 열리면(다음 날 · 몇 시간 뒤 · 구분선) 거기서 끊는다 — 새 장면의 첫 턴은 다음 요약의 머리가 된다 (창의 60% 는 채운 뒤에만)
+        for (let j = k + Math.ceil((w.to - k + 1) * .6); j <= w.to; j++) if (j > k && opening(j)) { w.to = j - 1; break; }
         jobs.push({ from: k, to: w.to, closed: sp.closed });
         k = w.to + 1;
       }
@@ -479,7 +502,8 @@ export const part3: Part3 & ThisType<MemoryApi> = {
       if (shouldStop?.()) break;
       const { text, unverified } = await this.chunkRecord(chat, mem, from, to, signal, strict, { threads: true });
       if (!text) { if (!closed) mem.chunked = Math.max(mem.chunked || 0, to + 1); onProgress?.(++done, total); continue; }   // 턴 기록이 하나도 없는 창
-      mem.chunks.push({ id: 'c' + uid(), from, to, text, ...(unverified.length ? { unverified } : {}) });
+      const missing = mem.turns.slice(from, to + 1).filter(t => t.failed).map(t => t.msgId);   // 기록 실패로 빠진 턴 — 나중에 다시 기록되면 이 요약을 새로 만든다
+      mem.chunks.push({ id: 'c' + uid(), from, to, text, ...(unverified.length ? { unverified } : {}), ...(missing.length ? { missing } : {}) });
       mem.chunks.sort((a, b) => a.from - b.from);
       mem.chunked = Math.max(mem.chunked || 0, to + 1);
       made++; onProgress?.(++done, total);
@@ -1138,6 +1162,8 @@ export const part3: Part3 & ThisType<MemoryApi> = {
       if (!scene && m.role === 'assistant') scene = narrator ? text.slice(-2400) : text;
       if (recent.length >= 4 && scene && (narrator || !user || aux.length >= limit || i <= end - 12)) break;
     }
+    // 입력 없이 보냈는데 /inject 로 전개 지시(scan)를 걸어 뒀다면 그 지시로 기억을 찾는다 (장면 끝보다 다음에 올 일을 더 잘 말해 준다)
+    if (!user && byMsgs && ['', 'normal', 'continue'].includes(opt.type || '')) { const dir = scanDirection(mem.id); if (dir) query = dir; }
     return { query, aux, scene, recentText: low(recent.join('\n')), continuing: !user && !!query };
   },
   /**
@@ -1987,7 +2013,7 @@ export const part3: Part3 & ThisType<MemoryApi> = {
     // 그때의 일: 회상 장면 · 꿈 · 전해 들은 이야기 — 지금 상태가 아니다
     const era = (m.when === 'past' ? ' · flashback, not the present' : m.when === 'dream' ? ' · a dream, not what happened' : m.when === 'told' ? ' · as told by someone, not seen' : '') + (m.closed ? ' · over and settled' : '');
     // 이야기 속에서 지난 날이 있으면 그것 하나로 — 시간을 두 번 적으면 꼬리표가 본문보다 길어진다
-    return `- (${m.kind}${core}${era}${agoNote || `, ${when}`})${vis} ${m.summary}${quote ? ` — ${speaker}"${quote}"` : ''}${gaps}${dated}`;
+    return `- (${m.kind}${core}${era}${agoNote || `, ${when}`})${vis} ${m.summary}${withExcerpt && m.meaning && !m.retired && !(banned?.length && hasPhrase(String(m.meaning), banned)) ? ` — ${m.meaning}` : ''}${quote ? ` — ${speaker}"${quote}"` : ''}${gaps}${dated}`;
   },
   /** 인물 한 줄. c.brief: 장면 밖 인물 — 누구인지와 핵심 한 줄만. c.sceneNow: 지금 장면에 있다 (외형을 싣는다) */
   formatCharacterLine(c) {

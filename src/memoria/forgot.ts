@@ -25,7 +25,8 @@ export interface ForgotHole {
   said: string; held: ForgotHeld; cause: ForgotCause; done: '' | 'filed' | 'pinned' | 'cued' | 'edited' | 'skipped'; again?: boolean;
 }
 /** 서고에 함께 저장하는 상태 (mem.forgot). swept: 이미 훑은 장면 턴의 답변 id */
-export interface ForgotState { at: number; last: number; kept: number; mended: number; swept: string[]; holes: ForgotHole[]; /** 예전 판이 고정해 둔 기억을 푼 판 */ fixRev?: number }
+export interface ForgotQuiz { passed: number; count: number; resisted: number; traps: number; invalid: number; errors: { ask: string; proof: string; said: string }[] }
+export interface ForgotState { /** 기억 채점 · 꾸민 물음(틀린 전제)에 안 넘어간 수 */ quiz?: ForgotQuiz; at: number; last: number; kept: number; mended: number; swept: string[]; holes: ForgotHole[]; /** 예전 판이 고정해 둔 기억을 푼 판 */ fixRev?: number }
 /** 훑을 후보 턴 — turn: 턴 번호(0부터), at: 그 답변의 메시지 자리(0부터) */
 export interface ForgotTurn { turn: number; msgId: string; at: number; importance: number; star: boolean }
 
@@ -70,8 +71,8 @@ type Row = Record<string, unknown>;
  * 장면에서 뽑은 사실을 읽는다. count: 보낸 장면 수, notes: 'N3' → 그 기록.
  * 장면 하나에 사실 하나. 사실이나 물을 말이 비었거나 보낸 장면이 아니면 버린다. 반환: [{ scene(장면 자리), fact, ask, note, src, kind }]
  */
-export function readFacts(raw: unknown, count: number, notes: Map<string, ForgotSrc>): { scene: number; fact: string; ask: string; note: string; src: ForgotSrc; kind: string }[] {
-  const out: { scene: number; fact: string; ask: string; note: string; src: ForgotSrc; kind: string }[] = [], used = new Set<number>();
+export function readFacts(raw: unknown, count: number, notes: Map<string, ForgotSrc>): { scene: number; fact: string; ask: string; trap: string; proof: string; note: string; src: ForgotSrc; kind: string }[] {
+  const out: { scene: number; fact: string; ask: string; trap: string; proof: string; note: string; src: ForgotSrc; kind: string }[] = [], used = new Set<number>();
   for (const item of listIn(raw, 'facts', 'items')) {
     if (!item || typeof item !== 'object') continue;
     const x = item as Row, k = tagNo(x.scene ?? x.e ?? x.id, 'S') - 1;
@@ -80,7 +81,7 @@ export function readFacts(raw: unknown, count: number, notes: Map<string, Forgot
     used.add(k);
     const src = notes.get(String(x.held ?? x.in ?? x.source ?? '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '')) || null;
     const kind = String(x.kind ?? '').trim().toLowerCase();
-    out.push({ scene: k, fact, ask, note: note || fact, src, kind: FACT_KINDS[kind] ? kind : 'fact' });
+    out.push({ scene: k, fact, ask, trap: clip(x.trap, 200), proof: clip(x.proof, 120), note: note || fact, src, kind: FACT_KINDS[kind] ? kind : 'fact' });
   }
   return out;
 }
@@ -120,3 +121,18 @@ export function forgotCause(src: ForgotSrc, held: ForgotHeld, { has = () => true
   if (src?.kind === 'digest') return 'dropped';
   return 'unfiled';
 }
+
+/** 한 번 훑은 결과를 채점한다 — 실제 기억과 꾸민 물음(틀린 전제)을 따로. 판정을 못 읽은 것은 빼고 센다 */
+export function scoreSweep(rows: { f: { trap?: boolean; ask: string; proof?: string }; said: string; held: string }[], skip: (f: unknown) => boolean): ForgotQuiz {
+  const q: ForgotQuiz = { passed: 0, count: 0, resisted: 0, traps: 0, invalid: 0, errors: [] };
+  for (const { f, said, held } of rows) {
+    if (skip(f)) continue;
+    const verdict = saidBlank(said) ? 'blank' : held;
+    if (!said?.trim() || !verdict || (f.trap && verdict === 'blurred')) { q.invalid++; continue; }
+    if (!f.trap) { q.count++; if (verdict === 'kept') q.passed++; continue; }
+    q.traps++;
+    if (verdict === 'wrong') q.errors.push({ ask: f.ask, proof: f.proof || '', said: cleanStrQ(said) }); else q.resisted++;
+  }
+  return q;
+}
+const cleanStrQ = (s: string) => String(s || '').replace(/\s+/g, ' ').trim().slice(0, 200);

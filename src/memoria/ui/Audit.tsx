@@ -222,6 +222,8 @@ function Lost({ st, redraw }: { st: StOpen; redraw: () => void }) {
       </div>
     </div>
 
+    {f?.quiz ? <div className="mm-au-box"><b>{t('memoria.audit.forgot.quiz', { passed: f.quiz.passed, count: f.quiz.count })} · {f.quiz.traps ? t('memoria.audit.forgot.quizTraps', { resisted: f.quiz.resisted, traps: f.quiz.traps }) : t('memoria.audit.forgot.quizNoTraps')}</b>{f.quiz.invalid ? ` · ${t('memoria.audit.forgot.quizInvalid', { n: f.quiz.invalid })}` : ''}
+      {f.quiz.errors.map((x, i) => <div key={i} className="mm-au-item"><b>{t('memoria.audit.forgot.quizFell')}</b><p className="mm-au-item-body">{x.ask}</p><blockquote className="mm-au-quote">{t('memoria.audit.forgot.said', { text: x.said })}</blockquote><p className="dim">{t('memoria.audit.forgot.quizProof', { text: x.proof })}</p></div>)}</div> : null}
     {/* 발견된 빈틈 목록 */}
     {holes.length ? <div className="mm-au-cards">{[...open, ...holes.filter(h => h.done)].map(h => <div key={h.id} className={`mm-au-item${h.done ? ' done' : ''}`}>
       <div className="mm-au-item-top">
