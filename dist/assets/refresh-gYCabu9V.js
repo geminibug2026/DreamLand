@@ -1,0 +1,1 @@
+import{Jx as e,Vb as t,Wb as n}from"./boot-DwEi6pGN.js";var r=e=>e instanceof Error?e.message:String(e),i=()=>{n.page===`home`?e(`chars`,null):t()};export{i as n,r as t};

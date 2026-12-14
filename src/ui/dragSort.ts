@@ -61,7 +61,7 @@ export function longPressSort(listEl: HTMLElement, onMove: (from: number, to: nu
     drag.to = n;
   };
   const finish = (ok: boolean) => {
-    cancel(); if (!drag) return; const { rows, from, to } = drag; drag = null;
+    cancel(); if (!drag) return; const { rows, from, to } = drag; drag = null; unlock();
     listEl.classList.remove('sorting'); rows.forEach(r => { r.style.transform = ''; r.classList.remove('dragging'); });
     // 끈 뒤에 따라오는 누르기(탭 열기 · 접기)는 먹는다
     const eat = (ev: Event) => { ev.preventDefault(); ev.stopPropagation(); }; listEl.addEventListener('click', eat, { capture: true, once: true }); setTimeout(() => listEl.removeEventListener('click', eat, { capture: true }), 400);
@@ -74,7 +74,7 @@ export function longPressSort(listEl: HTMLElement, onMove: (from: number, to: nu
     sx = e.clientX; sy = e.clientY; cancel();
     pending = window.setTimeout(() => {
       pending = 0; const from = rows.indexOf(row); drag = { row, rows, box: rows.map(r => r.getBoundingClientRect()), from, to: from, start: pos(e), id: e.pointerId };
-      listEl.classList.add('sorting'); row.classList.add('dragging'); navigator.vibrate?.(15);
+      listEl.classList.add('sorting'); row.classList.add('dragging'); navigator.vibrate?.(15); lock();
     }, delay);
   };
   const move = (e: PointerEvent) => {
@@ -82,12 +82,16 @@ export function longPressSort(listEl: HTMLElement, onMove: (from: number, to: nu
     if (drag && e.pointerId === drag.id) { e.preventDefault(); place(pos(e)); }
   };
   const up = (e: PointerEvent) => { if (drag && e.pointerId === drag.id) finish(e.type === 'pointerup'); else cancel(); };
-  const touch = (e: TouchEvent) => { if (drag && e.cancelable) e.preventDefault(); };   // 들고 있는 동안은 화면이 밀리지 않게
+  // 들고 있는 동안만 화면을 묶는다. 늘 붙어 있는 touchmove(passive:false) 는 손가락이 움직일 때마다 스크롤이 메인 스레드 대답을 기다리게 해서, 폰이 바쁘면 찔끔찔끔 밀린다
+  let locked: HTMLElement[] = [];
+  const lock = () => { for (let el: HTMLElement | null = listEl; el; el = el.parentElement) { const o = getComputedStyle(el).overflowY; if (o === 'auto' || o === 'scroll') { el.dataset.dsOv = el.style.overflowY; el.style.overflowY = 'hidden'; locked.push(el); } } listEl.addEventListener('touchmove', touch, { passive: false }); };
+  const unlock = () => { for (const el of locked) { el.style.overflowY = el.dataset.dsOv || ''; delete el.dataset.dsOv; } locked = []; listEl.removeEventListener('touchmove', touch); };
+  const touch = (e: TouchEvent) => { if (drag && e.cancelable) e.preventDefault(); };
   const ctx = (e: Event) => { if (pending || drag) e.preventDefault(); };
   listEl.addEventListener('pointerdown', down); window.addEventListener('pointermove', move, { passive: false }); window.addEventListener('pointerup', up); window.addEventListener('pointercancel', up);
   const scrolled = () => { if (pending) cancel(); };   // 기다리는 동안 화면이 조금이라도 밀렸으면(스크롤 시작) 끌기로 들어가지 않는다
-  listEl.addEventListener('touchmove', touch, { passive: false }); listEl.addEventListener('contextmenu', ctx); window.addEventListener('scroll', scrolled, { capture: true, passive: true });
-  return () => { cancel(); listEl.removeEventListener('pointerdown', down); window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); window.removeEventListener('pointercancel', up); listEl.removeEventListener('touchmove', touch); listEl.removeEventListener('contextmenu', ctx); window.removeEventListener('scroll', scrolled, { capture: true }); };
+  listEl.addEventListener('contextmenu', ctx); window.addEventListener('scroll', scrolled, { capture: true, passive: true });
+  return () => { cancel(); unlock(); listEl.removeEventListener('pointerdown', down); window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); window.removeEventListener('pointercancel', up); listEl.removeEventListener('touchmove', touch); listEl.removeEventListener('contextmenu', ctx); window.removeEventListener('scroll', scrolled, { capture: true }); };
 }
 
 /** ref 로 넘기면 꾹 눌러 끌기가 붙는다 */
