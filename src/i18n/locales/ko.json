@@ -12930,5 +12930,13 @@
   "scenebook.org.sp.title": "저장한 지시문",
   "scenebook.org.tabHint": "탭을 꾹 눌러 끌면 순서를 바꿔요",
   "scenebook.org.toFolder": "폴더로",
-  "scenebook.org.unfold": "폴더 풀기"
+  "scenebook.org.unfold": "폴더 풀기",
+  "memoria.tools.qr.btn": "빠른 답 되살리기",
+  "memoria.tools.qr.btnTitle": "막간으로 빠진 자동사냥 같은 빠른 답을 골라 이야기로 바꾸고 색인해요",
+  "memoria.tools.qr.title": "막간으로 빠진 빠른 답 되살리기",
+  "memoria.tools.qr.hint": "자동사냥처럼 이야기를 쓴 답만 골라 주세요. 고른 답은 앞으로도 이야기로 남고 바로 기록해요. 분석이나 외전은 고르지 마세요.",
+  "memoria.tools.qr.apply": "이야기로 바꿔 색인",
+  "memoria.tools.qr.none": "이 범위에 막간으로 빠진 빠른 답이 없어요.",
+  "memoria.tools.qr.mode": "설정의 명령 메시지를 「코멘트·막간만 빼기」로 바꾼 뒤 다시 눌러 주세요.",
+  "memoria.tools.qr.log": "막간으로 빠졌던 빠른 답 {count}개를 이야기로 바꿨어요"
 }

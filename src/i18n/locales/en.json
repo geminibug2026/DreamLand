@@ -13043,5 +13043,13 @@
   "scenebook.org.sp.title": "Saved prompts",
   "scenebook.org.tabHint": "Long-press a tab and drag to reorder",
   "scenebook.org.toFolder": "To folder",
-  "scenebook.org.unfold": "Ungroup folder"
+  "scenebook.org.unfold": "Ungroup folder",
+  "memoria.tools.qr.btn": "Recover quick replies",
+  "memoria.tools.qr.btnTitle": "Pick command-made replies that were filed as interludes, turn them back into story and index them",
+  "memoria.tools.qr.title": "Recover quick replies filed as interludes",
+  "memoria.tools.qr.hint": "Pick only replies that wrote story. They stay story from now on and are recorded right away. Skip analyses and side stories.",
+  "memoria.tools.qr.apply": "Make story and index",
+  "memoria.tools.qr.none": "No quick replies filed as interludes in this range.",
+  "memoria.tools.qr.mode": "Set command messages to “skip comments and interludes only” in settings, then try again.",
+  "memoria.tools.qr.log": "Turned {count} quick replies back into story"
 }

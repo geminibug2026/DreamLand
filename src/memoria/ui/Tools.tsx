@@ -2,7 +2,7 @@
 // 사서 일지 · 색인 · 맞추기 · 서사 시계 · 서고 정리 · 복구 지점 · 인계 · 스토리 바이블 · 백업
 import { Fragment, useEffect, useReducer, useRef, useState, type MouseEvent } from 'react';
 import { Btn } from '../../kit';
-import { confirmBox, toast } from '../../ui';
+import { confirmBox, openModal, toast } from '../../ui';
 import { usageTotals } from '../craft';
 import type { CheckpointInfo, ExportRead, Obj } from '../types';
 import type { Bond, ChatM, Mem } from '../types';
@@ -52,6 +52,34 @@ export async function backfill(chat: ChatM, { from = 0, to = Infinity, includeHi
     toast(t(pb.stopped() ? 'memoria.tools.index.stopped' : 'memoria.tools.index.finished', { count: n }) + (failed ? t('memoria.tools.index.failedPart', { count: failed }) : ''), failed ? '' : 'ok');
     // 일괄 색인은 턴을 하나씩 떼어 보므로 경과 시간 어림이 쌓여 어긋난다 — 어느 정도 쌓였으면 전체를 이어 읽어 시계를 바로잡는다
     if (!pb.stopped() && n >= 10 && M.cfg().storyClock !== false) { pb.say(t('memoria.tools.index.clock')); await M.recalClock(chat, mem, { signal: pb.signal }).catch(() => { }); }
+  } catch (e) { const err = e as Error; if (err.name !== 'AbortError') toast(t('memoria.tools.index.error', { error: err.message }), 'err'); }
+  pb.close(); if (isCur(chat)) chatApi.redraw();
+}
+
+/** 「빠른 답 되살리기」 — 명령으로 만든 답 가운데 막간으로 빠진 것을 골라 이야기로 바꾸고 바로 색인한다 (예전 자동사냥 답 같은 것) */
+export async function recoverQr(chat: ChatM, { from = 0, to = Infinity, includeHidden = false }: { from?: number; to?: number; includeHidden?: boolean } = {}) {
+  const M = Memory, cfg = ensureCfg();
+  if (!cfg.enabled) return toast(t('memoria.tools.index.off'));
+  if ((cfg.qrMode || 'side') !== 'side') return toast(t('memoria.tools.qr.mode'));
+  const msgs = await msgsOf(chat);
+  const found = msgs.map((m, i) => ({ m, i })).filter(({ m, i }) => i >= from && i <= to && m.role === 'assistant' && m.viaCommand === true && m.memSide === true && !m.memOoc && m.type !== 'comment' && (includeHidden || !m.hidden) && String(m.content || '').trim());
+  if (!found.length) return toast(t('memoria.tools.qr.none'));
+  const picked = new Set<number>();
+  const ok = await new Promise<boolean>(res => {
+    let yes = false;
+    openModal({ title: t('memoria.tools.qr.title'), wide: true, onClose: () => res(yes), actions: [{ label: t('common.cancel') }, { label: t('memoria.tools.qr.apply'), cls: 'primary', onclick: () => { yes = true; } }],
+      body: <div className="col"><p className="hint">{t('memoria.tools.qr.hint')}</p><div className="mm-rows">{found.map(({ m, i }) => <label key={m.id} className="check mm-inline"><input type="checkbox" onChange={e => { if (e.currentTarget.checked) picked.add(i); else picked.delete(i); }} /><i /><span><b>#{i + 1} · {m.name || ''}</b> {String(m.content || '').replace(/\s+/g, ' ').slice(0, 100)}</span></label>)}</div></div> });
+  });
+  if (!ok || !picked.size) return;
+  const chosen = found.filter(r => picked.has(r.i)).map(r => r.m);
+  for (const m of chosen) m.memSide = false;
+  await persistMsgs(chat, msgs);
+  M.logActivity('side', t('memoria.tools.qr.log', { count: chosen.length }));
+  const mem = await M.load(chat.id); M.reconcile(mem, msgs);
+  const pb = progressBox(t('memoria.tools.qr.title')); let n = 0, failed = 0;
+  try {
+    for (const m of chosen) { if (pb.stopped()) break; pb.set(n + 1, chosen.length, t('memoria.tools.index.progress')); await M.commit(chat, msgs, m, { signal: pb.signal, force: true, includeHidden: true, deferGapFill: true }); n++; if (mem.turns.find(x => x.msgId === m.id)?.failed) failed++; }
+    toast(t('memoria.tools.index.finished', { count: n }) + (failed ? t('memoria.tools.index.failedPart', { count: failed }) : ''), failed ? '' : 'ok');
   } catch (e) { const err = e as Error; if (err.name !== 'AbortError') toast(t('memoria.tools.index.error', { error: err.message }), 'err'); }
   pb.close(); if (isCur(chat)) chatApi.redraw();
 }
@@ -178,6 +206,7 @@ export function Tools({ st }: { st: StOpen }) {
       <label className="check mm-inline" title={t('memoria.tools.index.hiddenTitle')}><input ref={hidRef} type="checkbox" /><i /><span>{t('memoria.tools.index.hidden')}</span></label>
       <div className="row wrap"><div className="mm-range"><input ref={fromRef} className="inp" type="number" min={1} step={1} placeholder={t('memoria.tools.index.from')} /><span>~</span><input ref={toRef} className="inp" type="number" min={1} step={1} placeholder={t('memoria.tools.index.to')} /></div>
         <DBtn label={t('memoria.tools.index.btn')} ic="play" cls="primary" title={t('memoria.tools.index.btnTitle')} onClick={async () => { await backfill(chat, { from: +(fromRef.current?.value || 0) || 0, to: +(toRef.current?.value || 0) || Infinity, includeHidden: !!hidRef.current?.checked }); await st.reload(); }} />
+        <DBtn label={t('memoria.tools.qr.btn')} ic="refresh" cls="ghost" title={t('memoria.tools.qr.btnTitle')} onClick={async () => { await recoverQr(chat, { from: +(fromRef.current?.value || 0) || 0, to: +(toRef.current?.value || 0) || Infinity, includeHidden: !!hidRef.current?.checked }); await st.reload(); }} />
         <span className="mm-progress">{pending ? t('memoria.tools.index.pending', { count: pending }) : t('memoria.tools.index.noPending')}</span></div></Sec>
     <Sec title={t('memoria.tools.reconcile.title')} desc={<span>{t('memoria.tools.reconcile.descBefore')}<b>{t('memoria.tools.reconcile.descBold')}</b>{t('memoria.tools.reconcile.descAfter')}</span>}>
       <div className="row wrap"><DBtn label={t('memoria.tools.reconcile.btn')} ic="link" cls="ghost" title={t('memoria.tools.reconcile.btnTitle')} onClick={async () => { const n = mem.turns.length, ch = M.reconcile(mem, msgs); if (ch) await M.save(mem); toast(ch ? t('memoria.tools.reconcile.done', { from: n, to: mem.turns.length }) : t('memoria.tools.reconcile.same'), ch ? 'ok' : ''); st.draw(); }} />

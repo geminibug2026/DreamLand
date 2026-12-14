@@ -240,7 +240,12 @@ const SYSTEM_MARK_RX = /<\s*system\s*>|\[\s*system|\(\s*ooc|ooc\s*:|【\s*system
 
 /** 생성 지시문이 "롤플을 멈춰라"는 문구를 담고 있는가 */
 export function isPauseDirective(text: unknown): boolean {
-    return PAUSE_RX.test(String(text ?? ''));
+    const t = String(text ?? '');
+    if (!PAUSE_RX.test(t)) return false;
+    // 주제를 받아 새 본문을 쓰는 빠른 답(자동사냥 같은 것)은 "장면을 잠시 멈추고" 로 시작해도 이야기다 — 지시문 머리와 구성 지시를 함께 본다
+    const topicWriter = /\bpause\s+the\s+current\s+scenario\.\s+you\s+are\s+an\s+adaptive\s+content\s+generator\b/i.test(t.slice(0, 512))
+        && /<Topic\s+Analysis>/i.test(t) && /<Structure\s+Generation\s+Rules>/i.test(t);
+    return !topicWriter;
 }
 
 /** 사용자 메시지 자체가 시스템 지시 모양의 멈춤 문구인가 (/send <System>… | /trigger) */
