@@ -1129,7 +1129,7 @@ export const PROVIDERS: Record<string, ProviderDef> = {
   arliai: P('Arli AI', '모음 서비스', 'https://api.arliai.com/v1', [], { samplers: true }),
   dreamgen: P('DreamGen', '모음 서비스', 'https://dreamgen.com/api/openai/v1', [], { kind: 'text' }),
   horde: P('AI Horde', '모음 서비스', 'https://aihorde.net/api/v2', ['any'], { kind: 'horde', keyless: true, note: '키를 비워 두면 익명으로 접속합니다. 응답이 올 때까지 기다리는 방식이라 스트리밍은 되지 않아요.' }),
-  novelai: P('NovelAI (텍스트)', '모음 서비스', '', ['llama-3-erato-v1', 'kayra-v1', 'clio-v1'], { kind: 'novelai', note: '텍스트 완성 방식입니다. 연결이 막히면 고급 설정에서 서버를 거쳐 연결을 켜세요.' }),
+  novelai: P('NovelAI (텍스트)', '모음 서비스', '', ['llama-3-erato-v1', 'kayra-v1', 'clio-v1'], { kind: 'novelai', note: '새 모델(Xialong · GLM 등)은 대화 방식으로 text.novelai.net/oa/v1 에 보내고, 옛 모델(Erato · Kayra · Clio)은 텍스트 완성 방식입니다. 모델 불러오기로 계정에서 쓸 수 있는 모델 이름을 받아 오세요. 연결이 막히면 고급 설정에서 서버를 거쳐 연결을 켜세요.' }),
   mancer: P('Mancer', '모음 서비스', 'https://neuro.mancer.tech/oai/v1', [], { samplers: true }),
   // 내 컴퓨터
   ollama: P('Ollama', '내 컴퓨터', 'http://127.0.0.1:11434/v1', [], { keyless: true, samplers: true }),
@@ -1151,6 +1151,11 @@ for (const [id, f, k] of [['vertexai', 'name', 'vertexai.name'], ['azure', 'ph',
   ['horde', 'note', 'horde.note'], ['novelai', 'name', 'novelai.name'], ['novelai', 'note', 'novelai.note'], ['koboldclassic', 'name', 'koboldclassic.name'], ['textcomp', 'name', 'textcomp.name'], ['textcomp', 'note', 'textcomp.note'], ['custom', 'name', 'custom.name'], ['mock', 'name', 'mock.name']] as const)
   Object.defineProperty(PROVIDERS[id], f, { get: () => tr('engine.provider.' + k), enumerable: true, configurable: true });
 const defOf = (c: Conn) => PROVIDERS[c.provider] || PROVIDERS.custom;
+/** NovelAI 의 새 모델(Xialong · GLM 등)은 옛 /ai/generate 가 아니라 OpenAI 호환 주소(text.novelai.net/oa/v1)로만 받는다.
+ *  옛 모델(Erato · Kayra · Clio)이 아니거나 주소에 /oa 를 적었으면 그쪽 대화 방식으로 보낸다 */
+const NAI_OA = 'https://text.novelai.net/oa/v1';
+const naiOA = (c: Conn) => c.provider === 'novelai' && (/\/oa(\/|$)/.test(String(c.baseUrl || '')) || !!c.model && !/^(llama-3-erato|kayra|clio)/i.test(String(c.model)));
+const viaNaiOA = (c: Conn): Conn => { const b = String(c.baseUrl || '').trim().replace(/\/+$/, ''); return { ...c, provider: 'custom', baseUrl: /\/oa(\/|$)/.test(b) ? (/\/v1$/.test(b) ? b : b + '/v1') : NAI_OA }; };
 const baseOf = (c: Conn) => ((defOf(c).kind === 'vertex' ? String(c.baseUrl || '').split(/[\s,]+/).find(Boolean) : c.baseUrl) || defOf(c).base || '').trim().replace(/\/+$/, '');
 const claudeAdaptive = (m?: string) => /fable|mythos|opus-(4-[6-9]|[5-9])|sonnet-(4-[6-9]|[5-9])|haiku-[5-9]/.test(m || '');
 export const prefillOk = (conn: Conn) => !(defOf(conn).kind === 'anthropic' && claudeAdaptive(conn.model));
@@ -1672,6 +1677,7 @@ export function termLog(kind: 'call' | 'done' | 'err' | 'info', line: string, pr
 
 async function streamChatRaw(conn: Conn | null | undefined, Pin: Params, messages: PromptList, { signal, onText = () => { }, onThink = () => { } }: StreamOpts = {}): Promise<StreamResult> {
   if (!conn) throw new Error(tr('engine.err.noConn'));
+  if (naiOA(conn)) conn = viaNaiOA(conn);
   let P = Pin;
   const def = defOf(conn), kind = def.kind, model = conn.model as string;
   if (P.lowThink && P.effort) P = { ...P, effort: 'low' };   // 프리셋이 추론 강도를 정해 두었으면 보조 호출은 낮게
@@ -1932,6 +1938,7 @@ async function streamChatRaw(conn: Conn | null | undefined, Pin: Params, message
 
 type ModelItem = string | { id?: string; name?: string };
 export async function listModels(conn: Conn): Promise<string[]> {
+  if (conn.provider === 'novelai') { try { const got = await listModels(viaNaiOA(conn)); if (got.length) return [...new Set([...got, ...(defOf(conn).models || [])])]; } catch { /* 옛 목록 */ } }
   const def = defOf(conn), base = baseOf(conn);
   if (def.kind === 'mock') return ['echo'];
   if (def.kind === 'vertex') {   // 모델 가든에서 실제 목록을 받아 온다 (Google · Anthropic)

@@ -5687,7 +5687,7 @@
   "engine.provider.zai_coding.name": "Z.AI (코딩 플랜)",
   "engine.provider.horde.note": "키를 비워 두면 익명으로 접속합니다. 응답이 올 때까지 기다리는 방식이라 스트리밍은 되지 않아요.",
   "engine.provider.novelai.name": "NovelAI (텍스트)",
-  "engine.provider.novelai.note": "텍스트 완성 방식입니다. 연결이 막히면 고급 설정에서 서버를 거쳐 연결을 켜세요.",
+  "engine.provider.novelai.note": "새 모델(Xialong · GLM 등)은 대화 방식으로 text.novelai.net/oa/v1 에 보내고, 옛 모델(Erato · Kayra · Clio)은 텍스트 완성 방식입니다. 모델 불러오기로 계정에서 쓸 수 있는 모델 이름을 받아 오세요. 연결이 막히면 고급 설정에서 서버를 거쳐 연결을 켜세요.",
   "engine.provider.koboldclassic.name": "KoboldAI (클래식 API)",
   "engine.provider.textcomp.name": "텍스트 완성 (/v1/completions)",
   "engine.provider.textcomp.note": "채팅 형식이 아닌 텍스트 완성 서버용입니다. 인스트럭트 · 컨텍스트 템플릿은 고급 포맷팅 화면에서 고릅니다.",

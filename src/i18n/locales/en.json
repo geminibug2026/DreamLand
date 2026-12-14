@@ -5745,7 +5745,7 @@
   "engine.provider.zai_coding.name": "Z.AI (Coding Plan)",
   "engine.provider.horde.note": "Leave the key empty to connect anonymously. Responses are polled, so streaming isn't available.",
   "engine.provider.novelai.name": "NovelAI (Text)",
-  "engine.provider.novelai.note": "Uses text completion. If the connection is blocked, turn on server proxy in advanced settings.",
+  "engine.provider.novelai.note": "New models (Xialong, GLM, …) are sent as chat to text.novelai.net/oa/v1; older models (Erato, Kayra, Clio) use text completion. Use Load models to get the model names your account can use. If the connection is blocked, turn on server proxy in advanced settings.",
   "engine.provider.koboldclassic.name": "KoboldAI (Classic API)",
   "engine.provider.textcomp.name": "Text Completion (/v1/completions)",
   "engine.provider.textcomp.note": "For text completion servers (not chat format). Pick instruct and context templates in Advanced Formatting.",

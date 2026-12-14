@@ -5687,7 +5687,7 @@
   "engine.provider.zai_coding.name": "Z.AI（编程套餐）",
   "engine.provider.horde.note": "密钥留空则匿名连接。采用等待响应的方式，不支持流式传输。",
   "engine.provider.novelai.name": "NovelAI（文本）",
-  "engine.provider.novelai.note": "使用文本补全方式。如果连接受阻，请在高级设置中开启经服务器连接。",
+  "engine.provider.novelai.note": "新模型（Xialong、GLM 等）以对话方式发送到 text.novelai.net/oa/v1，旧模型（Erato、Kayra、Clio）使用文本补全方式。请用“获取模型”取得账号可用的模型名。如果连接受阻，请在高级设置中开启经服务器连接。",
   "engine.provider.koboldclassic.name": "KoboldAI（经典 API）",
   "engine.provider.textcomp.name": "文本补全 (/v1/completions)",
   "engine.provider.textcomp.note": "用于非聊天格式的文本补全服务器。指令 · 上下文模板在高级格式化页面中选择。",

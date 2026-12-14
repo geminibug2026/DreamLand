@@ -1,1 +1,0 @@
-export{C_ as Illust,I_ as assetsArrived}from"./boot-B2fqTI52.js";
