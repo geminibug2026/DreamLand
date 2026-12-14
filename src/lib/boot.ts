@@ -102,5 +102,5 @@ export async function start(opts: Shell = {}) {
 addEventListener('scroll', () => {
   if (!scrollY && !scrollX) return;
   const a = document.activeElement as HTMLElement | null, typing = a && (a.tagName === 'TEXTAREA' || a.isContentEditable || (a.tagName === 'INPUT' && !['checkbox', 'radio', 'range', 'color', 'file', 'button'].includes((a as HTMLInputElement).type)));
-  if (!typing) scrollTo(0, 0);
+  if (!typing) requestAnimationFrame(() => { if (scrollY || scrollX) scrollTo(0, 0); });
 }, { passive: true });

@@ -1,1 +1,0 @@
-export{n as shelf}from"./shelf-VeNE1w_E.js";
