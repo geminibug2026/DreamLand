@@ -1890,13 +1890,23 @@ async function streamChatRaw(conn: Conn | null | undefined, Pin: Params, message
     if (shaped.some(m => m.images?.length)) headers['Copilot-Vision-Request'] = 'true';
     url = ct.api + '/chat/completions';
   }
+  // 이 모델이 전에 거절한 선택 필드는 처음부터 뺀다 (부가 기능을 쓸 때마다 한 번씩 헛걸음하지 않게)
+  const optKey = `${conn.provider}|${base}|${model}`, known = noField.get(optKey);
+  if (known) for (const f of known) { if (f === 'max_tokens') { if (body.max_tokens !== undefined) { body.max_completion_tokens = body.max_tokens; delete body.max_tokens; } } else delete body[f]; }
   let res: Response;
-  for (let tries = 0; ; tries++) {
+  for (let tries = 0, drops = 0; ; tries++) {
     try { res = await call(conn, url, { headers, body, signal }); break; }
     catch (e) {
       // 모델이 거절하는 선택 필드(패널티 · stream_options · 생각 몫을 얹은 max_tokens)는 빼고 다시 한 번 보낸다
-      const mk = official ? 'max_completion_tokens' : 'max_tokens', st = (e as { status?: number }).status, msg = String((e as Error).message || '');
+      const mk = body.max_completion_tokens !== undefined ? 'max_completion_tokens' : 'max_tokens', st = (e as { status?: number }).status, msg = String((e as Error).message || '');
       if (st === 401 && isCopilot(conn)) copilotForget(conn.id);   // 토큰이 일찍 끝났다: 다음 요청에서 새로 받는다
+      // 받지 않는 샘플러(GPT 의 생각하는 모델은 온도를 1 만 받는다 …)도 그것만 빼고 다시 — 위의 횟수와 따로 센다
+      const refused = drops < 8 && [400, 422].includes(st as number) ? refusedField(body, msg) : '';
+      if (refused) {
+        if (refused === 'max_tokens') body.max_completion_tokens = body.max_tokens;
+        delete body[refused]; noField.set(optKey, (noField.get(optKey) || new Set()).add(refused));
+        drops++; tries--; continue;
+      }
       if (tries < 3 && [400, 422].includes(st as number) && (body.frequency_penalty !== undefined || body.presence_penalty !== undefined || body.repetition_penalty !== undefined) && /penalty|frequency_penalty|presence_penalty|repetition_penalty/i.test(msg)) {
         noPenalty.add(penKey);
         delete body.frequency_penalty; delete body.presence_penalty; delete body.repetition_penalty;
@@ -1995,6 +2005,14 @@ function gemSchema(v: unknown): unknown {
 /** 생각을 적게 하라는 요청이나 패널티 설정을 거절한 모델 (이번 실행 동안은 다시 보내지 않는다) */
 const noLowThink = new Set<string>();
 const noPenalty = new Set<string>();
+/** 모델마다 거절한 선택 필드 (이번 실행 동안은 다시 보내지 않는다) */
+const noField = new Map<string, Set<string>>();
+/** 오류 글이 "이 모델은 그 필드를 받지 않는다"는 뜻이면 그 필드 이름. 범위를 벗어난 값처럼 고쳐야 할 오류는 그대로 보여 준다 */
+export function refusedField(body: Record<string, unknown>, msg: string): string {
+  if (!/unsupported|not support|only the default|deprecated|not (permitted|allowed)|unrecognized|unknown (field|name|parameter|argument)|unexpected (field|parameter|keyword)/i.test(msg)) return '';
+  if (body.max_tokens !== undefined && /\bmax_tokens\b/.test(msg) && /max_completion_tokens/.test(msg)) return 'max_tokens';
+  return ['temperature', 'top_p', 'top_k', 'min_p', 'top_a', 'logit_bias', 'seed', 'stop'].find(f => body[f] !== undefined && new RegExp(f === 'stop' ? `['"\`]stop['"\`]` : `\\b${f}\\b`).test(msg)) || '';
+}
 export async function quickCall(system: string, user: string, { maxTokens = 1500, signal, conn, lowThink = false, temp }: { maxTokens?: number; signal?: AbortSignal; conn?: Conn | null; lowThink?: boolean; temp?: number } = {}): Promise<string> {
   const c = conn || S.conn(), key = `${c?.provider}|${c?.model}`, low = lowThink && !noLowThink.has(key);
   // 보조 호출(번역 · 장기기억 · 요약 등)은 본 대화 프리셋의 패널티 · 샘플러 · 로짓 바이어스를 물려받지 않는다 (예: 청사과 패널티가 번역용 Gemini 3.7 Flash 에 그대로 넘어가 'Penalty is not enabled for this model' 오류가 나던 문제 방지)
