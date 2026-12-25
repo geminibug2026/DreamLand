@@ -35,8 +35,8 @@ export interface AuditState {
   /** 「괜찮아요」로 넘긴 점검 항목 */
   skip?: string[];
 }
-export type SumIssueType = 'tail' | 'gap' | 'overlap' | 'order' | 'range' | 'dead' | 'empty' | 'short' | 'cut' | 'date' | 'name';
-export type SumFix = '' | 'extend' | 'queue' | 'sort' | 'trim' | 'clamp' | 'sync' | 'unfix';
+export type SumIssueType = 'rewind' | 'tail' | 'gap' | 'overlap' | 'order' | 'range' | 'dead' | 'empty' | 'short' | 'cut' | 'date' | 'name';
+export type SumFix = 'resplit' | '' | 'extend' | 'queue' | 'sort' | 'trim' | 'clamp' | 'sync' | 'unfix';
 /** 점검에 걸린 곳 한 건. from · to · cov · sec 는 메시지 번호, turns 는 턴 번호(0부터) */
 export interface SumIssue { key: string; type: SumIssueType; fix: SumFix; sum?: string; sum2?: string; from?: number; to?: number; cov?: number; sec?: number; turns?: [number, number]; said?: string; real?: string; name?: string; n?: number; queued?: boolean; what?: string }
 /** 요약 한 칸 (묶음 · 연대기)과 그 칸이 덮는 메시지 범위 */
@@ -303,7 +303,10 @@ export function repairBad(before: string, after: string, weak = false): RepairBa
   const b = String(before || '').trim(), a = String(after || '').trim();
   if (!a) return 'empty';
   if (looksRefused(a) && !/(?:^|\n)\s*(?:WHEN|PLOT|SHIFTS|OPEN)\s*[:：]/i.test(a)) return 'refused';
-  if (weak) return a.length >= Math.max(80, b.length) ? '' : 'shrunk';
+  if (weak) {   // 잘리거나 짧았던 요약: 고친 글이 맺는 줄까지 갖췄으면 조금 짧아도 받는다 (잘린 글은 상한을 꽉 채운 채 끝이 없다)
+    const closes = (x: string) => /(?:^|\n)\s*(?:SHIFTS|OPEN)\s*[:：]/i.test(x), whole = closes(a) && !closes(b);
+    return a.length >= Math.max(80, b.length * (whole ? 0.6 : 0.85)) ? '' : 'shrunk';
+  }
   if (a.length < b.length * 0.7) return 'shrunk';
   const was = parseRecord(b), now = parseRecord(a);
   if (was.structured && (!now.structured || (was.when && !now.when) || (was.beats.length && now.beats.length < Math.ceil(was.beats.length * 0.7)) || (was.shifts.length >= 2 && !now.shifts.length))) return 'fields';

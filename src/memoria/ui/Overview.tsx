@@ -6,7 +6,7 @@ import { Ib, Ico, KindBadge, None, Sec, Stats, busyBtn, confirmList, histOf, per
 import { revNow } from './parts';
 import { S, msgText } from '../../lib/core';
 import { Memory } from '../../lib/memory';
-import { confirmBox, toast } from '../../ui';
+import { confirmBox, promptBox, toast } from '../../ui';
 import { tokens } from '../../lib/engine';
 import * as memMod from '../../lib/memory';
 import { t, fmtNum } from '../../i18n';
@@ -14,6 +14,7 @@ import type { RecallTest } from '../engine/part6';
 import { hostOf } from '../engine/ties';
 import type { MemoryApi } from '../engine/api';
 import { backfill, recordNow } from './Tools';
+import { Today } from './Album';
 import { openRewindDialog } from './RewindModal';
 
 // 장부 절 이름(엔진의 영어 이름) → 화면 이름 키
@@ -86,6 +87,23 @@ export function Overview({ st }: { st: StOpen }) {
   const banner = st.draft != null ? <div className="mm-banner"><Ico name="sparkle" /><span><b>{t('memoria.overview.banner.draftB')}</b>{t('memoria.overview.banner.draftAfter')}</span><button className="mm-link" onClick={() => { st.draft = null; st.draw(); }}>{t('memoria.overview.banner.discard')}</button></div>
     : once ? <div className="mm-banner"><Ico name="edit" /><span><b>{t('memoria.overview.banner.onceB')}</b>{t('memoria.overview.banner.onceAfter')}</span><button className="mm-link" onClick={() => { M.override(chat.id, null); st.draw(); }}>{t('common.cancel')}</button></div>
       : pin ? <div className="mm-banner"><Ico name="pin" /><span><b>{t('memoria.overview.banner.pinB')}</b>{t('memoria.overview.banner.pinAfter', { turn: mem.packetPin?.turn || 0 })}</span><button className="mm-link" onClick={() => void unpin()}>{t('memoria.overview.unpin')}</button></div> : null;
+  // 「이 장부부터 이어가기」 — 직접 쓴 요약이나 사서 초안을 바탕으로 두고, 그 뒤에 바뀐 것만 새로 싣는다. 원래 기록은 그대로 남는다
+  const base = mem.ledgerBase, baseOn = base ? M.activeLedgerBase(chat, mem) : null;
+  const setBase = async (v: string) => {
+    const done = await M.setLedgerBase(chat, v, msgs);
+    if (done !== 'ok') return toast(t('memoria.overview.base.' + done), 'err');
+    st.draft = null; toast(t(v ? 'memoria.overview.base.set' : 'memoria.overview.base.cleared'), 'ok'); st.draw();
+  };
+  const continueFrom = async () => {
+    const n = mem.turns.length, own = st.draft != null || text !== init, from = own ? text.slice(Math.max(0, text.search(/^## /m))) : baseOn?.text || '';
+    const v = await promptBox(t('memoria.overview.base.ask'), from, { area: true }); if (!v || !v.trim()) return;
+    const size = tokens(v.trim()); if (size > budget * 0.65) return toast(t('memoria.overview.base.big'), 'err');
+    if (!(await confirmBox(t('memoria.overview.base.confirm', { n: fmtNum(size) }), t('memoria.overview.base.ok')))) return;
+    if (mem.turns.length !== n) return toast(t('memoria.overview.base.moved'), 'err');
+    await setBase(v);
+  };
+  const baseRow = <div className="mm-base"><p className="hint">{t('memoria.overview.base.desc')}{base ? <> <b>{pin ? t('memoria.overview.base.paused') : baseOn ? t('memoria.overview.base.on', { n: base.turn }) : t('memoria.overview.base.off')}</b></> : null}</p>
+    <div className="row"><Btn label={t('memoria.overview.base.btn')} onClick={() => void continueFrom()} />{base ? <Btn label={t('memoria.overview.base.clear')} cls="ghost" onClick={async () => { if (await confirmBox(t('memoria.overview.base.clearAsk'), t('memoria.overview.base.clear'))) await setBase(''); }} /> : null}</div></div>;
   const tools = <>
     <Ib name="sparkle" title={t('memoria.overview.rewriteTitle')} onClick={e => busyBtn(e.currentTarget, async () => {
       toast(t('memoria.overview.rewriting'));
@@ -239,7 +257,7 @@ export function Overview({ st }: { st: StOpen }) {
     }}><span className="mm-qicon"><Ico name="eye" size={15} /></span><span><b>{t('memoria.quick.unhide', { n: hiddenN })}</b> — {t('memoria.quick.unhideDesc')}</span></button> : null}
   </div> : null;
 
-  return <div className="mm-view">{branchBanner}<Stats st={st} />{quickCards}
+  return <div className="mm-view">{branchBanner}<Today st={st} /><Stats st={st} />{quickCards}
     <Sec title={t('memoria.overview.preview.title')} desc={t('memoria.overview.preview.desc')} tools={tools}>
       {banner}<div className="mm-budget"><span className="mm-tok">{text.trim() ? mark + t('memoria.overview.tokBudget', { tokens: tk.toLocaleString(), budget: budget.toLocaleString() }) : ''}</span><div className={`mm-meter big${tk > budget ? ' over' : ''}`}><i style={{ width: Math.min(100, tk / budget * 100) + '%' }} /></div>{trim ? <small>{trim}</small> : null}{split}</div>
       {fiveBar}
@@ -248,6 +266,7 @@ export function Overview({ st }: { st: StOpen }) {
       </details> : <textarea ref={taRef} className="inp mm-preview" rows={12} spellCheck={false} value={text} placeholder={t('memoria.overview.preview.ph')} onChange={e => setText(e.target.value)} />}
       {lastReal ? <small className="hint">{t('memoria.overview.lastReal', { tokens: lastReal.tokens.toLocaleString(), extra: lastReal.fixed ? (lastReal.fixed === 'pin' ? t('memoria.overview.lastPinned') : t('memoria.overview.lastOnce')) : t('memoria.overview.lastRecall', { n: lastReal.picked.length }) })}</small> : null}
       <details className="mm-details" open={!!st.openDiag} onToggle={e => { st.openDiag = e.currentTarget.open; }}><summary>{t('memoria.overview.diagSummary')}</summary>{diag}</details>
+      {baseRow}
     </Sec>
     {direction}
     {!simple ? <Sec title={t('memoria.overview.probe.title')} desc={t('memoria.overview.probe.desc')}>

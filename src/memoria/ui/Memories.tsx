@@ -20,7 +20,7 @@ const memDefs = (owners: string[]): FormDefs => {
     { k: 'guessers', label: t('memoria.memories.f.guessers'), type: 'tags', hint: t('memoria.memories.f.guessersHint') },
     { k: 'unaware', label: t('memoria.memories.f.unaware'), type: 'tags', half: true, hint: t('memoria.memories.f.unawareHint') }, { k: 'keepFrom', label: t('memoria.memories.f.keepFrom'), type: 'tags', half: true, hint: t('memoria.memories.f.keepFromHint') },
     { k: 'when', label: t('memoria.memories.f.when'), type: 'select', opts: [['', t('memoria.memories.era.now')], ['past', t('memoria.memories.era.past')], ['dream', t('memoria.memories.era.dream')], ['told', t('memoria.memories.era.told')]], hint: t('memoria.memories.f.whenHint') },
-    { k: 'importance', label: t('memoria.memories.f.importance'), type: 'range', min: 0, max: 1, step: 0.05 }, { k: 'quote', label: t('memoria.memories.f.quote') },
+    { k: 'importance', label: t('memoria.memories.f.importance'), type: 'range', min: 0, max: 1, step: 0.05 }, { k: 'quote', label: t('memoria.memories.f.quote'), type: 'area', rows: 2 }, { k: 'by', label: t('memoria.memories.f.by') },
     { k: 'entities', label: t('memoria.memories.f.entities'), type: 'tags', half: true }, { k: 'hints', label: t('memoria.memories.f.hints'), type: 'tags', half: true }, { k: 'tags', label: t('memoria.memories.f.tags'), type: 'tags', half: true }, { k: 'trigger', label: t('memoria.memories.f.trigger'), half: true, ph: t('memoria.memories.f.triggerPh') },
     { k: 'pinned', label: t('memoria.memories.f.pinned'), type: 'check' }, { k: 'disabled', label: t('memoria.memories.f.disabled'), type: 'check' }];
 };
@@ -29,6 +29,7 @@ export async function editMem(st: StOpen, m?: MemItem) {
   const d = await editBox<Partial<MemItem>>(m ? t('memoria.memories.editTitle') : t('memoria.memories.addTitle'), m ? { knowers: [], guessers: [], ...m } : { kind: 'fact', summary: '', quote: '', importance: 0.8, entities: [], tags: ['manual'], hints: [], visibility: 'public', owner: '', knowers: [], trigger: '', pinned: false, disabled: false }, memDefs(owners), { wide: true });
   if (!d || !d.summary?.trim()) return;
   d.summary = cut(d.summary, MANUAL_MAX);
+  d.quote = cut(String(d.quote || '').trim().replace(/^["“”「」『』]+|["“”「」『』]+$/g, ''), 400); d.by = cut(d.by || '', 60).trim() || undefined;
   // 아는 사람은 비공개 기억에만 남긴다 — 이름은 인물 카드의 표기로 맞춘다
   d.knowers = (d.visibility || 'public') === 'public' ? [] : [...new Set((d.knowers || []).map(e => M.canonName(mem, cut(e, 60))).filter(Boolean))].slice(0, 6);
   d.guessers = (d.visibility || 'public') === 'public' ? [] : [...new Set((d.guessers || []).map(e => M.canonName(mem, cut(e, 60))).filter(Boolean))].filter(n => n !== d.owner && !(d.knowers || []).includes(n)).slice(0, 4);
@@ -40,7 +41,7 @@ export async function editMem(st: StOpen, m?: MemItem) {
   const pick = (xs?: string[]) => { const known = new Set([d.owner, ...(d.knowers || [])].filter(Boolean)), out = (d.visibility || 'public') === 'public' ? [] : [...new Set((xs || []).map(e => M.canonName(mem, cut(e, 60))).filter(n => n && !known.has(n)))].slice(0, 6); return out.length ? out : undefined; };
   d.unaware = pick(d.unaware); d.keepFrom = pick(d.keepFrom);
   if (!d.when) d.when = undefined;
-  if (m) { if (d.summary !== m.summary) { d.manual = true; delete m.av; } Object.assign(m, d); delete m.av; for (const k of ['unaware', 'keepFrom', 'when'] as const) if (m[k] === undefined) delete m[k]; await M.save(mem); }   // 직접 다듬은 기억은 스와이프 롤백 · 상한 정리 · 서고 정리에서 보호한다
+  if (m) { if (d.summary !== m.summary || d.quote !== (m.quote || '') || (d.by || '') !== (m.by || '')) d.manual = true; Object.assign(m, d); delete m.av; delete m.acv; for (const k of ['unaware', 'keepFrom', 'when', 'by'] as const) if (m[k] === undefined) delete m[k]; await M.save(mem); }   // 직접 다듬은 기억은 스와이프 롤백 · 상한 정리 · 서고 정리에서 보호한다
   else { await M.add(st.chat.id, d); toast(t('memoria.memories.added'), 'ok'); }
   st.draw();
 }

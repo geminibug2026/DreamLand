@@ -773,3 +773,34 @@ button.mm-outcome { cursor: pointer; background: none; font-family: inherit; lin
   .mm-st-bar .mm-st-tool { flex: 1; min-height: 38px; }
   :lang(en) .mm-st-views button { font-size: .8em; }
 }
+/* 점검 — 고칠 곳의 원문과 바뀔 글 */
+.mm-au-review { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.mm-au-source { margin: 6px 0 0; max-height: 220px; overflow: auto; overscroll-behavior: contain; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; font-size: .86em; line-height: 1.6; color: var(--dim); }
+/* 오늘의 한 장 · 장면 현상실 */
+.mm-today, .mm-album { min-width: 0; border-top: 1px solid var(--line-2); border-bottom: 1px solid var(--line-3); overflow-wrap: anywhere; }
+.mm-today > summary, .mm-album > summary { display: flex; align-items: center; justify-content: space-between; min-height: 46px; padding: 0 2px; font-weight: 650; cursor: pointer; list-style: none; }
+.mm-today > summary::-webkit-details-marker, .mm-album > summary::-webkit-details-marker { display: none; }
+.mm-today > summary::after, .mm-album > summary::after { content: '+'; font-weight: 400; font-size: 1.2em; color: var(--dim); }
+.mm-today[open] > summary::after, .mm-album[open] > summary::after { content: '−'; }
+.mm-today > .hint { margin: 0; padding-bottom: 14px; }
+.mm-today-body { display: flow-root; padding-bottom: 10px; }
+.mm-today-body canvas { float: right; width: 72px; height: 96px; margin: 2px 0 10px 16px; border: 1px solid var(--line-2); }
+.mm-today-body p { margin: 0 0 12px; font-family: "Noto Serif KR", "Noto Serif CJK KR", Batang, serif; line-height: 1.85; word-break: keep-all; white-space: pre-wrap; }
+.mm-today-body footer { clear: both; display: flex; align-items: center; justify-content: space-between; gap: 10px; color: var(--dim); font-size: .82em; }
+.mm-today-body footer .mm-st-jump { flex: none; min-height: 34px; }
+.mm-album-tabs { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); border: 1px solid var(--line-2); }
+.mm-album-tabs button { min-height: 40px; min-width: 0; padding: 0 2px; border: 0; border-left: 1px solid var(--line-3); background: transparent; color: var(--dim); font: inherit; font-size: .84em; cursor: pointer; }
+.mm-album-tabs button:first-child { border-left: 0; } .mm-album-tabs button.on { background: var(--text); color: var(--bg); }
+.mm-album-index { display: flex; align-items: center; justify-content: space-between; min-height: 42px; color: var(--dim); font-size: .84em; }
+.mm-album-index .mm-link { min-height: 38px; }
+.mm-album-frame { position: relative; isolation: isolate; overflow: hidden; display: flex; flex-direction: column; min-height: 320px; background: #161c38; color: #fff9ec; touch-action: pan-y pinch-zoom; }
+.mm-album-frame canvas { position: absolute; left: 0; bottom: 0; width: 100%; height: 100%; max-height: 380px; z-index: -1; }
+.mm-album-frame header { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 50px; padding: 8px 8px 0 20px; color: #ffe1b4; font-size: .84em; }
+.mm-album-frame button { flex: none; min-width: 42px; min-height: 40px; padding: 0 12px; border: 0; background: #13183280; color: #fff5da; font: inherit; font-size: 1.15em; cursor: pointer; }
+.mm-album-frame p { flex: 1; margin: 0; padding: 14px 8% 96px; text-align: center; font-family: "Noto Serif KR", "Noto Serif CJK KR", Batang, serif; font-size: 1.06em; line-height: 1.85; word-break: keep-all; white-space: pre-wrap; text-shadow: 0 1px 5px #17213f; }
+.mm-album-frame nav { display: flex; align-items: center; justify-content: space-between; padding: 0 8px 8px; } .mm-album-frame nav .src { font-size: .82em; }
+.mm-album button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.mm-album-acts { display: flex; gap: 8px; padding: 10px 0 14px; } .mm-album-acts .btn { flex: 1; min-width: 0; }
+.mm-album-empty { margin: 0; padding: 26px 12px; text-align: center; color: var(--dim); }
+/* 이어가기 장부 */
+.mm-base { display: flex; flex-direction: column; gap: 8px; min-width: 0; margin-top: 10px; } .mm-base .row { flex-wrap: wrap; }

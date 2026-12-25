@@ -14,6 +14,7 @@ import { Tr } from './ReaderView';
 import { TieMap, tieMapView, type TieMapView } from './TieMap';
 import { TypeChips, editTie, groupName, typeName } from './TiePick';
 import { bondNow, jumpTo, noMap } from './viewsShared';
+import { pairDetail } from '../engine/pairs';
 import { cssHref } from '../../lib/cssv';
 
 /** 이 탭의 보기 상태 (탭을 옮기거나 다시 그려도 남는다) */
@@ -34,6 +35,14 @@ const WayIco = ({ way }: { way: string }) => <svg className="mm-yn-wi" viewBox="
 const PenIco = () => <svg viewBox="0 0 24 24" width={15} height={15} aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16zM13.5 6.5l4 4" fill="none" stroke="currentColor" strokeWidth={1.7} strokeLinejoin="round" /></svg>;
 const BinIco = () => <svg viewBox="0 0 24 24" width={15} height={15} aria-hidden="true"><path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13" fill="none" stroke="currentColor" strokeWidth={1.7} strokeLinejoin="round" /></svg>;
 
+/** 둘 사이에만 남은 것 — 잔향 · 약속된 말 · 버릇 · 뜻 있는 물건 */
+function PairNotes({ d }: { d: ReturnType<typeof pairDetail> }) {
+  if (!d) return null;
+  return <details className="mm-yn-note"><summary>{t('memoria.ties.note.title', { n: d.now.length + d.past.length })}</summary><ul>
+    {d.now.map((x, i) => <li key={i}><small>{t('memoria.ties.note.' + x.kind) + (x.soft ? ` (${t('memoria.ties.note.soft')})` : '')}</small>{x.line}{x.cues.length ? <small>{x.cues.join(' / ')}</small> : null}</li>)}
+    {d.past.map((x, i) => <li key={`p${i}`}><small>{t('memoria.ties.note.past')}</small>{x.key} — {x.proof}</li>)}
+    {d.waiting ? <li><small>{t('memoria.ties.note.waiting', { n: d.waiting })}</small></li> : null}</ul></details>;
+}
 export function Ties({ st }: { st: StOpen }) {
   useCss();
   const [, redraw] = useReducer((x: number) => x + 1, 0), M = Memory, mem = st.mem, chat = st.chat, v = viewOf(st), cfg = M.cfg(), no = noMap(st);
@@ -92,7 +101,7 @@ export function Ties({ st }: { st: StOpen }) {
       <div className="top"><span className="dir"><b>{from}</b><i aria-hidden="true">→</i><b>{to}</b></span>
         <button type="button" className="mm-yn-btn ghost" title={t('memoria.ties.edit.btn')} aria-label={`${t('memoria.ties.edit.btn')} — ${from} → ${to}`} onClick={() => editTie(st, b)}><PenIco /></button></div>
       <div className="body">{r.word ? <em className="word"><Tr>{r.word}</Tr></em> : <em className="word none">{t('memoria.ties.unread')}</em>}
-        {r.types?.length ? <TypeChips types={r.types} /> : <span className="mm-yn-tag">{t('memoria.ties.noType')}</span>}{b.tieHand ? <span className="mm-yn-tag">{t('memoria.ties.hand')}</span> : null}</div></div>;
+        {r.types?.length ? <TypeChips types={r.types} /> : <span className="mm-yn-tag">{t('memoria.ties.noType')}</span>}{b.tieHand ? <span className="mm-yn-tag">{t('memoria.ties.hand')}</span> : null}</div><PairNotes d={pairDetail(mem, b)} /></div>;
   };
   const used = [...new Set(edges.map(e => e.kind))].sort((x, y) => (GROUPS as string[]).indexOf(x) - (GROUPS as string[]).indexOf(y));
   const nameBtn = (n: string) => <button type="button" className="mm-yn-who" title={focus === n ? t('memoria.ties.map.all') : t('memoria.ties.focus.only', { name: n })} onClick={() => pick(n)}><b>{n}</b></button>;

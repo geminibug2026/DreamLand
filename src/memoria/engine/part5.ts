@@ -11,9 +11,11 @@ const SHOWN_ROWS = 24, SHOWN_MISS = 8, SHOWN_KEEP = 30;
 import { KINDS, LOCKS, VIS, SCOPES, NARRATOR, PUBLIC_ONLY, SHELVES, SHELF_LABELS, DOSSIER_MAX, CHARACTER_LINES_MAX, CHARACTER_GROWTH_MAX, empty, clamp01, str, list, snake, clip, low, cleanStr, toSnake, canonSlot, copy, cleanRecord, visibleProse, prose, ekey, cleanMultiline, parseLoose, fmtDays, ago, normKind, normLockKind, normVisibility, overrides, audits, lasts, freezes, recallRuns, PACKET_HEADER, PACKET_FOOTER } from './base';
 import * as MP from '../prompts';
 import { t as tr } from '../../i18n';
-import { stripPhrases, pushRecallHistory, findConflicts, isEndedValue, wordsOf, cjkStop, jaStems, enStems, enStop, wordStem, isNoSpaceCjk } from '../craft';
+import { stripPhrases, pushRecallHistory, findConflicts, isEndedValue, wordsOf, cjkStop, jaStems, enStems, enStop, wordStem, isNoSpaceCjk, koCommon } from '../craft';
 import { cueNameList, summaryScriptWithoutNames } from './lexicon';
-import { mainScript, savedAt } from './base';
+import { hash, mainScript, mesHashOf, savedAt } from './base';
+import { sceneTail } from './part3';
+import { directInput } from './pairs';
 import type { Claim, Conflict } from '../craft';
 import { VOLATILE, settleSummaryShelves, tidyOldShelves, clockTotal, timelineStart, fitSummary } from './base';
 import { hostNoteOf, liftTies } from './ties';
@@ -176,7 +178,7 @@ export const part5: Part5 & ThisType<MemoryApi> = {
     const cfg = this.cfg(), mem = await this.load(chat.id), vis = msgs.filter(m => !m.hidden && !this.isSideMessage(m)), lastAi = [...vis].reverse().find(m => m.role === 'assistant'); if (!lastAi) return null;
     const P = this.buildPacketSections(chat, mem, null, { msgs, noDirection: true });
     const contextBlock = this.renderPacket(P, { withExcerpts: false, recallLimit: 6, protectedLimit: 3, summaryLimit: 2 });
-    const recent = vis.slice(-8).filter(m => m.role !== 'system').map(m => `${m.role === 'user' ? 'USER' : (m.name || 'Character')}: ${cleanStr(prose(m), 400)}`).join('\n');
+    const recent = vis.slice(-8).filter(m => m.role !== 'system').map(m => `${m.role === 'user' ? `USER: ${cleanStr(prose(m), 400)}` : `${m.name || 'Character'}: ${cleanStr(sceneTail(prose(m), 400), 400)}`}`).join('\n');
     const lastUser = [...vis].reverse().find(m => m.role === 'user');
     const user = `${P.narratorMode ? 'Recall cue from the latest scene or user contribution' : 'Latest player input'}:\n${lastUser ? clip(prose(lastUser), 1200) : '(none)'}\n(The reply to that input is already the last message below. Plan the reply AFTER it — the player has not written their next message yet, so stay open to whatever they do.)\n\n${hostNoteOf(this, chat, mem)}Recent messages:\n${recent}\n\nArchive ledger:\n${contextBlock}`;
     let sys: (typeof cfg)['prompts']['supervisor'] = this.promptText('supervisor');
@@ -188,7 +190,7 @@ export const part5: Part5 & ThisType<MemoryApi> = {
   runSupervisor(chat, msgs, signal) { return this.direct(chat, msgs, signal); },
   /**
    * 답변이 도착했을 때: 한 번짜리 장부를 치우고, 실린 기억이 답변에 실제로 반영됐는지 채점한다.
-   * 반영됨 → 중요도를 아주 조금 올린다. 네 번 연달아 무시됨 → 아주 조금 내린다 (0.8 이상의 정체성급 기억은 내리지 않는다). 한두 턴의 우연이 서고를 흔들지 못하게 폭은 작고 상 · 하한이 있다
+   * 사용자가 직접 다시 꺼냄 → 중요도를 아주 조금 올린다 (답에만 되풀이되면 그대로). 네 번 연달아 무시됨 → 아주 조금 내린다 (0.8 이상의 정체성급 기억은 내리지 않는다). 한두 턴의 우연이 서고를 흔들지 못하게 폭은 작고 상 · 하한이 있다
    */
   async received(chat, msg, msgs) {
     overrides.delete(chat.id);
@@ -203,7 +205,8 @@ export const part5: Part5 & ThisType<MemoryApi> = {
     const cfg = this.cfg(), ride = cfg.enabled && cfg.auto !== false, keep = async (mem: Mem) => { if (!ride) return this.save(mem); const at = now(); setTimeout(() => { if ((savedAt.get(mem) || 0) < at && this.get(mem.id) === mem) void this.save(mem).catch(() => { }); }, 15000); };
     const mem = mem0; if (!mem || !a?.ids.length || cfg.audit === false || !fresh) { if (mem && logged) await keep(mem); return; }   // 낡은 감사표는 버린다
     // 너무 짧은 답변은 판단 근거가 못 된다 — 띄어 쓰지 않는 일본어 · 중국어는 스무 자 남짓이면 두 문장이다
-    const reply = low(visibleProse(msgText(msg))); if (reply.length < (isNoSpaceCjk(reply) ? 16 : 40)) { if (logged) await keep(mem); return; }
+    const reply = low(visibleProse(msgText(msg))); const short = reply.length < (isNoSpaceCjk(reply) ? 16 : 40);
+    const user = at >= 0 ? directInput(this, msgs!, at) : '', userKey = user && `${msg.id}:${hash(user)}`;
     let touched = false, replyScript: string | undefined;
     let me = ''; try { me = S.persona(chat)?.name || ''; } catch { /* 페르소나가 없어도 된다 */ }
     const names0 = { cast: mem.cast, leads: [me, ...(chat.charIds || []).map(id => S.get('chars', id)?.name || '')].filter(Boolean) };
@@ -212,7 +215,9 @@ export const part5: Part5 & ThisType<MemoryApi> = {
       ? (cjkStop(w) || (!/\p{Script=Han}/u.test(w) && [...w].length < 2) ? [] : [jaStems(w)[0] || w])
       : /^[a-z0-9]+$/.test(w) ? (w.length >= 3 && !enStop(w) ? [enStems(w)[0] || w] : [])
       : [wordStem(w)].filter(t => [...t].length >= 2)));
-    for (const id of a.ids) {
+    const said = new Set(user ? stems(user) : []);
+    if (short && !user) { if (logged) await keep(mem); return; }
+    for (const id of new Set(a.ids)) {
       const m = mem.memories.find(x => x.id === id); if (!m || m.pinned || m.manual || m.disabled) continue;
       // 요약은 서술이고 답은 장면이라 같은 낱말을 다 쓰지 않는다: 줄기로 보고 문턱을 낮춘다. 요약 언어가 답의 말과 다르면 채팅 말 단서 · 회상 단서 · 원문 인용으로 본다 (그런 기억이 늘 "무시됨"으로 식지 않게)
       replyScript ??= mainScript(reply);
@@ -223,8 +228,15 @@ export const part5: Part5 & ThisType<MemoryApi> = {
       const names = new Set(stems((m.entities || []).join(' '))); if (crossLang && !toks.some(t => !names.has(t))) continue;
       const hits = toks.filter(t => reply.includes(t)).length, contentHits = toks.filter(t => !names.has(t) && reply.includes(t)).length;
       const echoed = contentHits >= 1 && hits >= 2 && hits / toks.length >= 0.25;
+      // 사용자가 그 내용을 직접 다시 꺼냈을 때만 무게를 올린다 — 답에만 되풀이된 것은 장부가 시킨 것일 수 있어 식은 것만 푼다
+      const direct = !!user && toks.filter(t => !names.has(t) && !enStop(t) && !cjkStop(t) && !koCommon(t) && said.has(t)).length >= 3;
+      if (short && !direct) continue;
       m.shown = (m.shown || 0) + 1;
-      if (echoed) { m.echoes = (m.echoes || 0) + 1; m.coldRun = 0; m.importance = Math.min(0.95, (m.importance || 0.5) + 0.02); touched = true; }
+      if (direct && m.lastUserEcho !== userKey) {
+        m.lastUserEcho = userKey; m.userEchoes = (m.userEchoes || 0) + 1; m.coldRun = 0;
+        if ((m.importance ?? 0.5) < 0.95) m.importance = Math.min(0.95, (m.importance ?? 0.5) + 0.02);
+        touched = true;
+      } else if (echoed || direct) m.coldRun = 0;
       else { m.coldRun = (m.coldRun || 0) + 1; if (m.coldRun >= 4 && (m.importance || 0.5) < 0.8) { m.importance = Math.max(0.25, m.importance - 0.02); m.coldRun = 0; touched = true; } }
     }
     if (touched) await this.save(mem); else if (logged) await keep(mem);
@@ -233,7 +245,7 @@ export const part5: Part5 & ThisType<MemoryApi> = {
     if (!last || last.fixed || !last.diag || !msg?.id) return false;
     const rows = (last.diag.rows || []) as (RecallRow & { mode?: string })[];
     const inc = rows.filter(r => r.included).slice(0, SHOWN_ROWS), miss = rows.filter(r => !r.included).sort((x, y) => (y.score || 0) - (x.score || 0)).slice(0, SHOWN_MISS);
-    const k = `${msg.id}:${msg.sw ?? 0}`, d = last.diag, entry: ShownEntry = { k, at: now(), tokens: last.tokens || 0, ...(d.intent ? { intent: d.intent } : {}), ...(d.shortQ ? { short: true } : {}), ...(d.centered ? { centered: true } : {}), sections: (last.diag.sections || []).slice(0, 16).map(x => ({ name: String(x.name), tokens: x.tokens || 0 })),
+    const k = `${msg.id}:${msg.sw ?? 0}`, d = last.diag, entry: ShownEntry = { k, hash: mesHashOf(msg), ...(d.evidence?.length ? { evidence: d.evidence } : {}), at: now(), tokens: last.tokens || 0, ...(d.intent ? { intent: d.intent } : {}), ...(d.shortQ ? { short: true } : {}), ...(d.centered ? { centered: true } : {}), sections: (last.diag.sections || []).slice(0, 16).map(x => ({ name: String(x.name), tokens: x.tokens || 0 })),
       rows: [...inc, ...miss].map(r => ({ id: r.id, kind: r.kind, summary: cleanStr(r.summary, 160), inc: !!r.included, ...(r.reason ? { why: cleanStr(r.reason, 160) } : {}), ...(r.excluded ? { out: cleanStr(r.excluded, 80) } : {}), ...(r.score != null ? { score: Math.round(r.score * 100) / 100 } : {}), ...(r.mode ? { mode: r.mode } : {}) })) };
     const log = (Array.isArray(mem.shownLog) ? mem.shownLog : []).filter(e => e && e.k !== k);
     log.unshift(entry); mem.shownLog = log.slice(0, SHOWN_KEEP);
@@ -461,6 +473,7 @@ export const part5: Part5 & ThisType<MemoryApi> = {
     if (m.perspectiveScope != null && !['default', 'chat'].includes(m.perspectiveScope)) throw new Error(tr('memoria.engine.err.badScope'));
     if (m.perspectiveScope === 'chat' && typeof m.perspective !== 'string') throw new Error(tr('memoria.engine.err.noChatPerspective'));
     if (typeof m.perspective === 'string' && !m.perspectiveScope) m.perspectiveScope = 'chat';   // 옛 서고: 글이 적혀 있으면 이 대화만의 방식이었다
+    if (m.ledgerBase && (typeof m.ledgerBase.text !== 'string' || !(m.ledgerBase.turn >= 0))) m.ledgerBase = null;
     if (m.packetPin != null && typeof m.packetPin?.text !== 'string') throw new Error(tr('memoria.engine.err.badPin'));
     if (!Array.isArray(m.turns) || m.turns.some(t => !t || typeof t !== 'object' || typeof t.msgId !== 'string')) throw new Error(tr('memoria.engine.err.badTurns'));
     for (const k of SHELVES) { if (!Array.isArray(m[k]) || m[k].some(x => !x || typeof x !== 'object')) throw new Error(tr('memoria.engine.err.badShelf', { shelf: SHELF_LABELS[k] })); }
@@ -484,6 +497,7 @@ export const part5: Part5 & ThisType<MemoryApi> = {
       if (c.core != null && typeof c.core !== 'string') c.core = '';
     }
     for (const b of m.bonds) b.log = list(b.log).filter(e => e && typeof e.stage === 'string' && e.stage.trim());
+    for (const b of m.bonds) if (b.tieEvidence != null) { b.tieEvidence = list(b.tieEvidence).filter(x => x && typeof x.key === 'string' && typeof x.proof === 'string' && Number.isFinite(x.turn)); if (!b.tieEvidence.length) delete b.tieEvidence; }
     m.bonds = m.bonds.filter(b => typeof b.from === 'string' && typeof b.to === 'string' && b.from.trim() && b.to.trim() && b.log.length && ekey(b.from) !== ekey(b.to));
     if (!data.bondRev) { for (const b of m.bonds) this.compactBondLog(b); }
     if ((Number(data.bondRev) || 0) < 3) { for (const b of m.bonds) this.untangleBondLog(b); }   // 옛 턴을 나중에 기록해 뒤집힌 관계선을 한 번 바로잡는다
@@ -516,8 +530,8 @@ export const part5: Part5 & ThisType<MemoryApi> = {
       for (const [id, x] of a) { if (!b.has(id)) out.push({ shelf, id, type: 'removed', before: say(shelf, x), after: '' }); else if (cmp(x) !== cmp(b.get(id))) { const y = b.get(id)!, s1 = say(shelf, x), s2 = say(shelf, y); if (s1 !== s2 || x.importance !== y.importance) out.push({ shelf, id, type: 'changed', before: s1, after: s2, impBefore: x.importance, impAfter: y.importance }); } }
       for (const [id, x] of b) if (!a.has(id)) out.push({ shelf, id, type: 'added', before: '', after: say(shelf, x) });
     }
-    for (const [k, label] of [['perspective', '기억·서술 방식'], ['perspectiveScope', '방식 적용 범위'], ['packetPin', '고정 장부']] as const) {
-      const value: (st: Mem) => string = st => k === 'packetPin' ? st[k]?.text || '(없음)' : k === 'perspectiveScope' ? (this.hasChatPerspective(st) ? '이 대화만 따로 설정' : '공통 기본값 사용') : st[k] === NARRATOR ? '소설·풀사칭 (모든 인물 참고)' : st[k] === PUBLIC_ONLY ? '공개 기억만' : st[k] || '자동';
+    for (const [k, label] of [['perspective', '기억·서술 방식'], ['perspectiveScope', '방식 적용 범위'], ['packetPin', '고정 장부'], ['ledgerBase', '이어가기 장부']] as const) {
+      const value: (st: Mem) => string = st => k === 'packetPin' || k === 'ledgerBase' ? st[k]?.text || '(없음)' : k === 'perspectiveScope' ? (this.hasChatPerspective(st) ? '이 대화만 따로 설정' : '공통 기본값 사용') : st[k] === NARRATOR ? '소설·풀사칭 (모든 인물 참고)' : st[k] === PUBLIC_ONLY ? '공개 기억만' : st[k] || '자동';
       if (value(before) !== value(after)) out.push({ shelf: 'archive', id: k, type: 'changed', before: `${label}: ${value(before)}`, after: `${label}: ${value(after)}` });
     }
     return out;

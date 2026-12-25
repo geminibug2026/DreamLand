@@ -135,3 +135,6 @@ select.mm-yn-whof { width: 100%; min-height: 36px; max-width: none; }
   .mm-yn-filter { flex-direction: row; align-items: center; justify-content: space-between; } select.mm-yn-whof { width: auto; min-width: 180px; max-width: 260px; }
   .mm-yn-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); }
 }
+/* 둘 사이에만 남은 것 */
+.mm-yn-note { margin-top: 6px; font-size: .86em; } .mm-yn-note summary { min-height: 32px; display: flex; align-items: center; color: var(--dim); cursor: pointer; }
+.mm-yn-note ul { margin: 0; padding: 0; list-style: none; } .mm-yn-note li { padding: 6px 0; border-top: 1px solid var(--line-3); line-height: 1.6; overflow-wrap: anywhere; } .mm-yn-note li small { display: block; color: var(--dim); }

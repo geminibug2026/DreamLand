@@ -1,4 +1,5 @@
 // memory.js 865–1335 줄을 그대로 옮긴 것. 본문은 고치지 않고 타입(Part2)만 붙인다
+import { bondHints, recordBondNotes, skipRepeatedEvidence, type PairSource } from './pairs';
 import { S, uid, now, msgText } from '../../lib/core';
 import { activeBooks } from '../../lib/engine';
 import type { Char as CharM } from '../../lib/types';
@@ -630,6 +631,7 @@ export const part2: Part2 & ThisType<MemoryApi> = {
     // 로어북을 넉넉히 싣는 것은 처음 열 턴 · 「다시 쓰기」 중에만 (카드 · 페르소나 본문은 바탕이 설 때까지 늘 통째로 보낸다 — 자르지 않는다)
     const fullRef = !coreSettled && (T < 10 || rereading);
     const refBlock = await this.buildReferenceBlock(chat, { lean: coreSettled, ai, full: fullRef, hay: `${userText}\n${assistantText}` });
+    const tieContext = tieOn ? bondHints(mem, place()) : '';   // 이미 있는 잔향 · 약속된 말의 열쇠말
     const userPrompt = [
       clockLine,
       refBlock,
@@ -637,7 +639,7 @@ export const part2: Part2 & ThisType<MemoryApi> = {
       shelfLines.length ? `Earlier memories on file (for the shelf check — do not refile):\n${shelfLines.join('\n')}\n` : '',
       privLines.length ? `Private matters on file (who knows each — do not refile):\n${privLines.join('\n')}\n` : '',
       cueFillLines.length ? `Older memories needing recall cues (for CUE FILL only):\n${cueFillLines.join('\n')}\n` : '',
-      castLine, hostLine,
+      castLine, hostLine, tieContext,
       narrated ? `Use the scene to determine speakers and witnesses. Message labels in this co-written story do not imply presence.${narratorNote}\n` : '',
       bondLines.length ? `Bonds on file (current stage — refile one only if this exchange moved it):\n${bondLines.join('\n')}\n` : '',
       canonLines.length ? `Canon on file ((scope) key = value):\n${canonLines.join('\n')}\n` : '',
@@ -667,7 +669,7 @@ export const part2: Part2 & ThisType<MemoryApi> = {
     const sysText = `${this.promptText('archivist')}${eventRule}${profileRule}${this.archivistTrackingDirective()}${dueDirective}${pledgeDirective}${shelfDirective}${cueFillDirective}${extraDirective}${canonDirective}${formatGuard(guardOpts)}${batchGuide}${this.langLine()}`;
     // 같은 답을 다시 만났을 때(스와이프로 앞선 답으로 돌아옴) — 그 답을 읽은 사서의 답을 그대로 다시 쓴다. 모델을 부르지 않는다.
     // 열쇠는 이 답의 자리와 사서가 읽은 글(이번 교환 · 지시문 · 사서 모델)뿐이다. 꼬리표([p1] · [m1] · [k1])는 그때 가리킨 기록으로 되살린다 — 이번에 고른 순서가 달라도 엇갈리지 않게
-    const recKey = `${ai.id}:${hash(`${recConn?.model || ''}\u0000${sysText}\u0000${exchange.length ? exchange.join('\n') : `${userLabel}\u0001${userText}\u0001${charLabel}\u0001${assistantText}`}${cutSet.size ? CUT_MARK : ''}`)}`;
+    const recKey = `${ai.id}:${hash(`${recConn?.model || ''}\u0000${sysText}\u0000${tieContext}\u0000${exchange.length ? exchange.join('\n') : `${userLabel}\u0001${userText}\u0001${charLabel}\u0001${assistantText}`}${cutSet.size ? CUT_MARK : ''}`)}`;
     const recShelf = (Array.isArray(mem.recCache) ? mem.recCache : []) as RecKept[], hit = force ? undefined : recShelf.find(c => c && c.k === recKey);
     if (hit) {
       pledgeTagMap.clear(); shelfTagMap.clear(); privTagMap.clear();
@@ -788,6 +790,9 @@ export const part2: Part2 & ThisType<MemoryApi> = {
       let raw = ''; try { raw = JSON.stringify(rawParsed); } catch { raw = ''; }
       if (raw && raw.length <= REC_KEEP_CHARS) { const shelf = recShelf.filter(c => c && c.k !== recKey); shelf.unshift({ k: recKey, raw, tags, ...(clockGot ? { clock: clockGot } : {}), at: now() }); mem.recCache = shelf.slice(0, REC_KEEP); }
     }
+    // 증거를 댈 교환들 — 장부가 보여 준 말을 답이 되풀이한 것은 새 기록으로 세지 않는다
+    const sources: PairSource[] = split ? units.map((u, i) => ({ msg: u.ai, text: u.text, user: u.user, at: mem.turns.indexOf(filed[i]) })) : [{ msg: ai, text: assistantText, user: userText, at }];
+    skipRepeatedEvidence(this, mem, sources, ext, ties);
     // 되돌리기 기록: 이 턴이 고치기 전의 인물 · 상태 · 설정 · 물건 · 관계를 적어 둔다 — 이 답변이 나중에 지워지거나 분기로 잘려 나가면 그 앞 모습 그대로 돌아간다
     const undoBefore = snapUndo(mem);
     // 원문 증거 기억(항상 남긴다) — 사서 없이도 회상할 수 있게. 요약 자리에는 턴 기록(없으면 첫 문장)만 넣고, 원문 발췌는 인용 칸에만 둔다.
@@ -1030,6 +1035,7 @@ export const part2: Part2 & ThisType<MemoryApi> = {
     }
     if (cfg.milestones) for (const e of ext.milestones || []) this.upsertMilestone(mem, e, at, ai.id);
     if (cfg.items) for (const it of ext.items || []) this.upsertItem(mem, it, at, ai.id);
+    if (ties?.notes.length && answered) recordBondNotes(this, mem, ties.notes, sources);   // 두 사람 사이에만 남는 것 (물건까지 적은 뒤에 본다)
     // 떡밥 언급 추적: 이번에 적은 턴 기록과 기억을 떡밥과 견주어, 언급된 떡밥은 "마지막으로 본 턴"을 적고 잠든 것은 깨운다 (모델 호출 없음)
     if (answered) {
       const told = [...filed.map(t => t.digest), ...ext.memories.map(m => m.summary)].filter(Boolean).join('\n');
@@ -1249,6 +1255,7 @@ export const part2: Part2 & ThisType<MemoryApi> = {
       b.from = this.canonName(mem, b.from); b.to = this.canonName(mem, b.to);
       const k = this.bondKey(b.from, b.to), p = bondBy.get(k);
       if (!p) { bondBy.set(k, b); continue; }
+      if (b.tieEvidence?.length) p.tieEvidence = [...(p.tieEvidence || []), ...b.tieEvidence];
       p.log = [...p.log, ...b.log].sort((a, z) => (a.turn || 0) - (z.turn || 0)).slice(-BOND_LOG_MAX); p.manual = p.manual || b.manual; b.log = [];
     }
     if (mem.bonds) mem.bonds = mem.bonds.filter(b => b.log?.length && ekey(b.from) !== ekey(b.to));

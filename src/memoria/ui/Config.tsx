@@ -369,7 +369,8 @@ export function Config({ st }: { st: St }) {
         <Sel k="@helpers.memoryCheck" label={t('memoria.config.model.connCheck.label')} title={t('memoria.config.model.connCheck.title')} opts={[['', t('memoria.config.model.connCheckSame')], ...conns.slice(1)]} />
         <Sel k="@helpers.memoryFallback" label={t('memoria.config.model.connFallback.label')} title={t('memoria.config.model.connFallback.title')} opts={[['', t('memoria.config.model.connFallbackNone')], ...conns.slice(1)]} />
         <Num k="responseTokens" label={t('memoria.config.model.responseTokens.label')} title={t('memoria.config.model.responseTokens.title')} min={256} max={65536} step={512} />
-        <Num k="reasoningHeadroom" label={t('memoria.config.model.reasoningHeadroom.label')} title={t('memoria.config.model.reasoningHeadroom.title')} min={0} max={32768} step={1000} /></Grid>
+        <Num k="reasoningHeadroom" label={t('memoria.config.model.reasoningHeadroom.label')} title={t('memoria.config.model.reasoningHeadroom.title')} min={0} max={32768} step={1000} />
+        <Sel k="auxTimeoutSec" label={t('memoria.config.model.auxTimeout.label')} title={t('memoria.config.model.auxTimeout.title')} opts={[['0', t('memoria.config.model.auxTimeout.never')], ...[180, 300, 600, 1200].map((s): [string, string] => [String(s), t('memoria.config.model.auxTimeout.min', { n: s / 60 }) + (s === 600 ? t('memoria.config.model.auxTimeout.default') : '')])]} /></Grid>
       <Note>{t('memoria.config.model.note.t1')}<b>{t('memoria.config.model.note.b1')}</b>{t('memoria.config.model.note.t2')}<code>finishReason: MAX_TOKENS</code>{t('memoria.config.model.note.t3')}</Note>
     </Sec>
 

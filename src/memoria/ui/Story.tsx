@@ -15,6 +15,9 @@ import { dayOnFile } from '../engine/part2';
 import * as core from '../../lib/core';
 import { t } from '../../i18n';
 import { ChapterReader } from './ChapterReader';
+import { Album } from './Album';
+import { acceptPairReview } from '../engine/pairs';
+import type { ChunkRecord } from '../engine/part3';
 import { useReaderFlow } from './ReaderView';
 import type { FlowNode } from '../story';
 
@@ -69,15 +72,15 @@ export function Story({ st }: { st: StOpen }) {
   const setTab = (id: string) => { v.tab = id; drawView(); };
 
   // ── 고른 보기
-  const editSum = async (s: Summary) => { const txt = await promptBox(t('memoria.story.editSummary'), s.text, { area: true }); if (!txt || !txt.trim()) return; s.text = cutLines(txt, 4000); delete s.av; delete s.avm; delete s.avec; delete s.unverified; await M.save(mem); st.draw(); };   // 본문이 바뀌었으니 임베딩은 다음 회상 때 다시 계산
+  const editSum = async (s: Summary) => { const txt = await promptBox(t('memoria.story.editSummary'), s.text, { area: true }); if (!txt || !txt.trim()) return; s.text = cutLines(txt, 4000); s.edited = true; delete s.av; delete s.avm; delete s.avec; delete s.unverified; await M.save(mem); st.draw(); };   // 본문이 바뀌었으니 임베딩은 다음 회상 때 다시 계산
   const delSum = async (s: Summary) => { if (!(await confirmBox(t('memoria.story.deleteSummary'), t('common.delete'), true))) return; mem.chunks = mem.chunks.filter(x => x.id !== s.id); mem.arcs = mem.arcs.filter(x => x.id !== s.id); if (!s.carried) mem.chunked = Math.min(mem.chunked || 0, s.from || 0); await M.save(mem); st.draw(); };
   const regen = (s: Summary, b: HTMLButtonElement) => busyBtn(b, async () => {
     if (!mem.turns.slice(s.from, s.to + 1).some(x => x.digest)) return toast(t('memoria.story.regenNoDigest'), 'err');
     const original = s.text;
-    let txt = '', loose: string[] = []; try { const r = M.chunkRecord ? await M.chunkRecord(chat, mem, s.from, s.to, undefined, true) : { text: await M.chunkText(chat, mem, s.from, s.to, undefined, true), unverified: [] }; txt = r.text; loose = r.unverified; } catch (e) { console.error(e); }
+    let txt = '', loose: string[] = [], pairs: ChunkRecord['decisions']; try { const r = M.chunkRecord ? await M.chunkRecord(chat, mem, s.from, s.to, undefined, true) : { text: await M.chunkText(chat, mem, s.from, s.to, undefined, true), unverified: [] }; txt = r.text; loose = r.unverified; pairs = (r as ChunkRecord).decisions; } catch (e) { console.error(e); }
     if (!txt) return toast(t('memoria.story.regenFail'), 'err');
     if (!mem.chunks.includes(s) || s.text !== original) return toast(t('memoria.story.read.changed'));
-    s.text = txt; delete s.av; delete s.avm; delete s.avec; if (loose.length) s.unverified = loose; else delete s.unverified;   // 검수(숫자 · 빠진 전환점)에서 걸린 곳이 남았으면 ⚠ 로 알린다
+    s.text = txt; acceptPairReview(mem, pairs); delete s.edited; delete s.av; delete s.avm; delete s.avec; if (loose.length) s.unverified = loose; else delete s.unverified;   // 검수(숫자 · 빠진 전환점)에서 걸린 곳이 남았으면 ⚠ 로 알린다
     await M.save(mem); st.draw(); toast(t('memoria.story.regenDone'), 'ok');
   });
   const copyMd = async (rows: TimelineRow[]) => { try { await navigator.clipboard.writeText(timelineMarkdown(rows)); toast(t('memoria.story.mdCopied'), 'ok'); } catch { toast(t('memoria.story.copyFail'), 'err'); } };
@@ -160,7 +163,7 @@ export function Story({ st }: { st: StOpen }) {
       {!turns.length ? <None text={t('memoria.story.emptyTurns')} /> : null}</div>{T > 120 ? <small className="hint">{t('memoria.story.only120', { n: T })}</small> : null}</details></section>;
 
   return <div className="mm-view" data-chat={chat.id} onClick={onJump(st)}>
-    <section className="mm-sec mm-st"><div dangerouslySetInnerHTML={{ __html: hero }} />{pulse}<div className="mm-st-pulse-note">{note}</div>
+    <section className="mm-sec mm-st"><div dangerouslySetInnerHTML={{ __html: hero }} /><Album st={st} />{pulse}<div className="mm-st-pulse-note">{note}</div>
       <div className="mm-st-bar"><div className="mm-st-views" role="tablist">{([['flow', t('memoria.story.v.flow')], ['read', t('memoria.story.v.read')], ['line', t('memoria.story.v.line')], ['bonds', t('memoria.story.v.bonds')], ['table', t('memoria.story.v.table')]] as const).map(([id, label]) => <button key={id} type="button" role="tab" aria-selected={v.tab === id} data-view={id} className={v.tab === id ? 'on' : undefined} onClick={() => setTab(id)}>{label}</button>)}</div>
         <button className="btn ghost mm-st-tool" type="button" title={t('memoria.story.sumNowTitle', { n: left })} aria-label={t('memoria.story.sumNow')} onClick={e => void summarize(e)}><Icon name="sparkle" size={16} /></button>
         <button className="btn ghost mm-st-tool" type="button" title={t('memoria.story.rebuildTitle')} aria-label={t('memoria.story.rebuildAll')} onClick={() => void rebuild()}><Icon name="refresh" size={16} /><span>{v.busy ? t('memoria.story.stop') : ''}</span></button></div>

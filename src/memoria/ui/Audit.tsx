@@ -1,12 +1,14 @@
 // 장기기억 — 검사 탭: 어긋난 곳 자동 감지 · 요약 손질/채점 · 잊은 것 찾기 (깔끔한 3단계 카드 UX)
-import type { MouseEvent, ReactNode } from 'react';
+import { useState, type MouseEvent, type ReactNode } from 'react';
 import { Btn, useEvents } from '../../kit';
 import { promptBox, toast } from '../../ui';
 import { fmtDate, t } from '../../i18n';
 import { Memory } from '../../lib/memory';
 import { Auditor, srcLabel } from '../engine/audit';
 import { liveFindings, sumSecs, turnRanges, whenOf } from '../engine/auditCore';
-import { FORGOT_SCENES, Forgot, forgotCalls } from '../engine/forgot';
+import { FORGOT_SCENES, Forgot, forgotCalls, type MendPlan } from '../engine/forgot';
+import { visibleProse } from '../engine/base';
+import { msgText } from '../../lib/core';
 import { FORGOT_CAUSE, type ForgotHole } from '../forgot';
 import type { CheckMode, DriftFinding, GradeItem, SumIssue, SumSec } from '../engine/auditCore';
 import { None, Sec, busyBtn, ensureCfg, saveCfg, type StOpen } from './parts';
@@ -68,6 +70,7 @@ function issueText(i: SumIssue): string {
   if (i.type === 'tail') return i.sec ? t('memoria.audit.issue.tail', v) : t('memoria.audit.issue.tailNone', v);
   if (i.type === 'dead') return i.what === 'date' ? t('memoria.audit.issue.deadDate', v) : t('memoria.audit.issue.deadTurn', v);
   if (i.type === 'date') return i.what === 'date' ? t('memoria.audit.issue.date', v) : t('memoria.audit.issue.day', v);
+  if (i.type === 'rewind') return i.what === 'arc' ? t('memoria.audit.issue.rewindArc', v) : t('memoria.audit.issue.rewind', v);
   return t('memoria.audit.issue.' + i.type, v);
 }
 
@@ -117,7 +120,7 @@ function Sums({ st, redraw }: { st: StOpen; redraw: () => void }) {
             {i.queued ? <em className="mm-tag dash">{t('memoria.audit.fix.queued')}</em>
               : i.fix ? <button className="btn primary" type="button" title={t('memoria.audit.fix.title.' + i.fix)} onClick={run(fix(i))}>{t('memoria.audit.fix.' + i.fix)}</button>
                 : i.type === 'name' ? <button className="btn" type="button" onClick={() => { st.tab = 'people'; st.draw(); }}>{t('memoria.audit.fix.people')}</button>
-                  : <small>{i.type === 'date' ? t('memoria.audit.fix.byGrade') : t('memoria.audit.fix.byRepair')}</small>}
+                  : <small>{i.type === 'rewind' ? t('memoria.audit.fix.byRebuild') : i.type === 'date' ? t('memoria.audit.fix.byGrade') : t('memoria.audit.fix.byRepair')}</small>}
             <button className="btn ghost" type="button" title={t('memoria.audit.fineTitle')} onClick={run(skip(i))}>{t('memoria.audit.fine')}</button>
           </div>
         </div>
@@ -174,6 +177,24 @@ function Sums({ st, redraw }: { st: StOpen; redraw: () => void }) {
   </Sec>;
 }
 
+/** 긴 원문은 앞뒤만 */
+const excerpt = (text: string) => { const c = Array.from(text); return c.length <= 600 ? text : `${c.slice(0, 300).join('')}\n… ${t('memoria.audit.forgot.cutMiddle')} …\n${c.slice(-300).join('')}`; };
+/** 한 번에 고치기 — 원문과 바뀔 내용을 보고 고른다. 내용 수정은 꺼진 채로 시작한다 */
+function MendReview({ plan, noOf, apply, close }: { plan: MendPlan[]; noOf: (h: ForgotHole) => number | undefined; apply: (rows: MendPlan[]) => Promise<void>; close: () => void }) {
+  const [on, setOn] = useState(() => new Set(plan.filter(p => p.fix !== 'edit').map(p => p.h.id)));
+  const flip = (id: string) => setOn(s => { const n = new Set(s); if (!n.delete(id)) n.add(id); return n; });
+  return <div className="mm-au-box mm-au-review">
+    <b>{t('memoria.audit.forgot.mendAll')}</b><p className="mm-au-foot">{t('memoria.audit.forgot.reviewHint')}</p>
+    <div className="mm-au-cards">{plan.map(p => <div key={p.h.id} className="mm-au-item">
+      <label className="check mm-opt"><input type="checkbox" checked={on.has(p.h.id)} onChange={() => flip(p.h.id)} /><i /><span className="mm-opt-text"><b>{`${noOf(p.h) ? `#${noOf(p.h)} · ` : ''}${t('memoria.audit.forgot.do.' + p.fix)}`}</b></span></label>
+      {p.before ? <p className="mm-au-foot">{t('memoria.audit.forgot.beforeText', { text: p.before })}</p> : null}
+      <p className="mm-au-item-body">{p.after}</p>
+      <details className="mm-details"><summary>{t('memoria.audit.forgot.source')}</summary><p className="mm-au-source">{excerpt(visibleProse(msgText(p.msg)))}</p></details>
+    </div>)}</div>
+    <div className="mm-au-acts"><button className="btn primary" type="button" disabled={!on.size} onClick={run(() => apply(plan.filter(p => on.has(p.h.id))))}>{t('memoria.audit.forgot.applyPicked', { n: on.size })}</button><button className="btn ghost" type="button" onClick={close}>{t('common.cancel')}</button></div>
+  </div>;
+}
+
 /** 3. 잊은 것 찾기 — 진행률 바 + 깔끔한 원인별 빈틈 카드 */
 function Lost({ st, redraw }: { st: StOpen; redraw: () => void }) {
   const cfg = ensureCfg(), chat = st.chat, mem = st.mem, msgs = st.msgs, f = mem.forgot || null;
@@ -181,7 +202,7 @@ function Lost({ st, redraw }: { st: StOpen; redraw: () => void }) {
   const who = people.some(p => p.name === st.fgWho) ? String(st.fgWho) : '';
   const pool = Forgot.pool(mem, msgs, who).filter(x => x.at < before), total = pool.length, swept = f ? pool.filter(x => f.swept.includes(x.msgId)).length : 0;
   const pct = total ? Math.min(100, Math.round((swept / total) * 100)) : 0;
-  const holes = Forgot.holes(mem), open = holes.filter(h => !h.done), auto = open.filter(h => FORGOT_CAUSE[h.cause]?.fix !== 'edit');
+  const holes = Forgot.holes(mem), open = holes.filter(h => !h.done), [review, setReview] = useState<MendPlan[] | null>(null);
   const ranges = turnRanges(mem, msgs), turnAt = new Map(mem.turns.map((x, i) => [x.msgId, i])), fromOf = (h: ForgotHole) => ranges[turnAt.get(h.msgId) ?? -1]?.[0];
   const label = (h: ForgotHole) => t('memoria.audit.forgot.cause.' + h.cause);
   const sweep = async () => {
@@ -200,7 +221,11 @@ function Lost({ st, redraw }: { st: StOpen; redraw: () => void }) {
     if (Forgot.mend(mem, h, text)) await Forgot.after(chat, mem);
     redraw();
   };
-  const mendAll = async () => { let n = 0; for (const h of auto) if (Forgot.mend(mem, h)) n++; if (n) { await Forgot.after(chat, mem); toast(t('memoria.audit.forgot.mendedAll', { n }), 'ok'); } redraw(); };
+  const openReview = () => { const plan = Forgot.plan(mem, msgs); if (plan.length) setReview(plan); else toast(t('memoria.audit.forgot.noBulk')); };
+  const applyReview = async (rows: MendPlan[]) => {
+    const n = await Forgot.applyPlan(chat, mem, rows); setReview(null);
+    toast(n < 0 ? t('memoria.audit.forgot.noCheckpoint') : t('memoria.audit.forgot.mendedPicked', { n, total: rows.length }), n > 0 ? 'ok' : ''); redraw();
+  };
   const line = !total ? (who ? t('memoria.audit.forgot.lineNoneWho') : t('memoria.audit.forgot.lineNone')) : !f ? t('memoria.audit.forgot.lineStart', { total, n: FORGOT_SCENES })
     : `${t('memoria.audit.forgot.swept', { n: swept, total })} · ${open.length ? t('memoria.audit.forgot.open', { n: open.length }) : t('memoria.audit.forgot.openNone')}`;
 
@@ -218,10 +243,11 @@ function Lost({ st, redraw }: { st: StOpen; redraw: () => void }) {
           {people.map(p => <option key={p.name} value={p.name}>{t('memoria.audit.forgot.who', { name: p.name })}</option>)}
         </select> : null}
         <button className="btn primary" type="button" disabled={!cfg.enabled || !total} title={t('memoria.audit.forgot.btnTitle', { n: FORGOT_SCENES, calls: forgotCalls(FORGOT_SCENES) })} onClick={run(sweep)}>{t('memoria.audit.forgot.btn')}</button>
-        {auto.length > 1 ? <button className="btn ghost" type="button" title={t('memoria.audit.forgot.allTitle')} onClick={run(mendAll)}>{t('memoria.audit.forgot.mendAll')}</button> : null}
+        {open.length && !review ? <button className="btn ghost" type="button" title={t('memoria.audit.forgot.allTitle')} onClick={openReview}>{t('memoria.audit.forgot.mendAll')}</button> : null}
       </div>
     </div>
 
+    {review ? <MendReview plan={review} noOf={fromOf} apply={applyReview} close={() => setReview(null)} /> : null}
     {f?.quiz ? <div className="mm-au-box"><b>{t('memoria.audit.forgot.quiz', { passed: f.quiz.passed, count: f.quiz.count })} · {f.quiz.traps ? t('memoria.audit.forgot.quizTraps', { resisted: f.quiz.resisted, traps: f.quiz.traps }) : t('memoria.audit.forgot.quizNoTraps')}</b>{f.quiz.invalid ? ` · ${t('memoria.audit.forgot.quizInvalid', { n: f.quiz.invalid })}` : ''}
       {f.quiz.errors.map((x, i) => <div key={i} className="mm-au-item"><b>{t('memoria.audit.forgot.quizFell')}</b><p className="mm-au-item-body">{x.ask}</p><blockquote className="mm-au-quote">{t('memoria.audit.forgot.said', { text: x.said })}</blockquote><p className="dim">{t('memoria.audit.forgot.quizProof', { text: x.proof })}</p></div>)}</div> : null}
     {/* 발견된 빈틈 목록 */}

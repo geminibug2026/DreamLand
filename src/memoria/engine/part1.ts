@@ -276,7 +276,10 @@ export const part1: Part1 & ThisType<MemoryApi> = {
   /** 생각하는 모델은 사고에 쓴 토큰도 응답 상한을 먹는다 — 여유분을 얹되 사서 최대 응답 토큰은 넘기지 않는다 */
   tok(want) { const c = this.cfg(), head = Math.max(0, +c.reasoningHeadroom || 0); return Math.max(want, Math.min(+c.responseTokens || want, want + head)); },
   /** 사서 호출. task 로 연결을 고르고(기본 'record'), 생각 적게(lowThink)는 모든 작업에 같은 설정을 쓴다 */
-  call(chat, system, user, maxTokens, signal, task = 'record') { return waitFor(task, this.callOnce(chat, system, user, maxTokens, signal, task)); },
+  call(chat, system, user, maxTokens, signal, task = 'record') { 
+    const limit = Math.max(0, Math.round(Number(this.cfg().auxTimeoutSec ?? 600)) || 0);
+    return waitFor(task, this.callOnce(chat, system, user, maxTokens, signal, task), limit, () => this.logActivity('error', t('memoria.engine.log.waitLimit', { min: Math.round(limit / 6) / 10 }), chat?.id ? { chatId: chat.id } : undefined));
+  },
   waiting() { const o = oldestWait(); return o ? { task: o.task, ms: Date.now() - o.since } : null; },
   stopWaiting() { const all = [...auxInflight]; for (const e of all) e.stop(); return all.length; },
   async callOnce(chat, system, user, maxTokens, signal, task = 'record') {
@@ -662,6 +665,7 @@ export const part1: Part1 & ThisType<MemoryApi> = {
   },
   dropTurn(mem, msgId) {
     const at = mem.turns.findIndex(x => x.msgId === msgId);
+    if (at >= 0 && mem.ledgerBase && mem.ledgerBase.turn > at) delete mem.ledgerBase;   // 압축본이 덮는 턴이 바뀌었다
     this.clearDerived(mem, msgId);
     // 그 턴을 걸친 묶음 · 연대기 요약도 걷는다 (안 걸친 묶음은 되살린다) — 옛 글로 쓴 요약이 새로 기록될 턴과 겹쳐 남지 않게. 고정 장부도 새로 뜬다
     if (at >= 0) { this.dropAffectedSummaries(mem, [at]); mem.turns.splice(at, 1); this.shiftTurns(mem, at, -1); freezes.delete(mem.id); }
@@ -1050,6 +1054,7 @@ export const part1: Part1 & ThisType<MemoryApi> = {
     const cp = await this.checkpoint(mem, `시점 되감기 전 (#${n})`).catch(() => null);
     const cutTurns = this.cutAfter(mem, msgs, n);
     if (mem.packetPin && (mem.packetPin.turn || 0) > mem.turns.length) delete mem.packetPin;
+    if (mem.ledgerBase && mem.ledgerBase.turn > mem.turns.length) delete mem.ledgerBase;
     delete mem.branchDismiss;
     let unhid = this.restoreHidden(chat, mem, msgs);
     if (this.cfg().autoHide) unhid += this.autoHide(chat, msgs);

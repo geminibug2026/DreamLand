@@ -1,4 +1,5 @@
 // 장기기억 — 세계 탭: 인물 도감 · 관계선 · 아이템 도감 · 서약 · 캐논 · 상태 보드 · 자료실 (옛 memoria-views.js 의 vWorld)
+import { itemPairLines } from '../engine/pairs';
 import { Fragment, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
 import { Btn } from '../../kit';
 import { confirmBox, openModal, type FormDefs, toast } from '../../ui';
@@ -202,7 +203,7 @@ export function World({ st }: { st: StOpen }) {
   const addItem = () => editItemBox(st);
   const itemSec = <Sec title={t('memoria.world.item.title')} desc={t('memoria.world.item.desc')} tools={<Btn label={t('common.add')} ic="plus" cls="ghost" title={t('memoria.world.item.add')} onClick={() => void addItem()} />}>
     <div className="mm-rows">{[...mem.items].sort((a, b) => (b.updated ?? b.turn ?? 0) - (a.updated ?? a.turn ?? 0)).map((it: Item) => row(it.id, it.disabled ? 'off' : it.dormant != null ? 'mm-dormant' : '', <>{it.dormant != null ? <Revive title={t('memoria.world.item.reviveTitle')} onClick={async () => { delete it.dormant; await M.save(mem); st.draw(); }} /> : null}<b>{it.name}</b>{it.holder ? <small>{it.holder}</small> : null}</>,
-      it.meaning || it.status ? <>{it.meaning ? <p className="mm-entry-text">{it.meaning}</p> : null}{it.status ? <small>{it.status}</small> : null}</> : null, tog(it, 'disabled', t('memoria.world.excludeInj'), t('memoria.world.include')), <Del st={st} arr="items" x={it} what={t('memoria.world.item.what')} />))}
+      it.meaning || it.status || itemPairLines(mem, it.id).length ? <>{it.meaning ? <p className="mm-entry-text">{it.meaning}</p> : null}{itemPairLines(mem, it.id).map((x, i) => <small key={i}>{`${x.from} · ${x.to} — ${x.line}`}</small>)}{it.status ? <small>{it.status}</small> : null}</> : null, tog(it, 'disabled', t('memoria.world.excludeInj'), t('memoria.world.include')), <Del st={st} arr="items" x={it} what={t('memoria.world.item.what')} />))}
       {!mem.items.length ? <None text={cfg.items ? t('memoria.world.item.empty') : t('memoria.world.item.emptyOff')} /> : null}</div>
   </Sec>;
 

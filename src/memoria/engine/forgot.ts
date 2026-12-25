@@ -5,7 +5,7 @@ import { S, uid, now, msgText } from '../../lib/core';
 import { t as tr, getLang } from '../../i18n';
 import type { ChatM, Mem, MemItem, Msg } from '../types';
 import { Memory } from './memory';
-import { cleanStr, low, normKind, overlap, parseLoose, visibleProse } from './base';
+import { cleanStr, low, mesHashOf, normKind, overlap, parseLoose, visibleProse } from './base';
 import { contentWords, looseStem, isStopWord, koCommon } from '../craft';
 import { BROAD_CUE } from './lexicon';
 import { excerptsFor, turnRanges } from './auditCore';
@@ -66,6 +66,9 @@ export const forgotCalls = (n: number) => Math.ceil(n / 5) * 2 + 1;
 const peopleMemo = new WeakMap<Mem, { sig: string; list: { name: string; n: number }[] }>();
 const stale = (chat: ChatM, mem: Mem) => !S.get('chats', chat.id) || (Memory.get(chat.id) || mem) !== mem;
 const nameOf = (chat: ChatM) => { const persona = S.persona(chat); return (m: Msg) => m.name || (m.role === 'user' ? persona?.name || 'User' : S.get('chars', m.charId)?.name || 'Character'); };
+
+/** 한 번에 고치기의 한 줄 */
+export interface MendPlan { h: ForgotHole; fix: string; m?: MemItem; before: string; after: string; msg: Msg; hash: string }
 
 export const Forgot = {
   /** 채팅 모델이 원문을 보는 첫 메시지 자리 — 그 앞이 "옛 장면"이다 */
@@ -205,6 +208,36 @@ export const Forgot = {
       h.done = 'edited'; return true;
     }
     return this.file(mem, h);   // 기록 안 됨 · 요약에서 빠짐, 또는 가리키던 기억이 사라진 것
+  },
+  /** 한 번에 고칠 수 있는 것들과 고친 뒤 모습 (서고는 건드리지 않는다). 비밀 추가 · 고정했거나 직접 적은 기억의 수정은 하나씩 보게 뺀다 */
+  plan(mem: Mem, msgs: Msg[]): MendPlan[] {
+    const byId = new Map(msgs.map(m => [m.id, m])), out: MendPlan[] = [];
+    for (const h of this.holes(mem)) {
+      const msg = byId.get(h.msgId); if (h.done || !msg) continue;
+      const fix = FORGOT_CAUSE[h.cause]?.fix, m = h.src?.kind === 'memory' ? mem.memories.find(x => x.id === (h.src as { id: string }).id && !x.disabled) : undefined;
+      if (!fix || (fix !== 'file' && !m) || (fix === 'file' && h.kind === 'secret')) continue;
+      const text = cleanStr(h.note || h.fact, 300); if (!text || (fix === 'file' && mem.memories.some(x => x.summary === text))) continue;
+      let after = text;
+      if (fix === 'cue') { const draft = { ...m! }; if (!cueFromQuestion(mem, draft, h)) continue; after = (draft.hints || []).slice((m!.hints || []).length).join(' · '); }
+      if (fix === 'edit' && (m!.summary === text || m!.manual || m!.pinned || h.kind === 'secret')) continue;
+      if (after) out.push({ h, fix, m, before: m?.summary || '', after, msg, hash: mesHashOf(msg) });
+    }
+    return out;
+  },
+  /** 고른 것만 고친다 — 복구 지점을 먼저 남기고, 그사이 바뀐 것은 건너뛴다. 반환: 고친 수 (-1 = 복구 지점을 만들지 못해 손대지 않았다) */
+  async applyPlan(chat: ChatM, mem: Mem, rows: MendPlan[]): Promise<number> {
+    if (!rows.length || stale(chat, mem)) return 0;
+    if (!await Memory.checkpoint(mem, '한 번에 고치기 전').catch(() => null)) return -1;
+    let n = 0;
+    for (const { h, fix, m, before, after, msg, hash } of rows) {
+      if (h.done || !mem.forgot?.holes.includes(h) || mesHashOf(msg) !== hash || (m && (!mem.memories.includes(m) || m.disabled || m.summary !== before))) continue;
+      if (fix === 'file') { if (mem.memories.some(x => x.summary === after) || !this.file(mem, h)) continue; }
+      else if (fix === 'cue') { if (!cueFromQuestion(mem, m!, h)) continue; h.done = 'cued'; }
+      else { if (m!.manual || m!.pinned) continue; m!.summary = after; delete m!.av; delete m!.acv; delete m!.avm; h.done = 'edited'; }
+      n++;
+    }
+    if (n) await this.after(chat, mem);
+    return n;
   },
   /** 메운 뒤 — 저장하고, 임베딩을 채우고, 장부를 새로 뜬다 */
   async after(chat: ChatM, mem: Mem) { await Memory.save(mem); Memory.reinjectNow(chat); await Memory.embedMemories(chat, mem).catch(e => console.warn('[장기기억] 임베딩', e)); },

@@ -67,7 +67,7 @@ export const MEMORY_DEFAULTS: Cfg = {
   placeNotes: true, timeRoles: true, evidence: true, recallTune: true, embedCenter: true,   // 회상 · 꿈 · 들은 이야기는 지금 상태를 바꾸지 않는다 · 상태 변화 · 비밀 · 무거운 기억은 원문 근거 글귀가 맞아야 받는다
   trim: false, keepRecent: 20, autoHide: true, preserveRecent: 20, keepTurns: 30, hideUnit: 20, hideAtOnce: false, chapterRecall: false,   // 자동 숨김: 최근 메시지 30개(내 말 · 답 모두)는 늘 원문, 그 앞은 20개씩 묶어 숨긴다 · 옛 묶음 떠올리기는 기본 끔
     // 요약된 옛 메시지는 기본으로 AI 에게서 숨긴다 (요약이 대신한다 — 긴 대화의 프롬프트가 일정하게 유지된다)
-  supervisor: false, associative: true, authorizePrivate: true, perspective: '', audit: true, reasoningHeadroom: 8000,
+  supervisor: false, associative: true, authorizePrivate: true, perspective: '', audit: true, reasoningHeadroom: 8000, auxTimeoutSec: 600,
   position: 'split', depth: 1, prompt: '',
   embed: { mode: 'off', connId: '', model: 'text-embedding-3-small', floor: 0.35 },
   prompts: { supervisor: '', chunk: '', arc: '' },
@@ -177,13 +177,15 @@ let waitTicker: ReturnType<typeof setTimeout> | null = null;
 /** 기다리는 동안 5초마다 상태 줄을 다시 그리게 알린다 */
 const tickWait = () => { if (waitTicker) return; waitTicker = setTimeout(() => { waitTicker = null; emit('memory:wait'); if (auxInflight.size) tickWait(); }, 5000); };
 /** 호출 하나를 기다린다 — 「그만 기다리기」를 누르면 cancelled 오류로 끝난다 (호출 자체는 뒤에서 마저 끝나고 그 답은 버린다) */
-export function waitFor<T>(task: string, run: Promise<T>): Promise<T> {
+export function waitFor<T>(task: string, run: Promise<T>, limitSec = 0, onLimit?: () => void): Promise<T> {
   let stop: () => void = () => { };
   const cancelled = new Promise<never>((_, reject) => { stop = () => reject(Object.assign(new Error(tr('memoria.engine.wait.stopped')), { cancelled: true })); });
   cancelled.catch(() => { }); run.catch(() => { });
   const entry: AuxWait = { since: Date.now(), task, stop };
   auxInflight.add(entry); tickWait(); emit('memory:wait');
-  return Promise.race([run, cancelled]).finally(() => { auxInflight.delete(entry); if (!auxInflight.size && waitTicker) { clearTimeout(waitTicker); waitTicker = null; } emit('memory:wait'); });
+  // 「응답 기다리기 상한」을 넘기면 저절로 놓는다
+  const timer = limitSec > 0 ? setTimeout(() => { onLimit?.(); stop(); }, limitSec * 1000) : null;
+  return Promise.race([run, cancelled]).finally(() => { if (timer) clearTimeout(timer); auxInflight.delete(entry); if (!auxInflight.size && waitTicker) { clearTimeout(waitTicker); waitTicker = null; } emit('memory:wait'); });
 }
 /** 가장 오래 기다린 호출 (없으면 null) */
 export const oldestWait = (): AuxWait | null => { let o: AuxWait | null = null; for (const e of auxInflight) if (!o || e.since < o.since) o = e; return o; };

@@ -77,7 +77,7 @@ export function pivotsOf(mem: Mem): Pivot[] { if (mem.shifts != null) liftTies(m
 
 // ── 인연 읽기 · 전환점 (턴 기록에 얹는다) ──
 export interface TieReadRow extends TieRead { from: string; to: string }
-export interface TiesRead { reads: TieReadRow[]; pivots: PivotInput[] }
+export interface TiesRead { reads: TieReadRow[]; pivots: PivotInput[]; /** 두 사람 사이에만 남는 것의 증거 (pairs.ts) */ notes: LooseObj[] }
 /** 답의 한 줄에서 인연 읽기 — 갈래 목록(types · 무리를 앞에 붙인 꼴 · 제 말)과 한마디. 옛 꼴(종류 kind · 이름)도 읽는다 */
 function readOf(b: LooseObj): TieRead {
   let types = readTieTypes(b.types ?? b.type, b.group);
@@ -87,7 +87,7 @@ function readOf(b: LooseObj): TieRead {
 }
 /** 사서의 답(칸 이름을 맞춘 것)에서 인연 읽기와 전환점을 읽는다 — 관계선의 단계가 없어도 읽기만 적힌 줄을 받는다. 옛 꼴(이름 · 종류 · shifts)도 읽는다 */
 export function readTies(raw: LooseObj | null | undefined): TiesRead {
-  const rows = (v: unknown) => (Array.isArray(v) ? v : []).filter(x => x && typeof x === 'object') as LooseObj[], out: TiesRead = { reads: [], pivots: [] };
+  const rows = (v: unknown) => (Array.isArray(v) ? v : []).filter(x => x && typeof x === 'object') as LooseObj[], out: TiesRead = { reads: [], pivots: [], notes: rows((raw as LooseObj | null | undefined)?.tieNotes).slice(0, 4) };
   for (const b of rows(raw?.bonds).slice(0, 14)) {
     let from = cleanStr(b.from, 60), to = cleanStr(b.to, 60); if (!to) { const p = splitArrow(from); if (p) [from, to] = p; }
     if (!from || !to || ekey(from) === ekey(to)) continue;
@@ -140,6 +140,7 @@ export function dropTies(mem: Mem, msgId?: string): void {
   if (mem.shifts != null) liftTies(mem);
   if (Array.isArray(mem.pivots)) mem.pivots = mem.pivots.filter(s => s.msgId !== msgId || s.manual);
   for (const b of mem.bonds || []) {
+    if (b.tieEvidence) { b.tieEvidence = b.tieEvidence.filter(x => x.msgId !== msgId); if (!b.tieEvidence.length) delete b.tieEvidence; }
     if (b.tieMsgId !== msgId || b.tieHand) continue;
     const w = b.tieWas;
     if (w && hasRead(w)) { putRead(b, w); if (w.turn != null) b.tieTurn = w.turn; else delete b.tieTurn; if (w.msgId) b.tieMsgId = w.msgId; else delete b.tieMsgId; }
@@ -150,7 +151,7 @@ export function dropTies(mem: Mem, msgId?: string): void {
 /** 턴 번호가 밀릴 때 전환점 · 인연 읽기의 턴도 함께 옮긴다 (sh: 번호를 옮기는 함수) */
 export function moveTies(mem: Mem, sh: (v: number) => number): void {
   for (const s of pivotsOf(mem)) { s.turn = sh(s.turn); if (s.span) s.span = [sh(s.span[0]), sh(s.span[1])]; }
-  for (const b of mem.bonds || []) { if (b.tieTurn != null) b.tieTurn = sh(b.tieTurn); if (b.tieWas?.turn != null) b.tieWas.turn = sh(b.tieWas.turn); }
+  for (const b of mem.bonds || []) { if (b.tieTurn != null) b.tieTurn = sh(b.tieTurn); if (b.tieWas?.turn != null) b.tieWas.turn = sh(b.tieWas.turn); for (const x of b.tieEvidence || []) { x.turn = sh(x.turn); if (x.previous != null) x.previous = sh(x.previous); } }
 }
 /** 인연 읽기를 직접 고친다 — 그 뒤로 사서가 덮어쓰지 않는다. 모두 비우면 직접 고침을 풀고 읽기를 지운다 (다시 사서에게 맡긴다) */
 export function setTieRead(b: Bond, r: TieRead): void {

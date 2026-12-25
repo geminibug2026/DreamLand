@@ -8,6 +8,8 @@ import { Memory } from './memory';
 import { G, PACKET_FOOTER, PACKET_HEADER, cleanMultiline, fitSummary, cleanStr, mesHashOf, parseLoose, sanitizeRecord, visibleProse } from './base';
 import { withDeadline } from '../craft';
 import { applySumFix, checkEveryOf, checkModeOf, evidenceRows, excerptsFor, gradeEveryOf, liveFindings, pendingGaps, readFindings, readGrade, readRepair, repairBad, repliesSince, sumChecks, sumSecs, textHash, NOTE_REPLIES } from './auditCore';
+import { chapterCap, rewindCuts, straddlesRewind } from '../chapter';
+import { acceptPairReview } from './pairs';
 import type { AuditState, CheckMode, DriftFinding, DriftReport, DriftSrc, DriftWin, GradeReport, SumIssue, SumSec } from './auditCore';
 
 // ════════ 모델에게 보내는 지시 ════════
@@ -197,11 +199,47 @@ export const Auditor = {
   // ════════ 2. 요약 검수 · 채점 · 수정 ════════
   /** 번호 · 날짜 · 이름 점검 (모델 호출 없음). 「괜찮아요」로 넘긴 것은 skipped 로 센다 */
   sumIssues(chat: ChatM, mem: Mem, msgs: Msg[]): { list: SumIssue[]; skipped: number; secs: number; turns: number } {
-    const skip = new Set(mem.audit?.skip || []), all = sumChecks(mem, msgs, knownNames(chat));
+    const skip = new Set(mem.audit?.skip || []), all = [...sumChecks(mem, msgs, knownNames(chat)), ...this.rewindMixed(mem, msgs)];
     return { list: all.filter(i => !skip.has(i.key)), skipped: all.filter(i => skip.has(i.key)).length, secs: mem.chunks.length + mem.arcs.filter(a => !a.carried).length, turns: mem.turns.length };
   },
-  /** 한 번에 고치기 (모델 호출 없음). 요약 글은 그대로라 얼려 둔 장부도 그대로다 */
+  /** 되돌아간 턴의 앞뒤를 한 글에 담은 요약 — 묶음은 걷어 내고 경계대로 다시 만들 수 있다. 연대기 · 직접 고친 것은 알리기만 한다 */
+  rewindMixed(mem: Mem, msgs: Msg[]): SumIssue[] {
+    const cuts = rewindCuts(mem.turns); if (!cuts.length) return [];
+    return sumSecs(mem, msgs).flatMap(x => {
+      const at = x.s.carried ? undefined : cuts.find(i => x.s.from < i && i <= x.s.to); if (at === undefined) return [];
+      return [{ key: `rewind:${x.s.id}:${at}`, type: 'rewind' as const, fix: x.level === 'chunk' && straddlesRewind(mem.turns, x.s) ? 'resplit' as const : '' as const, sum: x.s.id, n: at + 1, what: x.level, from: x.from, to: x.to }];
+    });
+  },
+  /** 회귀가 섞인 묶음 하나를 걷어 내고 그 자리를 경계대로 다시 만든다 (호출 1~2회). 하나도 못 만들면 원래 요약을 되돌린다. 반환: 새로 만든 수 */
+  resplit(chat: ChatM, mem: Mem, id: string, signal?: AbortSignal): Promise<number> {
+    return track('fill', chat.id, () => Memory.enqueue(async () => {
+      await Memory.waitForChatIdle('요약·서고 정리');
+      const old = mem.chunks.find(s => s.id === id); if (!old || stale(chat, mem) || !straddlesRewind(mem.turns, old)) return 0;
+      const fresh: Mem['chunks'] = [], marks: (() => void)[] = [];
+      try {
+        for (let k = old.from; k <= old.to;) {
+          const to = this.windowTo(chat, mem, k, old.to), r = await Memory.chunkRecord(chat, mem, k, to, signal, true); if (stale(chat, mem)) return 0;
+          if (r.text) { fresh.push({ id: 'c' + uid(), from: k, to, text: r.text, ...(r.unverified.length ? { unverified: r.unverified } : {}) }); marks.push(() => acceptPairReview(mem, r.decisions)); }
+          k = to + 1;
+        }
+      } catch (e) { const err = e as Error; if (err?.name === 'AbortError' || signal?.aborted) throw e; Memory.logActivity('error', tr('memoria.audit.log.fillFail', { from: old.from + 1, to: old.to + 1, why: err?.message || String(e) }), { chatId: chat.id }); return 0; }   // 다 만들기 전에는 옛 요약을 건드리지 않는다
+      if (!fresh.length || !mem.chunks.includes(old)) return 0;
+      for (const f of marks) f();
+      mem.chunks = [...mem.chunks.filter(s => s !== old), ...fresh].sort((x, y) => x.from - y.from);
+      await Memory.save(mem); Memory.reinjectNow(chat);
+      Memory.logActivity('summary', tr('memoria.audit.log.resplit', { n: fresh.length }), { chatId: chat.id });
+      return fresh.length;
+    }));
+  },
+  /** k 에서 시작하는 요약 창의 끝 — 요약 주기만큼, 되돌아간 턴 앞에서는 끊는다 */
+  windowTo(chat: ChatM, mem: Mem, k: number, end: number): number {
+    const n = Math.max(3, +(chat?.mode === 'talk' && +Memory.cfg().chunkTurnsTalk > 0 ? Memory.cfg().chunkTurnsTalk : Memory.cfg().chunkTurns) || 8);
+    let sum = 0, to = k; while (to <= end && sum < n) sum += Math.max(1, Math.round(Number(mem.turns[to++]?.span) || 1)); to--;
+    const cut = rewindCuts(mem.turns).find(i => i > k && i <= to); return cut === undefined ? to : cut - 1;
+  },
+  /** 한 번에 고치기 (모델 호출 없음. 요약 글은 그대로라 얼려 둔 장부도 그대로다 */
   async fix(chat: ChatM, mem: Mem, msgs: Msg[], issue: SumIssue): Promise<boolean> {
+    if (issue.fix === 'resplit') return !!issue.sum && await this.resplit(chat, mem, issue.sum) > 0;
     const ok = issue.fix === 'sync' ? (msgs.length ? Memory.reconcile(mem, msgs) : false) : applySumFix(mem, issue, msgs);
     if (ok) { await Memory.save(mem); Memory.logActivity('summary', tr('memoria.audit.log.fixed', { what: tr('memoria.audit.fix.' + issue.fix) }), { chatId: chat.id }); }
     return ok;
@@ -210,17 +248,16 @@ export const Auditor = {
   async unskip(mem: Mem) { delete stateOf(mem).skip; await Memory.save(mem); },
   /** 대기 중인 빈 범위를 요약해 제자리에 끼운다 (큰 빈칸은 요약 주기 단위로 나눈다 · 한 번에 두 구간까지). 실패한 범위는 남겨 두고 다음에 다시 한다 */
   async fillGaps(chat: ChatM, mem: Mem, signal?: AbortSignal): Promise<number> {
-    const st = stateOf(mem), n = Math.max(3, +(chat?.mode === 'talk' && +Memory.cfg().chunkTurnsTalk > 0 ? Memory.cfg().chunkTurnsTalk : Memory.cfg().chunkTurns) || 8);
-    const spanOf = (k: number) => Math.max(1, Math.round(Number(mem.turns[k]?.span) || 1));
+    const st = stateOf(mem);
     let made = 0;
     for (const [a, b] of pendingGaps(mem).slice(0, 2)) {
       let failed = false;
       for (let k = a; k <= b;) {
-        let sum = 0, to = k; while (to <= b && sum < n) sum += spanOf(to++); to--;
+        const to = this.windowTo(chat, mem, k, b);
         await Memory.waitForChatIdle('요약·서고 정리');
         try {
           const r = await Memory.chunkRecord(chat, mem, k, to, signal, true); if (stale(chat, mem)) return made;
-          if (r.text) { mem.chunks.push({ id: 'c' + uid(), from: k, to, text: r.text, ...(r.unverified.length ? { unverified: r.unverified } : {}) }); mem.chunks.sort((x, y) => x.from - y.from); made++; }
+          if (r.text) { acceptPairReview(mem, r.decisions); mem.chunks.push({ id: 'c' + uid(), from: k, to, text: r.text, ...(r.unverified.length ? { unverified: r.unverified } : {}) }); mem.chunks.sort((x, y) => x.from - y.from); made++; }
         } catch (e) { const err = e as Error; if (err?.name === 'AbortError' || signal?.aborted) throw e; Memory.logActivity('error', tr('memoria.audit.log.fillFail', { from: k + 1, to: to + 1, why: err?.message || String(e) }), { chatId: chat.id }); failed = true; break; }
         k = to + 1;
       }
@@ -276,7 +313,7 @@ export const Auditor = {
       // 저절로 고치는 요약은 실제로 고치러 들어갈 때 "해 봤음"으로 적는다 — 기다리는 사이 대화를 옮기거나 새로고침하면 손도 안 댄 채 영영 건너뛰지 않게
       if (markTried && only) { const st = stateOf(mem); st.mendTried = [...(st.mendTried || []), ...only].slice(-200); await Memory.save(mem); }
       if (!plan.length) return null;
-      const who = nameOf(chat), clean = (m: Msg) => visibleProse(msgText(m)), budget = Math.max(2000, Math.floor(9000 / plan.length)), capOf = (x: SumSec) => x.s.saga ? 2800 : x.level === 'arc' ? 2400 : 2000;
+      const who = nameOf(chat), clean = (m: Msg) => visibleProse(msgText(m)), budget = Math.max(2000, Math.floor(9000 / plan.length)), capOf = (x: SumSec) => x.s.saga ? 2800 : x.level === 'arc' ? 2400 : Math.max(2000, chapterCap(mem, x.s.from, x.s.to).cap, Math.min(4000, String(x.s.text || '').length));   // 만들 때와 같은 상한 — 길게 만든 요약을 고친 글이 늘 "짧아짐"으로 버려지지 않게
       const tagged = plan.map((p, i) => ({ ...p, tag: `S${i + 1}` })), byTag = new Map(tagged.map(p => [p.tag, p]));
       const block = (p: typeof tagged[number], extra = '') => {
         const turns = mem.turns.slice(p.x.s.from, p.x.s.to + 1).filter(t => t.digest && !t.failed), step = Math.max(1, Math.ceil(turns.length / 20));

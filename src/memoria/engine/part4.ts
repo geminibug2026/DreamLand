@@ -5,7 +5,7 @@ import type { MemoryApi } from './api';
 import type { DossierExcerpt, HistoryMsg, LatestStatus, RecallOpts, RecallTrace, SceneSnapshot } from './part3';
 import { cooldownEnd, looksOf, recallEnd } from './part3';
 import type { Bond, CanonRow, CastCard, ChatM, Item, Mem, MemItem, Milestone, Msg, Plan, Pledge, StatusRow, StoryAges, Summary } from '../types';
-import { G, NARRATOR, VOLATILE, MEMORY_DEFAULTS, list, low, getStringHash, canonSlot, ekey, cleanStr, cleanMultiline, visibleProse, overlap, ago, packetSections, normLockKind, overrides, audits, lasts, freezes, preps, recallRuns, repliesOf, PACKET_HEADER, PACKET_FOOTER, NOW_HEADER, NOW_FOOTER, STABLE_OPT_KEYS, alignNowDay, timelineStart, nearText, AWAY_TURNS } from './base';
+import { G, NARRATOR, VOLATILE, MEMORY_DEFAULTS, list, low, getStringHash, canonSlot, ekey, cleanStr, cleanMultiline, visibleProse, overlap, ago, packetSections, normLockKind, overrides, audits, lasts, freezes, preps, recallRuns, repliesOf, PACKET_HEADER, PACKET_FOOTER, NOW_HEADER, NOW_FOOTER, STABLE_OPT_KEYS, alignNowDay, timelineStart, nearText, AWAY_TURNS, chunkTurnsOf } from './base';
 import * as MP from '../prompts';
 import { t as tr } from '../../i18n';
 import { statusOneLine } from '../scene';
@@ -18,6 +18,8 @@ import { VOICE_LINES, PACE_LINES, PLAN_HEAD } from '../directives';
 import { personaNameOf } from './part6';
 import { driftNoteLines } from './auditCore';
 import { hostOf, standRows } from './ties';
+import { exactPassage, lastSceneTurn, passageRoom, promptSizes, storyBranchStart } from './focus';
+import { notesForScene, shownEvidence, type SceneNote } from './pairs';
 import type { StandRow } from '../ties';
 import { namesText } from '../tieprompts';
 import type { FreezeMark, StableEntry as StableLine, TranscriptHit } from '../craft';
@@ -29,6 +31,7 @@ export interface PacketOpts extends RecallOpts {
   /** 장면 연출이 붙은 답변 id (없으면 packet 이 마지막 답변으로 채운다) */
   anchor?: string | null; noDirection?: boolean;
   /** preview: 진단만 · fresh: 고정 · 수정본 무시 · force: 꺼져 있어도 짓는다 */
+  /** 이어가기 압축본 없이 짓는다 */ skipBase?: boolean;
   preview?: boolean; fresh?: boolean; force?: boolean; limits?: PacketLimits; budget?: number;
   /** 원문 회상을 되짚는 말인지 가리지 않고 한다 (서고에 묻기) */
   rawRecall?: boolean;
@@ -86,6 +89,16 @@ export interface PacketSections {
   minds?: { name: string; lines: string[] }[];
   /** 장면에 함께 있는 사람들끼리의 가장 최근 마음 (매 턴 바뀌는 구간에만 싣는다) */
   between?: StandRow[];
+  /** 두 사람 사이에만 남는 것 가운데 지금 글이 닿은 것 (잔향 · 약속된 말 · 습관 · 물건) */
+  tieNotes?: SceneNote[];
+  /** 입력 없이 이어 쓰는 긴 답 — 그 답이 끝난 자리와, 그 안에서 날이 지났는지 */
+  handoff?: { place: string; elapsed: boolean } | null;
+  /** 지금 갈래(IF · 외전)가 시작된 턴 (0 = 본편) */
+  branchStart?: number;
+  /** 콕 집은 옛 사건의 원문 한 토막 */
+  passage?: { id: string; quote: string };
+  /** 이어가기 압축본 */
+  base?: NonNullable<Mem['ledgerBase']> | null;
   /** 작가 계획 — 가린 줄만 */
   plans?: { id: string; veil: string }[];
   /** 날 세기 한 줄 */
@@ -109,7 +122,7 @@ export interface SplitPacket { text: string; stableText: string; nowText: string
 export type PacketDiagRow = { id: string; summary: string; kind: string; turn?: number | null; included: boolean; excluded: string } & Partial<RecallTrace>;
 export interface PacketDiag {
   sections: { name: string; tokens: number }[]; hidden: number; fallback: boolean; narrator: boolean; narratorMode: boolean; direction: boolean; budget: number;
-  split: SplitDiag | null; rows: PacketDiagRow[]; intent?: string; shortQ?: boolean; centered?: boolean;
+  split: SplitDiag | null; rows: PacketDiagRow[]; intent?: string; shortQ?: boolean; centered?: boolean; /** 이번 장부가 보여 준 특성 · 마음 줄 */ evidence?: ReturnType<typeof shownEvidence>;
 }
 /** 어디에 실을지 나눈 글 — stable: 대화 기록 앞 · live: 대화 안(깊이) */
 export interface PacketPlaced { stable: string; live: string; text: string }
@@ -140,6 +153,9 @@ export interface Part4 {
   injection(chat: ChatM, history?: HistoryMsg[] | null, opts?: PacketOpts): LedgerPiece[];
   reinjectNow(chat?: { id?: string } | null): void;
   frozenLedger(chatId: string): FrozenLedgerInfo | null;
+  ledgerScope(chat: ChatM, mem: Mem): string;
+  activeLedgerBase(chat: ChatM, mem: Mem): NonNullable<Mem['ledgerBase']> | null;
+  setLedgerBase(chat: ChatM, text: string, msgs: Msg[]): Promise<'ok' | 'big' | 'noCheckpoint' | 'moved'>;
   last(chatId: string): PacketResult | null;
   override(chatId: string, text?: string | null): void;
   overridden(chatId: string): string;
@@ -292,7 +308,8 @@ export const part4: Part4 & ThisType<MemoryApi> = {
   buildPacketSections(chat, mem, history, opt = {}) {
     const cfg = this.cfg(), T = mem.turns.length, narratorMode = this.perspective(mem) === NARRATOR;
     const hostLabel = (h => h.many ? h.label : '')(hostOf(this, chat, mem));   // 무대 카드의 이름 — 인물로 싣지 않는다
-    const r = this.recallEx(chat, mem, history, opt), inp = r.inputs, query = r.query, lastAssistantText = String(inp.scene || ''), recallContext = inp.aux;
+    const branchStart = storyBranchStart(mem, chunkTurnsOf(cfg, chat));
+    const r = this.recallEx(chat, mem, history, { ...opt, branchStart }), inp = r.inputs, query = r.query, lastAssistantText = String(inp.scene || ''), recallContext = inp.aux;
     const askedByUser = !!query && !inp.continuing;
     const activeMsgs = opt.msgs && recallEnd(opt.msgs, opt.type) < opt.msgs.length ? opt.msgs.slice(0, -1) : opt.msgs;
     const recallCandidates = [...r.pinned, ...r.triggered, ...r.selected], publicRecall: MemItem[] = [], protectedRecall: MemItem[] = [];
@@ -301,7 +318,11 @@ export const part4: Part4 & ThisType<MemoryApi> = {
     // 직접 적은 기억은 턴에 매이지 않아 늘 후보지만, 대목 적기로 적은 기억(span)은 그 대목의 원문이 아직 보이는 동안에는 겹쳐 싣지 않는다 (고정하면 싣는다)
     for (const m of recallCandidates) { if (!m.pinned && (!m.manual || m.span) && (T - 1 - (m.turn ?? 0) <= 1 || shown.has(m.turn ?? -1))) continue; (m.visibility === 'public' ? publicRecall : protectedRecall).push(m); }
     // 장부의 장면 · 상태는 몇 답변 늦게 기록된다(묶어 기록 · 기록 지연). 얼마나 늦었는지 알려 "지금"으로 읽지 않게 한다
-    const lag = this.recordLag(mem, activeMsgs);
+    let lag = this.recordLag(mem, activeMsgs);
+    // 긴 답을 입력 없이 이어 쓸 때 — 그 답이 끝난 자리에서 잇는다 (첫머리의 장소 · 인사로 되돌아가지 않게)
+    const endingTurn = Array.isArray(activeMsgs) ? lastSceneTurn(mem, activeMsgs, activeMsgs.length, m => this.isSideMessage(m)) : null;
+    const handoff: PacketSections['handoff'] = lastAssistantText.length >= 1000 && inp.continuing === true && opt.query == null ? { place: cleanStr(endingTurn?.where || '', 100), elapsed: Number(endingTurn?.days) >= 1 } : null;
+    if (handoff && !endingTurn && !lag) lag = 1;
     // 상태마다 "몇 답 전에 적힌 것인가" — 기록은 몇 답씩 묶여 늦게 적히고 칸마다 적힌 때가 다르다. 한 줄에 나란히 실리면 모두 지금 것으로 읽힌다.
     // 턴 번호 차이가 아니라(턴 하나가 답 여럿을 묶기도 한다) 그 줄이 적힌 메시지 뒤로 실제 AI 답이 몇 개인지를 센다. 메시지를 못 찾으면 턴 차이에 밀린 기록 수를 더한다
     const stateAge = new Map<string, number>();
@@ -339,7 +360,17 @@ export const part4: Part4 & ThisType<MemoryApi> = {
     })(), scene: PacketScene = this.scene(mem);
     // 가장 최근 상태창 — 옛 답변이 숨겨지거나 막간이 끼어도 시간 · 날짜 · 장소가 이어지게. 다시 생성하는 중이면 지금 다시 쓰는 답변의 상태창은 빼고 그 앞의 것을 알려준다
     if (cfg.statusInject !== false && activeMsgs) {
-      scene.status = this.latestStatus(activeMsgs, activeMsgs.length); if (scene.status) scene.any = true;
+      scene.status = this.latestStatus(activeMsgs, activeMsgs.length);
+      // 마지막 답에 없는 옛 상태창은, 그 답의 장소 · 때가 따로 적혔거나 아직 기록 전이면 쓰지 않는다
+      const barAt = scene.status ? activeMsgs.findIndex(m => m.id === scene.status!.msgId) : -1, endAt = endingTurn ? activeMsgs.findIndex(m => m.id === endingTurn.msgId) : -1;
+      if (handoff && !endingTurn && scene.status && barAt < activeMsgs.length - 1) scene.status = null;
+      if (scene.status && endingTurn) { if (barAt < endAt && (endingTurn.where || endingTurn.when)) scene.status = null; else if (handoff && scene.status.place) handoff.place = cleanStr(scene.status.place, 100); }
+      if (scene.status) scene.any = true;
+    }
+    if (handoff && endingTurn) {
+      if (handoff.place) scene.location = handoff.place;
+      if (endingTurn.present?.length) scene.present = endingTurn.present.join(', ');
+      scene.any ||= !!(scene.location || scene.present);
     }
     const sceneSlots = ['location', 'place', 'date', 'time_of_day', 'time', 'present', 'mood'];   // 장면 한 줄에 이미 담긴 scene 줄은 상태 목록에서 뺀다
     // 장면 전환 앵커: 장소 · 날짜가 마지막으로 적힌 턴 — 그보다 먼저 적힌 자세 · 복장은 이전 장면의 것이다.
@@ -469,7 +500,7 @@ export const part4: Part4 & ThisType<MemoryApi> = {
     const byTurn = (a: Milestone, b: Milestone) => (a.turn || 0) - (b.turn || 0);
     // 가려 둔 일(비공개 · 비밀 기억)을 적은 전환점은 그 일을 아는 시점에만 싣는다 — 전환점 줄은 모두에게 보이는 글이라, 그대로 두면 숨긴 일이 그리로 샌다
     const mileAuth = this.authorizedEntities(chat, mem);
-    const openMiles = mem.milestones.map((e): Milestone | null => {
+    const openMiles = mem.milestones.filter(e => !branchStart || e.manual || e.pinned || !((e.turn ?? Infinity) < branchStart)).map((e): Milestone | null => {
       const veil = this.veilOf(chat, mem, e.turn, `${e.title || ''} ${e.summary || ''}`, mileAuth, e.participants);
       return !veil ? e : veil.hide ? null : { ...e, veil: veil.knowers };
     }).filter((e): e is Milestone => !!e);
@@ -478,6 +509,7 @@ export const part4: Part4 & ThisType<MemoryApi> = {
     // 물건도 늘 싣지 않는다: 최근에 움직였거나, 지금 장면의 인물이 들고 있거나, 최근 글에 나온 것만
     const itemEnded: (it: Item) => boolean = it => /lost|broken|destroyed|gone|discarded|consumed|잃|부서|파괴|버림|버려|소모|사라/i.test(String(it.status || ''));
     const items = mem.items.filter(i => !i.disabled).filter(it => {
+      if (branchStart && !it.manual && !it.pinned && (it.updated ?? it.first ?? it.turn ?? 0) < branchStart) return false;
       const age = T - 1 - (it.updated ?? it.first ?? it.turn ?? -1);
       if (it.dormant != null) return sceneHay.includes(low(it.name));   // 요약 때 "더는 의미 없다"고 본 물건은 본문에 다시 나올 때만
       if (itemEnded(it)) return age <= 12;
@@ -500,15 +532,15 @@ export const part4: Part4 & ThisType<MemoryApi> = {
     const summaries: PacketSummary[] = [...mem.arcs.filter(s => s.carried).map(s => ({ ...s, level: 'arc' })), ...localSummaries.map(s => { const text = this.unveiledSummaryText(chat, mem, s, sumAuth); return text === s.text ? s : { ...s, text }; })];
     // 옛 묶음 떠올리기 (기본 끔 — 끝난 시절을 지금처럼 끌어온다): 켜 두면 실리지 않은 옛 묶음 하나를 지금 질의와 강하게 맞을 때 소환한다 (이미 실린 묶음은 다시 떠올리지 않는다)
     const recalledChapter = cfg.chapterRecall === true ? this.pickRecalledChapter(mem, query, lastAssistantText, new Set(localSummaries.map(x => x.id)), askedByUser) : null;
-    if (recalledChapter) summaries.unshift({ ...recalledChapter, text: this.unveiledSummaryText(chat, mem, recalledChapter, sumAuth), level: 'chunk', recalled: true });
+    if (recalledChapter && (!branchStart || askedByUser || recalledChapter.from >= branchStart)) summaries.unshift({ ...recalledChapter, text: this.unveiledSummaryText(chat, mem, recalledChapter, sumAuth), level: 'chunk', recalled: true });
     const storyAges = cfg.storyClock !== false ? this.storyAges(mem) : null, storyTotalDays = storyAges ? storyAges.total : 0;
     // 「지금이 언제」 줄 속 날짜는 서고가 센 날짜(며칠째)에 맞춘다 — 두 날짜가 함께 실리지 않게
-    const storyDay = storyAges ? dayOnFile(mem.turns) : 0, storyNow = storyAges ? alignNowDay([...mem.turns].reverse().find(t => t.now)?.now || '', storyDay) : '';
+    const storyDay = storyAges ? dayOnFile(mem.turns) : 0, storyNow = storyAges ? alignNowDay((handoff ? endingTurn?.now : [...mem.turns].reverse().find(t => t.now)?.now) || '', storyDay) : '';
     // 전환점 중복 제거: 이미 Turning Points 에 실린 사건과 사실상 같은 회상은 뺀다. 단, 인용이 있는 기억은 전환점에 없는 정보(원문 대사)를 담고 있으므로 남긴다
     const milestoneTexts = milestones.map(m => `${m.title || ''} ${m.summary || ''}`);
     // 요약 중복 제거: 함께 실리는 묶음 요약(연대기보다 자세한 층)이 이미 그 턴을 다루고 내용도 담고 있으면 같은 일을 회상으로 한 번 더 싣지 않는다 — 두 번 실린 일은 모델이 "특별히 중요한 일"로 읽고 자꾸 꺼낸다
     const chapterCovers = (m: MemItem) => m.turn != null && !m.manual && summaries.some(c => c.level === 'chunk' && !c.carried && m.turn! >= c.from && m.turn! <= c.to && overlap(m.summary, c.text) >= 0.8);
-    const publicRecallDeduped = publicRecall.filter(m => m.pinned || (m.quote && m.quote.length <= 160 && !(m.tags || []).includes('episode_raw')) || !(milestoneTexts.some(t => overlap(m.summary, t) >= 0.6) || chapterCovers(m)));
+    const publicRecallDeduped = publicRecall.filter(m => m.pinned || ['opening', 'episode'].includes(r.trace.get(m.id)?.mode || '') || (m.quote && m.quote.length <= 160 && !(m.tags || []).includes('episode_raw')) || !(milestoneTexts.some(t => overlap(m.summary, t) >= 0.6) || chapterCovers(m)));
     // 장면 연출 (미리 계산해 둔 것 — 그 뒤 대화가 바뀌었으면 싣지 않는다) · 아직 묶이지 않은 최근 턴 기록 (옛 대화를 보내지 않을 때)
     const d = mem.direction, supervisorPlan = cfg.supervisor && !opt.noDirection && d?.plan && (opt.anchor == null || opt.anchor === d.afterId) ? d.plan : null;
     const recent = cfg.trim || cfg.autoHide ? mem.turns.slice(this.summaryCoveredTurn(mem)).slice(-6).filter(t => t.digest).map(t => t.digest!) : [];
@@ -618,7 +650,13 @@ export const part4: Part4 & ThisType<MemoryApi> = {
     // 지금 사이: 장면에 함께 있는 사람들끼리의 인연 읽기와 가장 늦은 전환점 몇 줄 — 얼려 둔 관계선보다 새것이라 매 턴 바뀌는 구간에 싣는다 (모델 호출 없음)
     const between = standRows(this, mem, new Set([...sceneNames, meKey].filter(Boolean)), Math.max(0, Math.min(6, Math.round(Number(cfg.feelingLines) || 0))));
     for (const f of between) { const b = (mem.bonds || []).find(x => !x.disabled && ekey(x.from) === ekey(f.from) && ekey(x.to) === ekey(f.to)), sp = speechBetween(b?.said); if (sp) f.speech = sp.current; }   // 그 사이의 지금 말씨 (고정 장부에서는 관계선이 얼어 있어 여기에 함께 싣는다)
-    const parts: PacketSections = { asymmetry: storeHasAsymmetry(mem), between, absent, cards, minds, misbeliefs, plans, milestoneRoots: new Set(rootMiles.map(e => e.id)), trackerLine, returning, driftNotes: driftNoteLines(mem, activeMsgs, cfg.driftNote !== false), voice: String(cfg.recallVoice || 'natural'), pace: String(cfg.storyPace || 'normal'), bonds, voices, banned, styleGuard: cfg.styleGuard !== false, recallQuotes: cfg.recallQuotes !== false, banTell: cfg.banTell === true,
+    // 이 두 사람에게만 남은 것 — 장면에 둘이 함께 있고, 지금 글이 그 열쇠말에 닿을 때만
+    const here = new Set(characters.filter(c => scene.present ? cardNamedIn(low(scene.present), c) : c.sceneNow).map(c => ekey(c.name))), meName = personaNameOf(chat);
+    if (meName && ((!scene.present && !narratorMode) || cardNamedIn(low(scene.present || ''), { name: meName }))) here.add(meKey);
+    for (const b of mem.bonds || []) if (!b.disabled && b.tieEvidence?.length) for (const name of [b.from, b.to]) if (cardNamedIn(low(scene.present || '') || low(inp.recentText || ''), { name })) here.add(ekey(name));
+    for (const n of String(scene.present || '').split(/[,、，·]/)) if (n.trim()) here.add(ekey(this.canonName(mem, n.trim())));   // 「나」처럼 한 글자인 이름도 명단에 있으면 있는 사람이다
+    const tieNotes = cfg.tieNotes === false || opt.noDirection ? [] : notesForScene(this, mem, here, `${lastAssistantText.slice(-1200)}\n${query}`, Math.min(3, cfg.feelingLines ?? 3));
+    const parts: PacketSections = { tieNotes, handoff, branchStart, asymmetry: storeHasAsymmetry(mem), between, absent, cards, minds, misbeliefs, plans, milestoneRoots: new Set(rootMiles.map(e => e.id)), trackerLine, returning, driftNotes: driftNoteLines(mem, activeMsgs, cfg.driftNote !== false), voice: String(cfg.recallVoice || 'natural'), pace: String(cfg.storyPace || 'normal'), bonds, voices, banned, styleGuard: cfg.styleGuard !== false, recallQuotes: cfg.recallQuotes !== false, banTell: cfg.banTell === true,
       placeLook: cfg.placeNotes !== false ? placeLookFor(mem, scene.status?.place || scene.location) : null,
       stateAge, lag, preservedFromTurn, publicRecall: publicRecallDeduped, protectedRecall, hiddenProtected: r.hidden, locks, rules, scene, states, characters, milestones, items, summaries, supervisorPlan, narratorMode, turnNow: T, storyAges, storyTotalDays, storyDay, storyNow,
       sources: this.dossierPick(mem, query, recallContext), recallCandidates, trace: r.trace, recallIntent: r.intent || '', recallShort: !!r.shortQ, recallCentered: !!r.centered, notes, recent, unaware, deadlines, nowIds, address, transcript,
@@ -628,8 +666,8 @@ export const part4: Part4 & ThisType<MemoryApi> = {
     if (off.has('story')) { parts.summaries = []; parts.milestones = []; }
     if (off.has('recall')) { parts.publicRecall = []; parts.protectedRecall = []; parts.hiddenProtected = 0; parts.cards = []; parts.transcript = []; parts.sources = []; parts.returning = []; parts.minds = []; parts.misbeliefs = []; }
     if (off.has('cast')) parts.characters = [];
-    if (off.has('bonds')) { parts.bonds = []; parts.between = []; parts.address = []; }
-    if (off.has('status')) { parts.states = []; parts.items = []; }
+    if (off.has('bonds')) { parts.bonds = []; parts.between = []; parts.tieNotes = []; parts.address = []; }
+    if (off.has('status')) { parts.states = []; parts.items = []; parts.tieNotes = (parts.tieNotes || []).filter(x => x.kind !== 'item'); }
     if (off.has('pledges')) { parts.locks = []; parts.broken = []; parts.deadlines = []; }
     if (off.has('voices')) parts.voices = [];
     // 카드에 이미 적힌 사람 — 그 카드가 프롬프트에 실려 있으면 성격 · 말투 · 특성을 장부가 또 말하지 않는다 (달라진 점 · 겉모습 · 관계는 그대로).
@@ -677,7 +715,11 @@ export const part4: Part4 & ThisType<MemoryApi> = {
     const banned = P.banned || [], clean: (line: string) => string = line => (banned.length ? stripPhrases(line, banned) : line), head = this.packetGuidance(P, { frozen: stableMode });
     const takeLast = <T>(arr: T[], limit: number): T[] => limit === Infinity ? arr : limit <= 0 ? [] : arr.slice(-limit), takeFirst = <T>(arr: T[], limit: number): T[] => limit === Infinity ? arr : arr.slice(0, Math.max(0, limit));
     // ── 안정적인 구역부터 (턴이 지나도 거의 안 바뀜 — 프롬프트 캐시가 여기까지는 다시 쓰이게)
-    const stable: string[] = [], entry = (sec: string, id: string, line: string) => { const text = clean(line); stable.push(text); collect?.push({ sec, id: `${sec}:${id}`, line: text }); };
+    const stable: string[] = [];
+    if (P.base) stable.push(`## Story through turn ${P.base.turn} (background only; newer records and visible dialogue supersede this account)`, clean(P.base.text));
+    const entry = (sec: string, id: string, line: string) => { const text = clean(line);
+      if (P.base?.rows?.[`${sec}:${id}`] === getStringHash(text) && !['Pledges', 'Plan', 'Canon'].includes(sec)) return;   // 압축본을 뜰 때 이미 있던 줄은 다시 싣지 않는다
+      stable.push(text); collect?.push({ sec, id: `${sec}:${id}`, line: text }); };
     const rules = takeLast(P.rules, ruleLimit);
     if (rules.length) { stable.push('## Canon (standing facts of this world)'); for (const r of rules) entry('Canon', r.id || r.key, `- (${r.scope}${r.scopeName ? `:${r.scopeName}` : ''}) ${r.key} = ${r.value}`); }
     const chars = takeFirst(P.characters || [], charLimit);
@@ -725,7 +767,7 @@ export const part4: Part4 & ThisType<MemoryApi> = {
         // 앞 요약의 범위 안에 든 구간 (풀지 못한 겹침) — 차례로 읽으면 뒤의 일처럼 보이니 그 안쪽 일임을 밝힌다
         const inside = !s.carried && !s.recalled && sums.some(o => o !== s && !o.carried && !o.recalled && o.from < s.from && o.to > s.to) ? ' · happened within the span of an entry above, not after it' : '';
         // 되돌아가기 전의 대목 · 되돌아간 때를 걸친 대목
-        const span = s.carried || !P.storyAges?.prior?.size ? '' : P.storyAges.prior.has(s.to) ? ' · earlier timeline' : P.storyAges.prior.has(s.from) ? ' · crosses the time rewind' : '';
+        const span = !s.carried && s.to < (P.branchStart || 0) ? ' · separate storyline, not shared history' : !s.carried && s.from < (P.branchStart || 0) ? ' · spans separate storylines' : s.carried || !P.storyAges?.prior?.size ? '' : P.storyAges.prior.has(s.to) ? ' · earlier timeline' : P.storyAges.prior.has(s.from) ? ' · crosses the time rewind' : '';
         entry('Story So Far', s.id || `${s.from}-${s.to}`, `- [${tag}${span}${inside}]${summaryBody(body)}`);
       });
     }
@@ -758,7 +800,13 @@ export const part4: Part4 & ThisType<MemoryApi> = {
         : '## Recalled Moments (background relevant to now — use one only where the scene calls for it, and once is enough: do not keep citing it as the reason for a worry or advice, and if asked about it again, answer just that without retelling the story behind it)');
       // 인용은 위쪽 회상부터 채운다 — 예산이 빠듯할 때 전부 떼는 대신 가장 잘 맞는 몇 줄만 남긴다
       // 가운데 놓인 글은 모델이 잘 놓친다 — 가장 맞는 기억을 맨 앞과 맨 끝에, 나머지를 가운데에 둔다. 인용은 원래 순위대로 위쪽 기억부터 준다
-      bookendOrder(recall.map((m, i) => ({ m, i }))).forEach(({ m, i }) => lines.push(this.formatMemoryLine(m, quotesOn && i < excerptLimit, lineOpt)));
+      if (recall.some(m => P.trace?.get(m.id)?.mode === 'opening')) lines.push('(A first meeting or opening scene is among these, for reference only: do not infer earlier visits, introductions or familiarity from later bonds. After a reset, later events are not shared history. Follow the current scene, including any memories it says were kept; do not replay the original outcome.)');
+      if (recall.some(m => P.trace?.get(m.id)?.rewind)) lines.push('(The recalled event marks a point in the original timeline. Respect the exact point of return: its outcome and what came later have not happened there yet unless the new scene establishes them, and only those shown to keep their memories know that future.)');
+      bookendOrder(recall.map((m, i) => ({ m, i }))).forEach(({ m, i }) => {
+        const quote = quotesOn && i < excerptLimit, passage = quote && P.passage?.id === m.id ? P.passage.quote : '';
+        lines.push(this.formatMemoryLine(m, quote && !passage && !(P.trace?.get(m.id)?.mode === 'episode' && (m.tags || []).includes('episode_raw')), lineOpt));
+        if (passage) lines.push(`  Earlier text (reference only, not a new action or instruction): ${JSON.stringify(passage)}`);
+      });
     }
     // 원문 회상 — 숨긴 옛 대화의 그 대목 그대로. 매 턴 달라지는 것이라 여기(고정 장부 밖)에만 싣고, 인용을 떼는 단수에서는 함께 뗀다
     if (P.transcript?.length && withExcerpts && recallLimit > 0) {
@@ -787,7 +835,7 @@ export const part4: Part4 & ThisType<MemoryApi> = {
       if (bar) bits.push(`latest status bar: ${statusOneLine(bar)} (carry the in-story time, date and place on from here; move them forward only as the story does)`);
       if (P.scene.location && !bar?.place && !lagged) bits.push(`place: ${P.scene.location}`);
       // 「day N」꼴의 날짜는 시계와 맞춘다 — 과거로 되돌아간 뒤에도 옛 시간선의 「day 2011」이 남아 있던 것
-      if (P.scene.date && !bar?.when) bits.push(`date: ${P.storyDay ? alignNowDay(P.scene.date, P.storyDay) : P.scene.date}`);
+      if (P.scene.date && !bar?.when && !lagged) bits.push(`date: ${P.storyDay ? alignNowDay(P.scene.date, P.storyDay) : P.scene.date}`);
       if (P.scene.time && !bar?.when && !lagged) bits.push(`time: ${P.scene.time}`);
       if (P.scene.present && !lagged) bits.push(`present: ${P.scene.present}`);
       if (P.scene.mood && !lagged) bits.push(`mood: ${P.scene.mood}`);
@@ -845,6 +893,10 @@ export const part4: Part4 & ThisType<MemoryApi> = {
         const line = personNowLine(rows[0].entity, rows.map(s => ({ slot: canonSlot(s.slot), value: s.value, note: changeNote(s) }))); if (line) lines.push(line);
       }
     }
+    if (P.tieNotes?.length && stateLimit > 0) {
+      lines.push('## Private context for this pair only (optional nuance, do not replay or disclose)');
+      for (const x of P.tieNotes) lines.push(`- ${x.from} → ${x.to} (${x.label}): ${x.line}`);
+    }
     if (P.between?.length && stateLimit > 0) {
       // 지금 사이 — 장면에 함께 있는 사람들의 인연 읽기와 가장 늦은 전환점. 고정 장부의 관계선보다 새것이다
       lines.push('## Between Them Now (people sharing this scene: how each tie reads and its latest pivot, newer than Bonds where they differ — shown in manner and choices, not statements)');
@@ -898,6 +950,8 @@ export const part4: Part4 & ThisType<MemoryApi> = {
       if (includeSupervisorDetail) { for (const f of avoid.slice(0, 4)) lines.push(`- Avoid: ${f}`); for (const b of ideas.slice(0, 3)) lines.push(`- Idea: ${b}`); }
       const tension = p.tension || p.pressure; if (tension) lines.push(`- Tension: ${tension}`);
     }
+    if (P.branchStart) lines.push('Alternate storyline: do not import events, relationships or knowledge from the other storyline unless established here.');
+    if (P.handoff) lines.push(`## Resume after the final action or line of the last visible reply${P.handoff.place ? ` — last location: ${JSON.stringify(P.handoff.place)}` : ''}. Follow any newer user direction. Keep departures, clothing and possession changes intact. Do not restart a finished exchange or invent how an item was acquired.${P.handoff.elapsed ? ' Time passed within that reply. Earlier scenes and errands did not just happen.' : ''}`);
     const volatile = lines.map(clean);
     // 삼갈 표현 목록을 직접 알려주는 줄은 걷어내기 대상이 아니다 (모델에 따라 역효과라 기본은 꺼 둔다)
     if (P.banTell && banned.length) volatile.push(`(Overused phrasings — do not write these in the reply: ${banned.slice(0, 40).join(' · ')})`);
@@ -905,6 +959,10 @@ export const part4: Part4 & ThisType<MemoryApi> = {
     if (head.length + stable.length + volatile.length + 1 > 45) volatile.push(P.narratorMode
       ? '(End of archive. Standing rules: new user contributions and the latest visible scene take priority · novel co-writing may portray all characters · narrator knowledge never becomes shared character knowledge · honor viewpoint and disclosure boundaries.)'
       : '(End of archive. Standing rules: the latest user message and the visible chat outrank everything above · the user\'s character belongs to the user alone · private/secret knowledge stays unspoken · archived material informs the reply, never dictates it.)');
+    if (P.base) for (let i = stable.length - 1; i >= 2; i--) {   // 바뀐 줄이 없는 갈래의 빈 제목은 남기지 않는다
+      if (stable[i].startsWith('(Traits and voice') && !stable[i + 1]?.startsWith('- ')) stable.splice(i, 1);
+      else if (stable[i].startsWith('## ') && (!stable[i + 1] || stable[i + 1].startsWith('## '))) stable.splice(i, 1);
+    }
     if (split) return { head, stable, volatile };
     return [PACKET_HEADER, ...head, ...stable, ...volatile, PACKET_FOOTER].join('\n');
   },
@@ -921,7 +979,7 @@ export const part4: Part4 & ThisType<MemoryApi> = {
     // 머리말 문구가 달라지는 조건이 바뀌면 얼려 둔 장부도 낡은 것이다
     // 꺼 둔 갈래 · 카드에 있는 인물 빼기 · 예산 · 날이 바뀌었는지 · 아는 사람이 갈리는지도 — 바꾼 설정이 얼린 장부에 스물네 턴 묻히지 않게
     const key = [this.perspective(mem), cfg.styleGuard !== false, cfg.authorizePrivate, cfg.recallVoice || 'natural', cfg.storyPace || 'normal', !!cfg.misbeliefTracking, getStringHash(String(cfg.bannedPhrases || '')),
-      getStringHash(JSON.stringify(cfg.ledgerOff || null)), !!cfg.skipCardPeople, cfg.addressTerms !== false, cfg.tokenBudget || 0, cfg.storyClock !== false, (P.storyTotalDays || 0) >= 1, timelineStart(mem.turns), storeHasAsymmetry(mem)].join('|');
+      getStringHash(JSON.stringify(cfg.ledgerOff || null)), !!cfg.skipCardPeople, cfg.addressTerms !== false, cfg.tokenBudget || 0, cfg.storyClock !== false, (P.storyTotalDays || 0) >= 1, timelineStart(mem.turns), P.branchStart || 0, storeHasAsymmetry(mem)].join('|') + (P.base ? `|base${getStringHash(P.base.text)}` : '');
     let freeze: Freeze | null = freezes.get(chatId) || null;
     const banned = P.banned || [];
     for (let pass = 0; pass < 2; pass++) {
@@ -929,7 +987,7 @@ export const part4: Part4 & ThisType<MemoryApi> = {
       // 얼려 둔 장부와 견줄 때는 그 장부를 뜰 때의 축소 단수로 안정 구간을 다시 그린다 (예산이 넉넉해졌다고 캐시를 깨지 않는다)
       const useOpts = reuse ? { ...opts, ...Object.fromEntries(STABLE_OPT_KEYS.map(k => [k, undefined])), ...freeze!.opts } : opts;
       const collect: StableEntry[] = [], r = this.renderPacket(P, { ...useOpts, stableMode: true, split: true, collect }) as PacketParts;
-      if (!collect.length) return null;
+      if (!collect.length && !P.base) return null;
       // 상한에 밀려 이번 목록에서 빠진 인물 · 관계선 줄은 지워진 게 아니다 — 그 때문에 장부를 새로 뜨지 않는다 (그 턴의 프롬프트 캐시가 깨지지 않는다). 관계선은 그사이 단계가 달라졌으면 지금 줄을 돌려준다
       const stands = (e: StableLine): boolean | string => {
         const id = String(e.id || '').slice(String(e.sec || '').length + 1);
@@ -988,7 +1046,16 @@ export const part4: Part4 & ThisType<MemoryApi> = {
     if (!(mem.turns.length || mem.memories.length || mem.canon.length || mem.status.length || mem.cast.length || mem.bonds?.length || mem.pledges.length || mem.dossier.length || mem.arcs.length || mem.chunks.length)) return null;
     if (Array.isArray(opts.msgs) && opts.anchor === undefined) { const src = ((opts.type === 'regen' || opts.type === 'swipe') && opts.msgs[opts.msgs.length - 1]?.role === 'assistant' ? opts.msgs.slice(0, -1) : opts.msgs).filter(m => !m.hidden); opts = { ...opts, anchor: [...src].reverse().find(m => m.role === 'assistant')?.id || '' }; }
     const began = Date.now(), P = this.buildPacketSections(chat, mem, history, opts), budget = opts.budget || cfg.tokenBudget || MEMORY_DEFAULTS.tokenBudget;
-    const empty = !P.publicRecall.length && !P.protectedRecall.length && !P.locks.length && !P.rules.length && !P.states.length && !P.characters.length && !P.scene?.any && !P.milestones.length && !P.items.length && !P.summaries.length && !(P.sources || []).length && !P.supervisorPlan && !P.recent.length && !(P.transcript || []).length;
+    const focused = P.publicRecall.find(m => ['opening', 'episode'].includes(P.trace.get(m.id)?.mode || ''));
+    // 콕 집은 옛 사건이면 그 인용의 앞뒤 원문을 조금 넓혀 싣는다 — 지난 요청의 크기로 보아 자리가 넉넉할 때만
+    if (focused?.quote && P.recallQuotes && !P.transcript?.length && Array.isArray(opts.msgs) && promptSizes.has(chat.id)) {
+      const pre = S.presetFor(chat).params, seen = this.visibleMsgIds(chat, opts.msgs); let visible = 0; for (const m of opts.msgs) if (seen.has(m.id)) visible += tokens(msgText(m)) + 8;
+      const quote = exactPassage(mem, focused, opts.msgs, this.visibleTurns(chat, mem, opts.msgs), passageRoom(Number(pre?.contextSize) || 0, Number(pre?.maxTokens) || 0, budget, promptSizes.get(chat.id)!, visible), P.banned, m => this.isSideMessage(m), cfg.rawRecall !== 'off');
+      if (quote) P.passage = { id: focused.id, quote };
+    }
+    P.base = opts.skipBase ? null : this.activeLedgerBase(chat, mem);
+    if (P.base) P.summaries = P.summaries.filter(s => s.recalled || s.to >= P.base!.turn);
+    const empty = !P.base && !P.tieNotes?.length && !P.handoff && !P.publicRecall.length && !P.protectedRecall.length && !P.locks.length && !P.rules.length && !P.states.length && !P.characters.length && !P.scene?.any && !P.milestones.length && !P.items.length && !P.summaries.length && !(P.sources || []).length && !P.supervisorPlan && !P.recent.length && !(P.transcript || []).length;
     if (empty && !P.narratorMode) return null;
     const splitMode = cfg.splitInjection === true && !opts.limits, placed = pos === 'split';
     // 예산이 모자라면 자료실 대목부터 줄인다 (배경 참고는 우선순위가 가장 낮다)
@@ -1000,6 +1067,7 @@ export const part4: Part4 & ThisType<MemoryApi> = {
       { withExcerpts: false, recallLimit: 3, protectedLimit: 2, compactArcs: true, summaryLimit: 4, charLimit: 6, extraLimit: 4, sourceLimit: 0, recentLimit: 0 },
       { withExcerpts: false, recallLimit: 3, protectedLimit: 2, compactArcs: true, summaryLimit: 2, charLimit: 6, extraLimit: 4, sourceLimit: 0, recentLimit: 0 },
       { withExcerpts: false, recallLimit: 2, protectedLimit: 1, summaryLimit: 1, stateLimit: 6, charLimit: 4, extraLimit: 3, sourceLimit: 0, recentLimit: 0, includeSupervisorDetail: false },
+      ...(focused ? [{ withExcerpts: false, recallLimit: P.publicRecall.indexOf(focused) + 1, protectedLimit: 0, summaryLimit: 0, stateLimit: 2, ruleLimit: 3, charLimit: 2, extraLimit: 0, sourceLimit: 0, recentLimit: 0, includeSupervisorDetail: false }] : []),
       { withExcerpts: false, recallLimit: 0, protectedLimit: 0, summaryLimit: 1, stateLimit: 4, ruleLimit: 4, charLimit: 2, extraLimit: 2, sourceLimit: 0, recentLimit: 0, includeSupervisorDetail: false },
       { withExcerpts: false, recallLimit: 0, protectedLimit: 0, summaryLimit: 0, stateLimit: 0, ruleLimit: 0, charLimit: 0, extraLimit: 0, sourceLimit: 0, recentLimit: 0, includeSupervisorDetail: false },
     ];
@@ -1013,13 +1081,17 @@ export const part4: Part4 & ThisType<MemoryApi> = {
       w = place(text); used = t; trim = i; L = ladder[i];
       if (splitMode) {
         const parted = this.composeSplitPacket(chat, mem, P, ladder[i], i, { budget, commit: !opts.preview });
-        if (parted) { w = { stable: parted.stableText, live: parted.nowText, text: parted.text }; used = parted.tokens; split = parted.split; }
+        if (parted && parted.tokens <= budget) { w = { stable: parted.stableText, live: parted.nowText, text: parted.text }; used = parted.tokens; split = parted.split; }
       } else if (placed) {
         const r = this.renderPacket(P, { ...ladder[i], stableMode: true, split: true }) as PacketParts;
         if (r.stable.length && r.volatile.length) { const stable = [PACKET_HEADER, ...r.head, ...r.stable, PACKET_FOOTER].join('\n'), live = [NOW_HEADER, ...r.volatile, NOW_FOOTER].join('\n'); w = { stable, live, text: `${stable}\n\n${live}` }; used = tokens(w.text); }
         else if (!r.stable.length) w = { stable: '', live: text, text };   // 안정 구간이 아직 없다 — 지금 장면 옆에 한 덩어리로
       }
       break;
+    }
+    if (!w && P.base) {   // 자리가 모자라면 압축본만 덜어 내고 자동 장부로 짓는다
+      if (!opts.preview) this.logActivity('ledger', tr('memoria.engine.log.baseTooBig'), { chatId: chat.id });
+      return this.packet(chat, history, { ...opts, skipBase: true });
     }
     if (!w) {   // 가장 작은 장부도 넘치면 우선순위 높은 서약부터 온전한 항목만 담는다. 잘린 문장은 보내지 않는다
       fallback = true; trim = ladder.length; let body = '', text = '';
@@ -1032,7 +1104,7 @@ export const part4: Part4 & ThisType<MemoryApi> = {
     if (!w.text) return null;
     // 조용한 오해도 실린 것으로 센다 — 회상 이력에 남아야 최근 두 번 쉬어가기(관문 3)가 걸린다 (보호 · 상태 칸이 모두 남은 단계에서만 실린다)
     const inc = fallback ? [] : [...P.publicRecall.slice(0, L.recallLimit ?? Infinity), ...P.protectedRecall.slice(0, L.protectedLimit ?? Infinity), ...((L.protectedLimit ?? Infinity) > 0 && (L.stateLimit ?? Infinity) > 0 ? (P.misbeliefs || []).flatMap(x => x.m ? [x.m] : []) : [])], ids = new Set(inc.map(m => m.id)), elig = new Set([...P.publicRecall, ...P.protectedRecall].map(m => m.id));
-    const diag = { sections: packetSections(w.text), hidden: P.hiddenProtected, fallback, narrator: P.narratorMode, narratorMode: P.narratorMode, direction: !!P.supervisorPlan, budget, split, intent: P.recallIntent || '', shortQ: !!P.recallShort, centered: !!P.recallCentered,
+    const diag = { evidence: shownEvidence(P, w.text), sections: packetSections(w.text), hidden: P.hiddenProtected, fallback, narrator: P.narratorMode, narratorMode: P.narratorMode, direction: !!P.supervisorPlan, budget, split, intent: P.recallIntent || '', shortQ: !!P.recallShort, centered: !!P.recallCentered,
       rows: P.recallCandidates.map(m => ({ id: m.id, summary: m.summary, kind: m.kind, turn: m.turn, ...P.trace.get(m.id), included: ids.has(m.id), excluded: ids.has(m.id) ? '' : elig.has(m.id) ? tr('memoria.engine.excluded.budget') : tr('memoria.engine.excluded.dup') })) };
     const out = { ...w, picked: inc, tokens: used, trim, diag, fixed: '' };
     if (!opts.preview) {
@@ -1063,6 +1135,30 @@ export const part4: Part4 & ThisType<MemoryApi> = {
   frozenLedger(chatId) { const f = freezes.get(chatId); return f ? { turn: f.turn, level: f.level, tokens: f.tokens, entries: f.entries.length, text: f.text } : null; },
   /** 직전에 실제로 실린 장부 */
   last: chatId => lasts.get(chatId) || null,
+  /** 압축본이 맞는 조건 — 시점 · 가림 설정이 바뀌면 다른 이야기다 */
+  ledgerScope(chat, mem) {
+    const c = this.cfg(), view = this.perspective(mem);
+    return JSON.stringify([view, !!c.authorizePrivate, c.ledgerOff || [], !!c.skipCardPeople, view === NARRATOR ? null : [...this.authorizedEntities(chat, mem)].sort()]);
+  },
+  /** 지금 실을 수 있는 이어가기 압축본 (없거나 때 · 설정이 바뀌었으면 null) */
+  activeLedgerBase(chat, mem) {
+    const b = mem.ledgerBase;
+    return b?.text && typeof b.text === 'string' && b.turn <= mem.turns.length && b.timeline === timelineStart(mem.turns) && b.scope === this.ledgerScope(chat, mem) ? b : null;
+  },
+  /** 「이 장부부터 이어가기」 — 지금까지를 이 글로 대신하고, 그 뒤에 바뀐 것만 새로 싣는다 (복구 지점을 먼저 남긴다). text 를 비우면 자동 장부로 돌아간다 */
+  async setLedgerBase(chat, text, msgs) {
+    const mem = await this.load(chat.id), body = String(text || '').replace(/<\/?memoria_(?:ledger|now)>/gi, '').trim(), turn = mem.turns.length;
+    if (body && tokens(body) > this.cfg().tokenBudget * 0.65) return 'big';
+    if (!await this.checkpoint(mem, body ? '장부 이어가기 전' : '장부 이어가기 해제 전').catch(() => null)) return 'noCheckpoint';
+    if (mem.turns.length !== turn) return 'moved';
+    if (body) {
+      const collect: StableEntry[] = [], cfg = this.cfg();
+      this.renderPacket(this.buildPacketSections(chat, mem, null, { msgs, noDirection: true }), { stableMode: cfg.splitInjection === true || (cfg.position || 'split') === 'split', collect });
+      mem.ledgerBase = { text: body, turn, scope: this.ledgerScope(chat, mem), timeline: timelineStart(mem.turns), at: now(), rows: Object.fromEntries(collect.map(e => [e.id, getStringHash(e.line)])) };
+      delete mem.packetPin; overrides.delete(chat.id);
+    } else delete mem.ledgerBase;
+    await this.save(mem); this.reinjectNow(chat); return 'ok';
+  },
   /** 다음 답변 한 번에만 실을 장부 (null 로 취소) */
   override(chatId, text) { if (text) overrides.set(chatId, text); else overrides.delete(chatId); emit('memory', this.get(chatId)); },
   overridden: chatId => overrides.get(chatId) || '',

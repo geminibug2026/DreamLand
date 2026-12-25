@@ -1,5 +1,7 @@
 // ST-memoria 2.31.78 · 장별 검수와 읽기에서 공유하는 규칙. DreamLand의 턴 인덱스는 0부터 시작한다.
-import type { Bond, BondStep, MemItem, Summary } from './types';
+import type { Bond, BondStep, Mem, MemItem, Summary, Turn } from './types';
+import { contentWords } from './craft';
+import { mainScript } from './engine/base';
 
 const RECORD_LABEL_ALIASES: [string, string][] = [
     ['WHEN', 'when|언제|시점|시기|때|작중\\s*시간|시간|作中時間|いつ|时间|時間'],
@@ -79,3 +81,43 @@ export function chapterQuote(memories: MemItem[], page: Summary, source: (m: Mem
     if (n && n > 0) return { by: m.by, line, n };
   }
 }
+
+// ── 참고 사본 · 길이 · 회귀 경계 ──
+/** 무게 있는 사건이 적힌 줄 — 참고 사본을 줄일 때도 남긴다 */
+const WEIGHTY_LINE = /★|처음|첫 |약속|맹세|비밀|정체|발각|고백|거절|이별|헤어|결혼|약혼|청혼|임신|출산|태어|죽음|죽었|죽이|사망|살해|장례|다쳤|부상|상처를 입|쓰러|입원|수술|회귀|배신|오해|떠났|떠나기로|이사|가출|실종|납치|해고|퇴사|입학|졸업|체포|감옥|선물|반지|입맞|키스|\b(?:first|promise|vow|secret|confess|betray|death|died|killed|wedding|married|engaged|pregnan|born|injur|wounded|hospital|left for|moved|missing|kidnap|fired|arrest|gift|ring|kiss)|初め|約束|秘密|死|結婚|妊娠|怪我|入院|引っ越|第一次|约定|结婚|怀孕|受伤|住院|搬家/i;
+/** 요약을 쓸 때 보는 옛 요약의 참고 사본 — 시간 · 남은 변화 · 미해결과 무게 있는 사건, 이번 구간과 낱말이 겹치는 사건만 (저장된 요약은 그대로). 다른 언어 · 회귀가 걸린 글은 전문으로 둔다 */
+export function chapterReference(text: string, current: string): string {
+  if (!current || text.length < 500 || mainScript(current) !== mainScript(text) || !/^PLOT:\s*$/m.test(text) || !/^(SHIFTS|OPEN):/m.test(text) || /회귀|시간선|rewind|timeline|回帰|回溯/i.test(text + current)) return text;
+  const words = contentWords(current), lines = text.split('\n'); if (lines.filter(l => /^-\s/.test(l)).length < 4) return text;
+  let plot = false, first = true, dropped = 0;
+  const kept = lines.filter(line => {
+    if (/^[A-Z]+:/.test(line)) plot = line.startsWith('PLOT:');
+    if (!plot || !/^-\s/.test(line)) return true;
+    if (first) { first = false; return true; }
+    if (WEIGHTY_LINE.test(line) || [...contentWords(line)].filter(w => w.length >= 2 && words.has(w)).length >= 2) return true;
+    dropped++; return false;
+  });
+  return dropped ? kept.join('\n').replace(/^PLOT:\s*$/m, `PLOT: (${dropped} routine bullets omitted)`) : text;
+}
+/** 반드시 제 줄이 있어야 하는 턴 (중대한 턴 · 되돌아간 턴) */
+export const keyTurns = (mem: Mem, from: number, to: number): { t: Turn; n: number }[] => mem.turns.slice(from, to + 1).map((t, i) => ({ t, n: from + i + 1 })).filter(x => !x.t.failed && !!x.t.digest && (!!x.t.rewind || (x.t.weight ?? 0) >= 0.75));
+/** 한 구간 요약의 줄 수와 글자 상한 — 중요한 턴이 많을수록 길게 (만들 때와 고칠 때 같은 값) */
+export function chapterCap(mem: Mem, from: number, to: number): { count: number; cap: number } {
+  const all = mem.turns.slice(Math.max(0, from), to + 1).filter(t => !t.failed && t.digest).length, key = keyTurns(mem, Math.max(0, from), to).length;
+  const count = Math.max(6, key + Math.ceil((all - key) / 3));
+  return { count, cap: Math.max(2000, Math.min(4000, count * 310)) };
+}
+/** 이야기가 과거로 되돌아간 턴 번호들 */
+export const rewindCuts = (turns: Turn[]): number[] => turns.flatMap((t, i) => (t.rewind && !t.failed && i > 0 ? [i] : []));
+/** 되돌아간 턴을 경계로 나눈다 — 앞뒤 시간선의 요약을 한 글로 합치지 않게 (줄은 버리지 않는다) */
+export function timelineRuns<R extends { from: number; to: number }>(turns: Turn[], rows: R[]): R[][] {
+  const cuts = rewindCuts(turns), out: R[][] = [];
+  for (const row of rows) {
+    const end = out.at(-1)?.at(-1);
+    if (!end || cuts.some(i => row.to >= i && (end.from < i || row.from < i))) out.push([]);
+    out.at(-1)!.push(row);
+  }
+  return out;
+}
+/** 회귀 앞뒤를 한 글에 섞은 묶음인가 (직접 고친 것은 건드리지 않는다) */
+export const straddlesRewind = (turns: Turn[], s: Summary): boolean => !s.carried && !s.edited && rewindCuts(turns).some(i => s.from < i && s.to >= i);

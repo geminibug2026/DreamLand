@@ -22,6 +22,8 @@ import { onFrame } from '../lib/frame';
 import { ensureCss } from '../lib/cssv';
 import { LEX_BACKGROUND, syncSimpMode, warmLexDoc, warmLexLine } from './engine/lexicon';
 import { vecOf, visibleProse } from './engine/base';
+import { promptSizes } from './engine/focus';
+import { tokens } from '../lib/engine';
 
 const OWNER = 'memoria';
 
@@ -352,21 +354,22 @@ export function setupMemoria() {
     } catch (e) { console.warn('[장기기억]', e); M.logActivity?.('error', t('memoria.engine.log.eventError', { why: (e as Error)?.message || e })); }
   });
   on('message:received', (a?: { chat?: ChatM }) => { warmAddress(a?.chat, 800); warmRecall(a?.chat, 1500); });
-  // 컨텍스트 여유가 모자라 최근 대화 원문이 프롬프트에서 통째로 빠졌으면 알린다 — 그러면 모델이 장부만 보고 몇 턴 전 장면으로 되돌아간다.
-  // 장부 예산은 사용자가 정한 그대로 둔다 (자동으로 줄이지 않는다). 열 초에 한 번까지
-  let starvedAt = 0;
+  // 보낸 프롬프트에서 최근 원문을 찾지 못하면 일지에 한 줄 남긴다 — 번역 · 서식 변경으로도 생기는 일이라 대화마다 한 번, 알림은 띄우지 않는다.
+  // 장부를 뺀 프롬프트 크기도 적어 둔다 (콕 집은 옛 장면의 원문을 넓혀 실을 자리가 있는지 본다)
+  const noted = new Set<string>();
   on('prompt:ready', async (d?: { messages?: { role?: string; src?: string; content?: unknown }[]; chat?: ChatM; type?: string }) => {
     try {
-      if (!M.cfg().enabled || !d?.chat?.id || !Array.isArray(d.messages) || Date.now() - starvedAt < 10000) return;
+      if (!M.cfg().enabled || !d?.chat?.id || !Array.isArray(d.messages)) return;
       const packed = M.last(d.chat.id)?.tokens || 0; if (!(packed > 0)) return;
-      if (d.messages.some(m => m?.src === 'history' && m.role === 'assistant')) return;
-      const msgs = await core.S.msgs(d.chat.id), end = (d.type === 'regen' || d.type === 'swipe') && msgs[msgs.length - 1]?.role === 'assistant' ? msgs.length - 1 : msgs.length;
+      const id = d.chat.id, texts = d.messages.map(m => m?.content);
+      if (texts.every(x => typeof x === 'string')) promptSizes.set(id, tokens((texts as string[]).join('\n').replace(/<memoria_(ledger|now)>[\s\S]*?<\/memoria_\1>/g, '')) + 8 * texts.length); else promptSizes.delete(id);
+      if (noted.has(id) || d.messages.some(m => m?.src === 'history' && m.role === 'assistant')) return;
+      const msgs = await core.S.msgs(id), end = (d.type === 'regen' || d.type === 'swipe') && msgs[msgs.length - 1]?.role === 'assistant' ? msgs.length - 1 : msgs.length;
       if (!msgs.slice(0, end).some(m => m && m.role === 'assistant' && !m.hidden && core.msgText(m).trim())) return;
       // 역할로만 보지 않는다 — 대화를 한 덩어리 user 메시지로 합치거나 매크로로 싣는 프리셋은 assistant 역할이 없어도 원문이 들어 있다
-      if (recentSeen(d.messages.map(m => m?.content), msgs.slice(0, end).filter(m => m && (m.role === 'user' || m.role === 'assistant') && !m.hidden).map(m => core.msgText(m)))) return;
-      starvedAt = Date.now();
-      M.logActivity('error', t('memoria.feat.starvedLog', { n: packed.toLocaleString() }));
-      toast(t('memoria.feat.starved'), 'err');
+      if (recentSeen(texts, msgs.slice(0, end).filter(m => m && (m.role === 'user' || m.role === 'assistant') && !m.hidden).map(m => core.msgText(m)))) return;
+      noted.add(id);
+      M.logActivity('info', t('memoria.feat.starvedLog'), { chatId: id });
     } catch (e) { console.warn('[장기기억]', e); }
   });   // 새 답변의 부르는 말도 다음 요청 전에 읽어 둔다
   on('memory:msgs', (chat?: ChatM) => { if (isCur(chat)) chatApi.redraw(); });
@@ -387,10 +390,10 @@ export function openNow(chat: ChatM) {
   })();
 }
 
-/** 최근 메시지(뒤에서 넷) 가운데 하나라도 그 가운데 30자가 보낸 프롬프트에 실렸는가 — 12자 미만 · 태그는 보지 않는다 */
+/** 최근 메시지(뒤에서 여섯) 가운데 하나라도 보낸 프롬프트에 실렸는가 — 태그 · 문장 부호 · 띄어쓰기를 걷고 세 자리(앞 · 가운데 · 뒤)의 16자를 본다. 24자 미만은 보지 않는다 */
 export function recentSeen(contents: unknown[], recent: string[]): boolean {
   const textOf = (c: unknown) => typeof c === 'string' ? c : Array.isArray(c) ? c.map(p => (p as { text?: string } | null)?.text || '').join('\n') : '';
-  const sent = contents.map(textOf).join('\n').replace(/\s+/g, ' ');
-  const tail = recent.filter(t => String(t || '').trim()).slice(-4).map(t => String(t).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim()).filter(t => t.length >= 12);
-  return tail.some(t => { const mid = Math.max(0, Math.floor(t.length / 2) - 15); return sent.includes(t.slice(mid, mid + 30)); });
+  const plain = (x: string) => x.normalize('NFKC').replace(/<[^>]*>/g, ' ').replace(/[\p{P}\p{S}\s]+/gu, '').toLowerCase();
+  const sent = plain(contents.map(textOf).join('\n').replace(/<memoria_(ledger|now)>[\s\S]*?<\/memoria_\1>/g, ' ')), tail = recent.filter(x => String(x || '').trim()).slice(-6).map(x => plain(String(x))).filter(x => x.length >= 24);
+  return !tail.length || tail.some(x => [0.2, 0.5, 0.8].some(f => { const at = Math.max(0, Math.min(x.length - 16, Math.floor(x.length * f) - 8)); return sent.includes(x.slice(at, at + 16)); }));
 }

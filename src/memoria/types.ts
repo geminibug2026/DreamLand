@@ -19,7 +19,7 @@ export interface MemItem {
   visibility?: string; owner?: string; trigger?: string; pinned?: boolean; disabled?: boolean; manual?: boolean;
   turn?: number | null; msgId?: string; av?: unknown; acv?: unknown; avm?: string; knowers?: string[];
   /** 회상 반영 채점 (received) */
-  shown?: number; echoes?: number; coldRun?: number; ts?: number;
+  shown?: number; echoes?: number; /** 내가 직접 다시 꺼낸 횟수 · 마지막으로 센 자리 */ userEchoes?: number; lastUserEcho?: string; /** 앨범에서 별을 붙였다 */ albumStar?: boolean; coldRun?: number; ts?: number;
   /** 낡은 기록 점검에 마지막으로 올린 턴 (착각 · 오해) */ checkedTurn?: number; /** 서고 정리가 마지막으로 살펴본 턴 */ curatedTurn?: number;
   /** 지나간 기억 — 이야기가 흘러 더는 맞지 않게 됐다 (지우지 않는다: 평소 회상에서만 빠진다). turn = 물린 턴(0부터, 직접 물렸으면 -1), now = 지금은 어떤지, msgId = 물린 답변(사서가 기록하며 물렸을 때), manual = 직접 물림 */
   retired?: { turn: number; now: string; msgId?: string; manual?: boolean } | null;
@@ -96,12 +96,15 @@ export interface Bond{ id: string; from: string; to: string; log: BondStep[]; di
    * tieTurn · tieMsgId = 그 읽기를 적은 턴과 답변, tieWas = 그 전 읽기 (답변이 지워지면 되돌린다), tieHand = 직접 고친 읽기 (사서가 덮어쓰지 않는다)
    */
   types?: TieTypeRow[]; word?: string; tieTurn?: number; tieMsgId?: string; tieHand?: boolean; tieWas?: TieWas | null;
+  /** 두 사람 사이에만 남는 것의 증거 (잔향 · 약속된 말 · 습관 · 물건) — 턴별로 쌓고 묶음 요약 때 가린다 */ tieEvidence?: PairNote[];
   /** 옛 꼴 (읽을 때 위의 칸으로 옮긴다): name · kind · nameTurn · nameMsgId · nameManual · nameWas */
   name?: string; kind?: string; nameTurn?: number; nameMsgId?: string; nameManual?: boolean; nameWas?: { name?: string; kind?: string; turn?: number; msgId?: string } | null;
   [k: string]: unknown }
 /** 인연 읽기의 한 단계 전 */
 /** 인연의 갈래 하나: group = 무리 (affection · family · friendship · work · conflict · fealty · debt · secret · other), type = 정해 둔 갈래(없으면 무리만), custom = type 이 직접 쓴 말이다 */
 export interface TieTypeRow { group: string; type?: string; custom?: boolean }
+/** 관계선에 붙는 증거 한 줄. kind: trace 잔향 · code 약속된 말 · habit 조건이 있는 습관/호칭 · item 물건. action: open · ease · clear (잔향만). verdict: 요약 때 가린 결과 */
+export interface PairNote { turn: number; msgId?: string; kind: string; key: string; proof: string; line?: string; cues?: string[]; action?: string; soft?: boolean; itemId?: string; agreed?: boolean; reverse?: boolean; previous?: number; contrast?: string; verdict?: 'keep' | 'drop' }
 export interface TieWas { types?: TieTypeRow[]; word?: string; turn?: number; msgId?: string }
 /**
  * 전환점 한 줄 — 누가(누구와) 무엇에서 무엇으로, 왜. way: closer 가까워짐 · apart 멀어짐 · flip 뒤집힘 · heart 마음 · lot 처지 · grow 자람.
@@ -138,7 +141,7 @@ export interface PledgeNow { text: string; turn: number; msgId?: string; was?: P
 export interface PledgeDue { turn: number; in: number; msgId?: string; was?: PledgeDue | null }
 /** 연대기로 합치기 전 묶음의 경계 (되살릴 때 쓴다) */
 export interface SummarySrc { from: number; to: number; text: string }
-export interface Summary { id: string; from: number; to: number; text: string; carried?: boolean; carriedFrom?: string; saga?: boolean; src?: SummarySrc[]; av?: unknown; avm?: string; /** 검수에서 걸린 곳 — 원문에서 찾지 못한 숫자, 빠진 전환점(★tN) */ unverified?: string[]; [k: string]: unknown }
+export interface Summary { /** 글을 직접 고쳤다 (다시 쓰면 지워진다) */ edited?: boolean; id: string; from: number; to: number; text: string; carried?: boolean; carriedFrom?: string; saga?: boolean; src?: SummarySrc[]; av?: unknown; avm?: string; /** 검수에서 걸린 곳 — 원문에서 찾지 못한 숫자, 빠진 전환점(★tN) */ unverified?: string[]; [k: string]: unknown }
 export interface Item { /** 낡은 기록 점검에 마지막으로 올린 턴 */ checkedTurn?: number; id: string; name: string; holder?: string; meaning?: string; status?: string; disabled?: boolean; turn?: number; first?: number; updated?: number; msgId?: string; manual?: boolean; /** 요약 때 "더는 의미 없다"고 본 턴 (본문에 다시 나오면 지워진다) */ dormant?: number | null; [k: string]: unknown }
 export interface Milestone { id: string; title: string; summary?: string; participants?: string[]; turn?: number | null; msgId?: string; grade?: string; /** 직접 고정 — 오래돼도 장부에 늘 싣는다 */ pinned?: boolean; /** 장부에 실을 때만: 가려 둔 일을 적은 전환점이면 그 일을 아는 사람 (저장하지 않는다) */ veil?: string[]; [k: string]: unknown }
 export interface DossierDoc { id: string; name?: string; title?: string; chunks: string[]; disabled?: boolean; [k: string]: unknown }
@@ -157,6 +160,8 @@ export interface Mem {
   lastStateTidy?: number;
   /** 되풀이된다고 이미 알린 표현 (다시 알리지 않는다) */
   echoSeen?: string[];
+  /** 「이 장부부터 이어가기」 — 그 턴까지의 이야기를 대신할 압축본. scope · timeline 이 달라지면 쉬고 자동 장부를 쓴다. rows: 그때 장부에 있던 줄의 지문 (바뀐 줄만 따로 싣는다) */
+  ledgerBase?: { text: string; turn: number; scope: string; timeline: number; at: number; rows: Record<string, number | string> } | null;
   packetPin?: { text: string; turn?: number; at?: number } | null;
   direction?: { plan?: Plan | null; afterId?: string; [k: string]: unknown } | null;
   perspective?: string; perspectiveScope?: string;
@@ -214,7 +219,7 @@ export interface Cfg {
   timeRoles?: boolean; evidence?: boolean; /** 장소의 생김새를 기록해 그 장소에 있을 때만 장부에 한 줄 싣는다 */ placeNotes?: boolean;
   /** 회상 다듬기 — 짧은 입력에 직전 장면 섞기 · 질문 종류별 비중 · 흔한 결 거르기 */ recallTune?: boolean; /** 임베딩 평균을 빼고 견주기 (recallTune 이 켜져 있을 때) */ embedCenter?: boolean;
   trim: boolean; keepRecent: number; /** 자동 숨김: 늘 원문으로 둘 최근 답변 수 · 그보다 옛것을 몇 개씩 묶어 숨기나 */ keepTurns: number; hideUnit: number; /** 묶음을 기다리지 않고 요약된 것은 바로 숨긴다 */ hideAtOnce: boolean; /** 옛 묶음 떠올리기 (기본 끔) */ chapterRecall: boolean; autoHide: boolean; preserveRecent: number;
-  supervisor: boolean; associative: boolean; authorizePrivate: boolean; perspective: string; audit: boolean; reasoningHeadroom: number;
+  supervisor: boolean; associative: boolean; authorizePrivate: boolean; perspective: string; audit: boolean; reasoningHeadroom: number; /** 사서 답을 기다리는 상한 (초 · 0 = 끝까지) */ auxTimeoutSec: number;
   position: string; depth: number; prompt: string;
   embed: { mode: string; connId: string; model: string; floor: number; kind?: string; [k: string]: unknown };
   prompts: { supervisor: string; chunk: string; arc: string; [k: string]: string };
@@ -301,10 +306,10 @@ export interface SceneNow { any: boolean; location?: string; date?: string; time
 export interface RecallParts { cos: number; lex: number; imp: number; rec: number; bonus: number }
 export interface RecallRow { id: string; kind: string; summary: string; included: boolean; reason?: string; excluded?: string; via?: string; score?: number; parts?: RecallParts; /** 어느 길로 찾았나 (graph-1hop · graph-2hop · episodic · ctx · time-early · time-now) */ tags?: string[]; hops?: number }
 /** 답 하나(스와이프마다)를 만들 때 실린 기억 · 아깝게 빠진 기억 (k: 메시지 id:스와이프 번호) */
-export interface ShownEntry { k: string; at: number; tokens: number; intent?: string; short?: boolean; centered?: boolean; sections: { name: string; tokens: number }[]; rows: { id: string; kind: string; summary: string; inc: boolean; why?: string; out?: string; score?: number; mode?: string }[] }
+export interface ShownEntry { /** 그때의 본문 */ hash?: string | number; /** 그때 장부에 실린 인물 · 사이의 줄 (되풀이 거르기) */ evidence?: (string | undefined)[][]; k: string; at: number; tokens: number; intent?: string; short?: boolean; centered?: boolean; sections: { name: string; tokens: number }[]; rows: { id: string; kind: string; summary: string; inc: boolean; why?: string; out?: string; score?: number; mode?: string }[] }
 export interface PacketDiag {
   sections: { name: string; tokens: number }[]; rows?: RecallRow[]; fallback?: boolean; narrator?: boolean; hidden: number;
-  /** 회상이 본 질문 종류 · 짧은 입력 보정 · 흔한 결 거르기 */ intent?: string; shortQ?: boolean; centered?: boolean;
+  /** 회상이 본 질문 종류 · 짧은 입력 보정 · 흔한 결 거르기 */ intent?: string; shortQ?: boolean; centered?: boolean; /** 이번 장부가 보여 준 특성 · 마음 줄 */ evidence?: string[][];
   split?: { stableTokens?: number; nowTokens?: number; refreshed?: boolean; frozenAtTurn?: number | null; delta?: number };
 }
 export interface Packet { text: string; fixed?: string | boolean; trim: number; diag?: PacketDiag; stable?: string; live?: string; tokens: number; picked: unknown[] }
@@ -340,6 +345,8 @@ export interface RewindResult {
 
 /** 화면이 부르는 Memory 메서드. 쓰는 것만 적는다 — 더 필요하면 여기에 서명을 보탠다 */
 export interface MemoryUi {
+  activeLedgerBase(chat: ChatM, mem: Mem): Mem['ledgerBase'];
+  setLedgerBase(chat: ChatM, text: string, msgs: Msg[]): Promise<'ok' | 'big' | 'noCheckpoint' | 'moved'>;
   load(chatId: string): Promise<Mem>;
   get(chatId?: string | null): Mem | null;
   save(mem: Mem): Promise<void>;
