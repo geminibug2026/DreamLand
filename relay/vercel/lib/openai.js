@@ -13,7 +13,7 @@
 //   MODELS      (선택) 쉼표로 나눈 모델 이름
 //   VERTEX_LOCATION (선택) 기본 global
 //
-// 429 가 나면: ① 다른 키(다른 프로젝트)로 → ② AI Studio 키로 → ③ 이 배포의 다른 지역 함수에 넘긴다 (지역 여섯 곳을 한 바퀴)
+// 429 가 나면: ① 다른 키(다른 프로젝트)로 → ② AI Studio 키로 → ③ 이 배포의 다른 지역 함수를 하나씩 불러 본다 (지역 여섯 곳을 한 바퀴)
 //   → ④ 그래도 다 막히면 연결을 열어 둔 채 잠깐씩 쉬며 키를 다시 돌린다(WAIT_SEC 동안) → ⑤ FALLBACK_MODEL 이 있으면 그 모델로
 // 구글 쪽 전체가 붐비는 429 는 몇 초 ~ 몇십 초 안에 풀리는 일이 많아, ④가 가장 자주 듣는다. 받는 프로그램은 첫 글자가 늦게 올 뿐 오류를 보지 않는다
 /** 설정 읽기: 입구가 globalThis.__relayEnv 를 넣어 주면 그것을(Supabase · Cloudflare — process.env 에 쓸 수 없는 곳이 있다), 아니면 process.env 를 */
@@ -245,19 +245,21 @@ async function openaiInner(request, region, parts, url, authed) {
     }
     // 모든 열쇠가 구글 인증에서 막혔다 (429 가 아니다): 다른 지역으로 넘겨도 소용없으니 까닭을 그대로 알린다
     if (thrown === list.length) return fail(502, '구글 인증에 실패했어요. 서비스 계정 JSON 이 맞는지, 그 계정에 Vertex AI 사용자 권한이 있는지 확인하세요. (' + last + ')', 'auth_error');
-    // 이 지역에서는 모든 키가 막혔다: 아직 안 가 본 지역의 함수에 넘긴다 (버티는 중의 다시 해 보기는 이 지역에서만 — 지역마다 함수를 또 부르지 않게)
-    const maxHops = Math.max(0, Math.min(5, Number(ENV().MAX_HOPS ?? 3) || 0));   // 넘기는 횟수 제한: 함수가 함수를 너무 여러 번 이어 부르면 Vercel 이 무한 루프로 보고 끊는다(Infinite loop detected · 508)
-    const next = here || ENV().RELAY_HOPS === '0' || tried.length >= maxHops ? null : hop.regions.find(x => x !== region && !tried.includes(x));   // 내 PC 중계처럼 지역 함수가 없는 곳은 넘기지 않는다
-    if (next) {
+    // 이 지역에서는 모든 키가 막혔다: 처음 받은 함수가 다른 지역의 함수를 하나씩 직접 불러 본다. 넘겨받은 함수는 또 넘기지 않는다 —
+    // 함수가 함수를 꼬리 물고 부르면(iad1 → pdx1 → cle1 …) Vercel 이 무한 루프로 보고 끊는다 (Infinite loop detected · 508)
+    const maxHops = Math.max(0, Math.min(5, Number(ENV().MAX_HOPS ?? 5) || 0));   // 둘러볼 다른 지역 수
+    const others = here || !entry || ENV().RELAY_HOPS === '0' ? [] : hop.regions.filter(x => x !== region).slice(0, maxHops);   // 버티는 중 · 내 PC 중계처럼 지역 함수가 없는 곳은 넘기지 않는다
+    for (const next of others) {
       try {
-        const sib = await hop.send(url, next, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + KEY, 'x-relay-tried': [...tried, region].join(','), ...(busy || request.headers.get('x-relay-busy') === '1' ? { 'x-relay-busy': '1' } : {}) }, body: JSON.stringify({ ...body, model: mdl }) });
+        const sib = await hop.send(url, next, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + KEY, 'x-relay-tried': region }, body: JSON.stringify({ ...body, model: mdl }) });
+        if (sib.status === 508) { last = last || 'Vercel 이 지역 넘기기를 끊었어요 (508)'; await sib.body?.cancel().catch(() => { }); break; }   // 답이 아니다: 넘기기를 그만두고 이 지역에서 버틴다
+        if (sib.status === 429 || sib.status === 503) { if (sib.status === 503) busy++; await sib.body?.cancel().catch(() => { }); continue; }   // 그 지역도 막혔다: 다음 지역으로
         const head = new Headers(CORS); for (const k of ['content-type', 'x-relay-region', 'x-relay-key', 'x-relay-model']) { const v = sib.headers.get(k); if (v) head.set(k, v); } head.set('Cache-Control', 'no-store');
-        if (sib.status !== 508) return new Response(sib.body, { status: sib.status, headers: head });   // 508 은 Vercel 이 이어 부르기를 끊은 것 — 답이 아니므로 429 로 알려 처음 받은 함수가 버티며 다시 보내게 한다
-        last = last || 'Vercel 이 지역 넘기기를 끊었어요 (508)';
+        return new Response(sib.body, { status: sib.status, headers: head });
       } catch (e) { last = last || String(e && e.message || e); }
     }
     // 503 은 한도가 아니라 구글 쪽 모델이 붐비는 것 — 키 · 지역을 다 돌아도 그대로면 그렇다고 알린다
-    if (busy || (request.headers.get('x-relay-busy') === '1')) return fail(503, '구글 쪽 모델이 지금 붐벼요 (503 · overloaded). 모든 키 · 지역에서 같은 답이 왔어요. 잠시 뒤 다시 하거나 다른 모델(예: flash)로 바꿔 보세요. ' + last, 'overloaded');
+    if (busy) return fail(503, '구글 쪽 모델이 지금 붐벼요 (503 · overloaded). 모든 키 · 지역에서 같은 답이 왔어요. 잠시 뒤 다시 하거나 다른 모델(예: flash)로 바꿔 보세요. ' + last, 'overloaded');
     return fail(429, '모든 키 · 지역이 429 예요 (Every key in every region returned 429). ' + last, 'rate_limit_exceeded');
   };
   // Vercel Edge 는 25초 안에 답을 시작해야 끊지 않는다 (FUNCTION_INVOCATION_TIMEOUT). 생각이 긴 모델은 구글이 첫 글자를 25초 넘게 안 보내므로,
